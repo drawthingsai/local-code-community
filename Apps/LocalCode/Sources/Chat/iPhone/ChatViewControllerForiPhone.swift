@@ -141,6 +141,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     // On the phone the keyboard covers most of the chat; any scroll puts it away.
     collectionView.keyboardDismissMode = .onDrag
     collectionView.showsHorizontalScrollIndicator = false
+    collectionView.automaticallyAdjustsScrollIndicatorInsets = false
     collectionView.contentInsetAdjustmentBehavior = .never
     collectionView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 24 + 12, right: 0)
     // A window resize measures rows before they take the new width, so a markdown image still
@@ -442,7 +443,15 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     let topInset = projectBarController.view.frame.maxY + 16
     if projectHistoryCollectionView.contentInset.top != topInset {
       projectHistoryCollectionView.contentInset.top = topInset
-      projectHistoryCollectionView.verticalScrollIndicatorInsets.top = topInset
+    }
+    // The scroll indicator starts at the safe area, beside the project bar. Before iOS 26 the top
+    // fade would cover it there.
+    var indicatorTopInset = topInset
+    if #available(iOS 26.0, *) {
+      indicatorTopInset = chatContainerView.layoutMargins.top
+    }
+    if projectHistoryCollectionView.verticalScrollIndicatorInsets.top != indicatorTopInset {
+      projectHistoryCollectionView.verticalScrollIndicatorInsets.top = indicatorTopInset
     }
   }
 
