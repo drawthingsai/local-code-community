@@ -624,7 +624,6 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       onboardingViewController.insertBannerView(bannerView)
       return
     }
-    let isProjectHistoryAtEnd = isProjectHistoryAtEnd
     chatContainerView.addSubview(bannerView)
     bannerView.snp.remakeConstraints { make in
       make.leading.trailing.equalTo(chatInputController.view)
@@ -637,15 +636,6 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
         .offset(12).priority(.medium)
     }
     chatBannerBottomToQueueConstraint?.isActive = !queuedItems.isEmpty
-    // A response in progress is followed only from the transcript's end, so stay there as the card
-    // raises it.
-    guard isProjectHistoryAtEnd else { return }
-    view.layoutIfNeeded()
-    projectHistoryCollectionView.contentOffset.y = max(
-      -projectHistoryCollectionView.adjustedContentInset.top,
-      projectHistoryCollectionView.contentSize.height
-        + projectHistoryCollectionView.adjustedContentInset.bottom
-        - projectHistoryCollectionView.bounds.height)
   }
 
   func removeChatBannerView(_ bannerView: UIView) {
@@ -899,26 +889,27 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     return nextProjectHistoryItemId
   }
 
-  /// Whether the transcript is scrolled to its end, or too short to scroll.
-  private var isProjectHistoryAtEnd: Bool {
-    let contentHeight =
-      projectHistoryCollectionView.contentSize.height
-      + projectHistoryCollectionView.adjustedContentInset.top
-      + projectHistoryCollectionView.adjustedContentInset.bottom
-    if contentHeight <= projectHistoryCollectionView.bounds.height {
-      return true
-    }
-    let bottomOffset =
-      projectHistoryCollectionView.contentSize.height
-      + projectHistoryCollectionView.adjustedContentInset.bottom
-      - projectHistoryCollectionView.bounds.height
-    return projectHistoryCollectionView.contentOffset.y >= bottomOffset - 16
-  }
-
   private func applyProjectHistorySnapshot(
     scrollTo item: ProjectHistoryItem?, animated: Bool, scrollToItem: Bool
   ) {
-    let shouldScrollToItem = scrollToItem || isProjectHistoryAtEnd
+    let shouldScrollToItem: Bool
+    if scrollToItem {
+      shouldScrollToItem = true
+    } else {
+      let contentHeight =
+        projectHistoryCollectionView.contentSize.height
+        + projectHistoryCollectionView.adjustedContentInset.top
+        + projectHistoryCollectionView.adjustedContentInset.bottom
+      if contentHeight <= projectHistoryCollectionView.bounds.height {
+        shouldScrollToItem = true
+      } else {
+        let bottomOffset =
+          projectHistoryCollectionView.contentSize.height
+          + projectHistoryCollectionView.adjustedContentInset.bottom
+          - projectHistoryCollectionView.bounds.height
+        shouldScrollToItem = projectHistoryCollectionView.contentOffset.y >= bottomOffset - 16
+      }
+    }
     var snapshot = NSDiffableDataSourceSnapshot<Int, ProjectHistoryItem.ItemIdentifier>()
     snapshot.appendSections([0])
     snapshot.appendItems(projectHistoryItems.map(\.identifier))

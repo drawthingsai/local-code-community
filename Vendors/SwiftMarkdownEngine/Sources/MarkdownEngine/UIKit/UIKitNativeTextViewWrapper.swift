@@ -1043,6 +1043,15 @@
       super.pressesCancelled(presses, with: event)
     }
 
+    public override var bounds: CGRect {
+      didSet {
+        guard bounds.size != oldValue.size else { return }
+        // UITextView doesn't always lay out again when its size changes, as when an iPhone Duo
+        // unfolds. The text rewraps, but tables and images would stay where the old width put them.
+        setNeedsLayout()
+      }
+    }
+
     public override func layoutSubviews() {
       super.layoutSubviews()
       if (delegate as? NativeTextViewWrapper.Coordinator)?
