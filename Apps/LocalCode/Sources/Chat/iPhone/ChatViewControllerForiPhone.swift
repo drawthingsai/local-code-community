@@ -143,7 +143,6 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     collectionView.showsHorizontalScrollIndicator = false
     collectionView.automaticallyAdjustsScrollIndicatorInsets = false
     collectionView.contentInsetAdjustmentBehavior = .never
-    collectionView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 24 + 12, right: 0)
     // A window resize measures rows before they take the new width, so a markdown image still
     // has its old size then. Its text view resizes the image afterwards; re-measure the row.
     collectionView.selfSizingInvalidation = .enabledIncludingConstraints
@@ -160,6 +159,17 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       ProjectHistoryActionableMessageViewCell.self,
       forCellWithReuseIdentifier: ProjectHistoryActionableMessageViewCell.reusableIdentifier)
     return collectionView
+  }()
+  private lazy var projectHistoryContentInsetController = ContentInsetController(
+    scrollView: projectHistoryCollectionView)
+  /// Cuts the transcript off behind the top of the input. It is in the collection view, over the
+  /// rows, so that the scroll indicator is drawn over it and runs on below the cut. It stays in place
+  /// as the rows scroll, and takes the touches the rows under it would.
+  private lazy var projectHistoryBottomCoverView: UIView = {
+    let view = UIView(frame: .zero)
+    view.backgroundColor = .tertiaryBackground
+    view.layer.zPosition = 1
+    return view
   }()
   private lazy var projectHistoryCollectionViewDiffableDataSource =
     UICollectionViewDiffableDataSource<Int, ProjectHistoryItem.ItemIdentifier>(
@@ -290,6 +300,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     chatInputController.setAttachmentDropDelegate(of: projectHistoryCollectionView)
 
     chatContainerView.addSubview(projectHistoryCollectionView)
+    chatContainerView.addSubview(projectHistoryContentInsetController.view)
     if #available(iOS 26.0, *) {
       // The transcript scrolls on to the top of the display, under the project bar and the
       // status bar, and softens as it goes under them.
@@ -352,13 +363,28 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
         queuedItemsView.alpha = 1
       }
     }
-    // The transcript runs under the project bar; its top inset tracks the bar in
-    // viewDidLayoutSubviews.
-    // It spans the safe area so wide tables can scroll out to its edges; rows keep a 16pt margin.
+    // The transcript runs the height of the display, but its content rests between the project bar
+    // and the queue. It spans the safe area so wide tables can scroll out to its edges; rows keep a
+    // 16pt margin.
     projectHistoryCollectionView.snp.makeConstraints { make in
       make.leading.trailing.equalTo(chatContainerView.layoutMarginsGuide)
-      make.top.equalToSuperview()
-      make.bottom.equalTo(queuedItemsView.snp.top).offset(24)
+      make.top.bottom.equalToSuperview()
+    }
+    projectHistoryContentInsetController.view.snp.makeConstraints { make in
+      make.edges.equalTo(projectHistoryCollectionView)
+    }
+    projectHistoryContentInsetController.layoutGuide.snp.makeConstraints { make in
+      make.top.equalTo(projectBarController.view.snp.bottom).offset(16)
+      // As low as the queue allows; a chat banner holds it higher. The queue's height is at .low, and
+      // at the same priority the empty queue could stretch up to meet a raised guide instead.
+      make.bottom.lessThanOrEqualTo(queuedItemsView.snp.top).offset(-12)
+      make.bottom.equalTo(queuedItemsView.snp.top).offset(-12).priority(249)
+      make.leading.trailing.equalTo(projectHistoryCollectionView).inset(16)
+    }
+    projectHistoryCollectionView.addSubview(projectHistoryBottomCoverView)
+    projectHistoryBottomCoverView.snp.makeConstraints { make in
+      make.top.equalTo(queuedItemsView.snp.top).offset(24)
+      make.leading.trailing.bottom.equalTo(projectHistoryCollectionView.frameLayoutGuide)
     }
     if #unavailable(iOS 26.0) {
       topFadeView.snp.makeConstraints { make in
@@ -440,18 +466,17 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     let settingsTop = SettingsPresentationController.presentedFrame(in: view.window ?? view).minY
     backgroundViewTopConstraint?.update(offset: settingsTop)
     statusBarBackgroundViewHeightConstraint?.update(offset: settingsTop)
-    let topInset = projectBarController.view.frame.maxY + 16
-    if projectHistoryCollectionView.contentInset.top != topInset {
-      projectHistoryCollectionView.contentInset.top = topInset
-    }
-    // The scroll indicator starts at the safe area, beside the project bar. Before iOS 26 the top
-    // fade would cover it there.
-    var indicatorTopInset = topInset
+    // The scroll indicator spans the safe area, beside the project bar and the input. Before iOS 26
+    // the top fade would cover it beside the bar, so it starts where the content does.
+    var indicatorInsets = UIEdgeInsets.zero
     if #available(iOS 26.0, *) {
-      indicatorTopInset = chatContainerView.layoutMargins.top
+      indicatorInsets.top = chatContainerView.layoutMargins.top
+    } else {
+      indicatorInsets.top = projectBarController.view.frame.maxY + 16
     }
-    if projectHistoryCollectionView.verticalScrollIndicatorInsets.top != indicatorTopInset {
-      projectHistoryCollectionView.verticalScrollIndicatorInsets.top = indicatorTopInset
+    indicatorInsets.bottom = chatContainerView.layoutMargins.bottom
+    if projectHistoryCollectionView.verticalScrollIndicatorInsets != indicatorInsets {
+      projectHistoryCollectionView.verticalScrollIndicatorInsets = indicatorInsets
     }
   }
 
@@ -599,14 +624,28 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       onboardingViewController.insertBannerView(bannerView)
       return
     }
+    let isProjectHistoryAtEnd = isProjectHistoryAtEnd
     chatContainerView.addSubview(bannerView)
     bannerView.snp.remakeConstraints { make in
       make.leading.trailing.equalTo(chatInputController.view)
       make.bottom.equalTo(chatInputController.view.snp.top).offset(-12).priority(.high)
       chatBannerBottomToQueueConstraint =
         make.bottom.equalTo(queuedItemsView.snp.top).offset(-12).constraint
+      // The transcript rests above the card, and settles back when the card leaves. With the keyboard
+      // up on a small phone there is no room for both; this gives way rather than squeeze the card.
+      make.top.greaterThanOrEqualTo(projectHistoryContentInsetController.layoutGuide.snp.bottom)
+        .offset(12).priority(.medium)
     }
     chatBannerBottomToQueueConstraint?.isActive = !queuedItems.isEmpty
+    // A response in progress is followed only from the transcript's end, so stay there as the card
+    // raises it.
+    guard isProjectHistoryAtEnd else { return }
+    view.layoutIfNeeded()
+    projectHistoryCollectionView.contentOffset.y = max(
+      -projectHistoryCollectionView.adjustedContentInset.top,
+      projectHistoryCollectionView.contentSize.height
+        + projectHistoryCollectionView.adjustedContentInset.bottom
+        - projectHistoryCollectionView.bounds.height)
   }
 
   func removeChatBannerView(_ bannerView: UIView) {
@@ -860,27 +899,26 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     return nextProjectHistoryItemId
   }
 
+  /// Whether the transcript is scrolled to its end, or too short to scroll.
+  private var isProjectHistoryAtEnd: Bool {
+    let contentHeight =
+      projectHistoryCollectionView.contentSize.height
+      + projectHistoryCollectionView.adjustedContentInset.top
+      + projectHistoryCollectionView.adjustedContentInset.bottom
+    if contentHeight <= projectHistoryCollectionView.bounds.height {
+      return true
+    }
+    let bottomOffset =
+      projectHistoryCollectionView.contentSize.height
+      + projectHistoryCollectionView.adjustedContentInset.bottom
+      - projectHistoryCollectionView.bounds.height
+    return projectHistoryCollectionView.contentOffset.y >= bottomOffset - 16
+  }
+
   private func applyProjectHistorySnapshot(
     scrollTo item: ProjectHistoryItem?, animated: Bool, scrollToItem: Bool
   ) {
-    let shouldScrollToItem: Bool
-    if scrollToItem {
-      shouldScrollToItem = true
-    } else {
-      let contentHeight =
-        projectHistoryCollectionView.contentSize.height
-        + projectHistoryCollectionView.adjustedContentInset.top
-        + projectHistoryCollectionView.adjustedContentInset.bottom
-      if contentHeight <= projectHistoryCollectionView.bounds.height {
-        shouldScrollToItem = true
-      } else {
-        let bottomOffset =
-          projectHistoryCollectionView.contentSize.height
-          + projectHistoryCollectionView.adjustedContentInset.bottom
-          - projectHistoryCollectionView.bounds.height
-        shouldScrollToItem = projectHistoryCollectionView.contentOffset.y >= bottomOffset - 16
-      }
-    }
+    let shouldScrollToItem = scrollToItem || isProjectHistoryAtEnd
     var snapshot = NSDiffableDataSourceSnapshot<Int, ProjectHistoryItem.ItemIdentifier>()
     snapshot.appendSections([0])
     snapshot.appendItems(projectHistoryItems.map(\.identifier))
@@ -912,7 +950,8 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       let group = NSCollectionLayoutGroup.vertical(layoutSize: itemSize, subitems: [item])
       let section = NSCollectionLayoutSection(group: group)
       section.interGroupSpacing = 16
-      section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+      // The sides of the content inset guide arrive as layout margins.
+      section.contentInsetsReference = .layoutMargins
       return section
     }
   }
