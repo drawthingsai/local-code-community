@@ -120,6 +120,7 @@ public struct Inkling2MiniTextGenerator {
   private final class Storage {
     // Serialize reset with decoding across every value copy of the generator.
     var lock = os_unfair_lock()
+    private let filePath: String
     private let configuration: Inkling2MiniConfiguration
     private let drafterFile: String?
     /// A load with the DSpark drafter, settled when the decoder builds: every call also outputs the
@@ -136,7 +137,12 @@ public struct Inkling2MiniTextGenerator {
     {
       if let cachedDecoder { return cachedDecoder }
       isDrafting = drafterFile.map { FileManager.default.fileExists(atPath: $0) } ?? false
-      let configuration = self.configuration
+      var configuration = self.configuration
+      // Read when the decoder builds, as the store may download after the generator is made.
+      if let size = Inkling2MiniExpertStoredIntermediateSize(checkpoint: filePath) {
+        configuration.expertStoredIntermediateSize = size
+      }
+      let decoderConfiguration = configuration
       let featureLayers =
         isDrafting ? Inkling2SmallDSparkConfiguration.inkling2Mini.targetLayers : []
       let decoder = ModelBuilder {
@@ -147,7 +153,7 @@ public struct Inkling2MiniTextGenerator {
           Float16.self, tokenLength: shape.count, cachedTokenLength: shape.cached,
           cachedSlidingTokenLength: shape.sliding, logitTokenLength: shape.logits,
           draftFeatureLayers: featureLayers, convolutionCheckpoints: shape.logits - 1,
-          convolutionOffset: shape.convolutionOffset, configuration: configuration)
+          convolutionOffset: shape.convolutionOffset, configuration: decoderConfiguration)
       }
       decoder.maxConcurrency = .limit(4)
       cachedDecoder = decoder
@@ -203,7 +209,8 @@ public struct Inkling2MiniTextGenerator {
       drafterIsLoaded = false
     }
 
-    init(configuration: Inkling2MiniConfiguration, drafterFile: String?) {
+    init(filePath: String, configuration: Inkling2MiniConfiguration, drafterFile: String?) {
+      self.filePath = filePath
       self.configuration = configuration
       self.drafterFile = drafterFile
     }
@@ -260,11 +267,12 @@ public struct Inkling2MiniTextGenerator {
       // verify streams more experts than its drafts save.
       weightsStreamingWatermarkBytes = 1
       self.chunkedPrefillMaxLength = min(chunkedPrefillMaxLength, 1_024)
-      storage = Storage(configuration: configuration, drafterFile: nil)
+      storage = Storage(filePath: filePath, configuration: configuration, drafterFile: nil)
     } else {
       weightsStreamingWatermarkBytes = nil
       self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
-      storage = Storage(configuration: configuration, drafterFile: drafterFile)
+      storage = Storage(
+        filePath: filePath, configuration: configuration, drafterFile: drafterFile)
     }
     self.configuration = configuration
   }
@@ -305,31 +313,33 @@ extension Inkling2MiniTextGenerator {
     isWeightsStreamingPreferred ? 64 * 1_024 : 256 * 1_024
   }
 
-  // Decode pool slots per layer, fitted for 3-bit S (inkling_2_mini_i3x.ckpt) to fill 3 GiB with its
-  // 1.50 GiB of resident weights, allocated to read the fewest bytes per decoded token (373 MiB) on
-  // routing traces of the ds4 calibration corpus (benchmark-results/inkling2-mini-streaming-20261121).
-  // A looped layer's three passes share its pool. 4-bit S, with larger experts and an FP16
-  // embedding, holds 3.82 GiB at the same slots.
+  // Decode pool slots per layer, fitted for 2-bit S (inkling_2_mini_i2x.ckpt) to fill 3 GiB with its
+  // 1.29 GiB of resident weights, allocated to read the fewest bytes per decoded token (211 MiB) on
+  // routing traces of the ds4 calibration corpus
+  // (benchmark-results/inkling2-mini-i2x-streaming-20261130). A looped layer's three passes share its
+  // pool. The other stores' experts are larger: 3-bit S holds 3.60 GiB and 4-bit S, with an FP16
+  // embedding, 4.56 GiB at the same slots.
   static let expertResidentSlotsAt3GiB = [
-    11, 11, 11, 8, 8, 8, 31, 31, 26, 26, 31, 31, 26, 25, 26, 26, 23, 31, 13, 11, 11, 12, 11, 12,
+    15, 15, 14, 11, 10, 11, 46, 41, 35, 35, 39, 37, 38, 35, 34, 36, 35, 41, 16, 16, 17, 17, 18, 24,
   ]
 
-  // The same fit at 2.3 GiB: a 0.80 GiB pool, 577 MiB a decoded token; 4-bit S holds 2.93 GiB.
-  // A layer takes at least 8 slots, the experts a token routes to (with fewer, its decode calls
-  // stage them), so 3-bit S needs at least 2.16 GiB. Below 2.3 GiB each byte given up costs more
-  // reads: 2.5 GiB reads 495 MiB a token, 2.16 GiB 683.
+  // The same fit at 2.3 GiB: a 1.01 GiB pool, 333 MiB a decoded token; 3-bit S holds 2.73 GiB and
+  // 4-bit S 3.48 GiB. A layer takes at least 8 slots, the experts a token routes to (with fewer, its
+  // decode calls stage them), so 2-bit S needs at least 1.78 GiB.
   static let expertResidentSlotsAt2_3GiB = [
-    8, 8, 8, 8, 8, 8, 10, 11, 11, 11, 11, 11, 11, 11, 13, 12, 12, 19, 8, 8, 8, 8, 8, 8,
+    9, 9, 8, 8, 8, 8, 21, 22, 22, 21, 22, 22, 21, 21, 22, 22, 21, 31, 11, 9, 9, 10, 10, 9,
   ]
 
-  // The same fit at 4.5 GiB: a 3.00 GiB pool, 187 MiB a decoded token; 4-bit S holds 5.67 GiB.
+  // The same fit at 4.5 GiB: a 3.21 GiB pool, 87 MiB a decoded token; 3-bit S holds 5.56 GiB and
+  // 4-bit S 7.00 GiB.
   static let expertResidentSlotsAt4_5GiB = [
-    27, 24, 24, 28, 24, 29, 60, 52, 47, 46, 48, 48, 52, 48, 45, 48, 47, 48, 21, 22, 26, 25, 27, 37,
+    45, 37, 41, 52, 42, 46, 76, 68, 60, 60, 60, 60, 68, 60, 56, 60, 56, 60, 27, 32, 36, 35, 38, 48,
   ]
 
-  // The same fit at 6 GiB: a 4.50 GiB pool, 95 MiB a decoded token; 4-bit S holds 7.54 GiB.
+  // The same fit at 6 GiB: a 4.71 GiB pool, 32 MiB a decoded token; 3-bit S holds 7.56 GiB and 4-bit
+  // S 9.48 GiB.
   static let expertResidentSlotsAt6GiB = [
-    52, 45, 52, 56, 52, 56, 80, 72, 64, 64, 68, 64, 68, 68, 60, 64, 60, 64, 30, 36, 40, 41, 44, 52,
+    80, 72, 80, 88, 76, 80, 100, 92, 80, 80, 84, 80, 88, 88, 80, 80, 72, 80, 42, 52, 56, 60, 60, 68,
   ]
 }
 
@@ -369,20 +379,19 @@ extension Inkling2MiniTextGenerator {
 
   public var filePaths: [String] { [filePath] + [drafterFile].compactMap { $0 } }
 
-  /// While the experts stream at the device's plan, what 4-bit S holds there, rounded up: 4 GiB at
-  /// the 2.3 GiB and 3 GiB plans (2.93 GiB and 3.82 GiB), 6 GiB at the 4.5 GiB plan (5.67 GiB),
-  /// 8 GiB at the 6 GiB plan (7.54 GiB). Otherwise the store's size, and the drafter's when it is
-  /// downloaded.
+  /// While the experts stream at the device's plan, what 2-bit S holds there, rounded up: 3 GiB at
+  /// the 2.3 GiB and 3 GiB plans, 5 GiB at the 4.5 GiB plan, 6 GiB at the 6 GiB plan. Otherwise the
+  /// store's size, and the drafter's when it is downloaded.
   public var residentWeightsSize: UInt64 {
     guard weightsStreamingWatermarkBytes == nil else {
       let gibibytes: UInt64
       switch configuration.expertResidentSlots {
       case Self.expertResidentSlotsAt6GiB:
-        gibibytes = 8
-      case Self.expertResidentSlotsAt4_5GiB:
         gibibytes = 6
+      case Self.expertResidentSlotsAt4_5GiB:
+        gibibytes = 5
       default:
-        gibibytes = 4
+        gibibytes = 3
       }
       return gibibytes * 1_024 * 1_024 * 1_024
     }

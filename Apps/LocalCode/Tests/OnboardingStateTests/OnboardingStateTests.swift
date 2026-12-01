@@ -4,7 +4,7 @@ import XCTest
 final class OnboardingStateTests: XCTestCase {
   func testOfferedLocalModelsPreselectByMemory() {
     let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
-    let inklingMini3 = "inkling_2_mini_i3x.ckpt"
+    let inklingMini2 = "inkling_2_mini_i2x.ckpt"
     let inklingMini4 = "inkling_2_mini_i4x.ckpt"
     let deepSeek4 = "deepseek_4_flash_0731_i2x.ckpt"
     let deepSeek41 = "deepseek_4.1_flash_1017_i2x.ckpt"
@@ -14,7 +14,7 @@ final class OnboardingStateTests: XCTestCase {
     for memory in [8, 16, 18, 24] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [inklingMini3, deepSeek41, deepSeek4, inklingSmall])
+        [inklingMini2, deepSeek41, deepSeek4, inklingSmall])
     }
     for memory in [32, 36, 48] {
       XCTAssertEqual(
@@ -32,7 +32,7 @@ final class OnboardingStateTests: XCTestCase {
         [deepSeek41, deepSeek4, inklingMini4, inklingSmall])
     }
     XCTAssertEqual(
-      OnboardingState.offeredLocalModels(physicalMemory: 32 * gibibyte - 1).first, inklingMini3)
+      OnboardingState.offeredLocalModels(physicalMemory: 32 * gibibyte - 1).first, inklingMini2)
     XCTAssertEqual(
       OnboardingState.offeredLocalModels(physicalMemory: 64 * gibibyte - 1).first, inklingMini4)
     XCTAssertEqual(
