@@ -1183,9 +1183,8 @@ extension Inkling2SmallTextGenerator {
           nextTokenGPU = endThinkingTokenCPU.toGPU(0)
           pendingCPU = Self.endThinkToken
         }
-        if kvCache.tokenLength + (isDrafting ? block : 1) > cacheCapacity
-          && cacheCapacity < Self.maximumContextLength
-        {
+        // A step verifies no more rows than the caches have left, so it needs only one.
+        if kvCache.tokenLength >= cacheCapacity && cacheCapacity < Self.maximumContextLength {
           cacheCapacity = min(
             cacheCapacity + self.compilePrefillHeadroom, Self.maximumContextLength)
           Self.resizeCaches(

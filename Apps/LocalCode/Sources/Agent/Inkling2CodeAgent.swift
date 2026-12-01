@@ -593,10 +593,22 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
     let deterministic = self.deterministic
     let seedHash = ContextCachePrefixHasher.hash(tokens: userTokens, embeddingSpans: imageSpans)
     let seed = seedHash.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    let compactionPromptTokens = Self.message(
-      Self.userMessageToken,
-      safeTokenizer.tokenize(text: Self.contextCheckpointCompactionPrompt, addSpecialTokens: false)
-        .0)
+    // The summary asks for no thinking effort, as a system message before its prompt. Inkling 2
+    // Mini still thinks, but in replays of one compaction fewer summaries ran away.
+    let compactionEffortTokens =
+      thinkingBudget > 0
+      ? Self.message(
+        Self.systemMessageToken,
+        safeTokenizer.tokenize(
+          text: "Thinking effort level: \(ReasoningEffort.none.level)", addSpecialTokens: false
+        ).0) : []
+    let compactionPromptTokens =
+      compactionEffortTokens
+      + Self.message(
+        Self.userMessageToken,
+        safeTokenizer.tokenize(
+          text: Self.contextCheckpointCompactionPrompt, addSpecialTokens: false
+        ).0)
     let continuationTokens = Self.message(
       Self.userMessageToken,
       safeTokenizer.tokenize(text: Self.continueAfterCompactionPrompt, addSpecialTokens: false).0)
@@ -906,15 +918,17 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
               cachedTokenLength = 0
             }
             let contextTokens = systemTokens + prefixTokens + userTurnTokens
+            // A summary's thinking runs to its end: cut off, the model can close its turn without
+            // writing the summary. It stops at the end of the context instead.
             let thisThinkingBudget =
-              thinkingBudget > 0
+              thinkingBudget > 0 && compactionState != .handoffSummary
               ? min(
                 thinkingBudget,
                 max(
                   1,
                   Self.maximumContextLength - contextTokens.count
                     - Self.minimumGenerationReserve))
-              : 0
+              : thinkingBudget
             var thisGeneration = SuspendedGeneration(
               userTurnTokens: userTurnTokens, baseContextTokens: contextTokens,
               thinkingBudget: thisThinkingBudget,
@@ -1052,6 +1066,7 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
           appendGeneratedTokens(outputTokensBeforeDecode)
           var generated = [Int32]()
           var didPause = false
+          var didFillContext = false
           let shouldRestoreFromCache = kvCache.isEmpty
           restoredTokenLength = 0
           let tokenGPU = graph.variable(Tensor<Int32>(inputTokens).toGPU(0))
@@ -1104,6 +1119,14 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
               }
               if decision == .abort {
                 stoppedByUser = true
+              }
+              // A summary that fills the context has run away. Growing the caches for more can
+              // exceed the memory a streaming device has.
+              if compactionState == .handoffSummary, !didPause, !stoppedByUser,
+                contextTokens.count + tokens.count >= Self.maximumContextLength
+              {
+                didFillContext = true
+                return .abort
               }
               return DeepSeekGenerationContinuationState(decision)
             }
@@ -1214,7 +1237,7 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
           }
           // Evaluate the terminal tokens rather than resetting, so a compaction summary extends
           // the cache.
-          if !forcedTerminalTokens.isEmpty, cachedTokenLength > 0,
+          if !forcedTerminalTokens.isEmpty, !didFillContext, cachedTokenLength > 0,
             cachedTokenLength == generation.baseContextTokens.count + generation.outputTokens.count
           {
             let forcedTokenGPU = graph.variable(Tensor<Int32>(forcedTerminalTokens).toGPU(0))
@@ -1235,14 +1258,25 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
 
           if compactionState == .handoffSummary {
             let handoffSummary = latestParsed.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !handoffSummary.isEmpty else {
+            guard !handoffSummary.isEmpty, !didFillContext else {
+              kvCache = KVCache()
+              cachedTokenLength = 0
+              // Run it again with another seed, unless that can't help: a greedy summary without
+              // thinking repeats itself, and a full context has no room for one.
+              if thinkingBudget > 0 || !deterministic,
+                Self.maximumContextLength - generation.baseContextTokens.count
+                  >= Self.minimumGenerationReserve / 2
+              {
+                state.seed &+= 1
+                DynamicGraph.setSeed(state.seed)
+                state.thisGeneration = nil
+                continue
+              }
               if let prefixTokensBeforeContextCheckpointCompaction {
                 prefixTokens = prefixTokensBeforeContextCheckpointCompaction
                 prefixEmbedSpans = state.prefixEmbedSpansBeforeContextCheckpointCompaction ?? []
               }
               shouldReinsertSystemReminderAfterCompaction = false
-              kvCache = KVCache()
-              cachedTokenLength = 0
               break
             }
             // Strip the reminder only after the summary, so the summary turn extended the cache.
