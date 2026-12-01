@@ -57,6 +57,12 @@
 
 "move_to_dot" = "移动到...";
 
+"archive_thread" = "归档对话";
+
+"unarchive_thread" = "取消归档对话";
+
+"show_archived_threads" = "显示已归档的对话";
+
 "delete_thread_dot" = "删除对话...";
 
 "delete_thread" = "删除对话";

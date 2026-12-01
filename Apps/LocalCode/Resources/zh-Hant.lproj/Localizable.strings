@@ -57,6 +57,12 @@
 
 "move_to_dot" = "移動到...";
 
+"archive_thread" = "封存對話";
+
+"unarchive_thread" = "取消封存對話";
+
+"show_archived_threads" = "顯示已封存的對話";
+
 "delete_thread_dot" = "刪除對話...";
 
 "delete_thread" = "刪除對話";

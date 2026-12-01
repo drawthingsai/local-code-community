@@ -31,6 +31,7 @@ public struct zzz_DflatGen_ProjectThread: FlatBufferObject, Verifiable {
     case turnCountSinceLastReview = 18
     case lastMessage = 20
     case lastMessageRole = 22
+    case archivedAt = 24
     var v: Int32 { Int32(self.rawValue) }
     var p: VOffset { self.rawValue }
   }
@@ -83,8 +84,12 @@ public struct zzz_DflatGen_ProjectThread: FlatBufferObject, Verifiable {
       : zzz_DflatGen_ProjectHistoryRole(rawValue: _accessor.readBuffer(of: Int8.self, at: o))
         ?? .user
   }
+  public var archivedAt: Int64 {
+    let o = _accessor.offset(VTOFFSET.archivedAt.v)
+    return o == 0 ? 0 : _accessor.readBuffer(of: Int64.self, at: o)
+  }
   public static func startProjectThread(_ fbb: inout FlatBufferBuilder) -> UOffset {
-    fbb.startTable(with: 10)
+    fbb.startTable(with: 11)
   }
   public static func add(id: Int64, _ fbb: inout FlatBufferBuilder) {
     fbb.add(element: id, def: 0, at: VTOFFSET.id.p)
@@ -120,6 +125,9 @@ public struct zzz_DflatGen_ProjectThread: FlatBufferObject, Verifiable {
   public static func add(
     lastMessageRole: zzz_DflatGen_ProjectHistoryRole, _ fbb: inout FlatBufferBuilder
   ) { fbb.add(element: lastMessageRole.rawValue, def: 0, at: VTOFFSET.lastMessageRole.p) }
+  public static func add(archivedAt: Int64, _ fbb: inout FlatBufferBuilder) {
+    fbb.add(element: archivedAt, def: 0, at: VTOFFSET.archivedAt.p)
+  }
   public static func endProjectThread(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset {
     let end = Offset(offset: fbb.endTable(at: start))
     return end
@@ -135,7 +143,8 @@ public struct zzz_DflatGen_ProjectThread: FlatBufferObject, Verifiable {
     hasIncompleteResponse: Bool = false,
     turnCountSinceLastReview: Int64 = 0,
     lastMessageOffset lastMessage: Offset = Offset(),
-    lastMessageRole: zzz_DflatGen_ProjectHistoryRole = .user
+    lastMessageRole: zzz_DflatGen_ProjectHistoryRole = .user,
+    archivedAt: Int64 = 0
   ) -> Offset {
     let __start = zzz_DflatGen_ProjectThread.startProjectThread(&fbb)
     zzz_DflatGen_ProjectThread.add(id: id, &fbb)
@@ -148,6 +157,7 @@ public struct zzz_DflatGen_ProjectThread: FlatBufferObject, Verifiable {
     zzz_DflatGen_ProjectThread.add(turnCountSinceLastReview: turnCountSinceLastReview, &fbb)
     zzz_DflatGen_ProjectThread.add(lastMessage: lastMessage, &fbb)
     zzz_DflatGen_ProjectThread.add(lastMessageRole: lastMessageRole, &fbb)
+    zzz_DflatGen_ProjectThread.add(archivedAt: archivedAt, &fbb)
     return zzz_DflatGen_ProjectThread.endProjectThread(&fbb, start: __start)
   }
 
@@ -180,6 +190,8 @@ public struct zzz_DflatGen_ProjectThread: FlatBufferObject, Verifiable {
     try _v.visit(
       field: VTOFFSET.lastMessageRole.p, fieldName: "lastMessageRole", required: false,
       type: zzz_DflatGen_ProjectHistoryRole.self)
+    try _v.visit(
+      field: VTOFFSET.archivedAt.p, fieldName: "archivedAt", required: false, type: Int64.self)
     _v.finish()
   }
 }

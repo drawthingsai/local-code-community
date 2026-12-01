@@ -274,6 +274,31 @@ public final class ProjectHistoryManager {
     return true
   }
 
+  /// Archives the thread, or unarchives it with 0, without changing its recency. The thread's next
+  /// activity also unarchives it.
+  @discardableResult
+  public func setThreadArchivedAt(id: Int64, archivedAt: Int64) -> Bool {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let thread = thread(id: id) else { return false }
+    guard thread.archivedAt != archivedAt else { return true }
+    var builder = ProjectThreadBuilder(from: thread)
+    builder.archivedAt = archivedAt
+    let updatedThread = builder.build()
+    let version = uniqueCacheVersion()
+    threadCache[id] = (updatedThread, version)
+    project.performChanges([ProjectThread.self]) { transactionContext in
+      guard let changeRequest = ProjectThreadChangeRequest.changeRequest(thread) else { return }
+      changeRequest.archivedAt = archivedAt
+      transactionContext.try(submit: changeRequest)
+    } completionHandler: { [weak self] _ in
+      DispatchQueue.main.async {
+        guard let self, self.threadCache[id]?.version == version else { return }
+        self.threadCache[id] = nil
+      }
+    }
+    return true
+  }
+
   @discardableResult
   public func replaceUser(
     threadId: Int64, datetime: Int64, tokens: [Int32], textEdits: Int, textLineage: Int64,
@@ -302,6 +327,7 @@ public final class ProjectHistoryManager {
     let lastMessage = lastMessage ?? plaintext
     var threadBuilder = ProjectThreadBuilder(from: thread)
     threadBuilder.updatedAt = newDatetime
+    threadBuilder.archivedAt = 0
     threadBuilder.lastMessage = lastMessage
     threadBuilder.lastMessageRole = .user
     let updatedThread = threadBuilder.build()
@@ -316,6 +342,7 @@ public final class ProjectHistoryManager {
         let nodeChangeRequest = ProjectHistoryNodeChangeRequest.changeRequest(oldNode)
       else { return }
       threadChangeRequest.updatedAt = newDatetime
+      threadChangeRequest.archivedAt = 0
       threadChangeRequest.lastMessage = lastMessage
       threadChangeRequest.lastMessageRole = .user
       nodeChangeRequest.threadId = threadId
@@ -466,7 +493,7 @@ public final class ProjectHistoryManager {
       nodeCache[nodeIdentifier] = (nil, version)
     }
     if wasSelected {
-      threadId = threads.first?.id ?? -1
+      threadId = threads.first { $0.archivedAt == 0 }?.id ?? -1
     }
     project.performChanges([ProjectThread.self, ProjectHistoryNode.self, ProjectQueuedItem.self]) {
       transactionContext in
@@ -587,6 +614,7 @@ public final class ProjectHistoryManager {
     var threadBuilder = ProjectThreadBuilder(from: thread)
     if role != .memory {
       threadBuilder.updatedAt = datetime
+      threadBuilder.archivedAt = 0
       threadBuilder.lastMessage = lastMessage
       threadBuilder.lastMessageRole = role
     }

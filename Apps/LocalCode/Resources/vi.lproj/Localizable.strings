@@ -52,6 +52,12 @@
 
 "move_to_dot" = "Di chuyển đến...";
 
+"archive_thread" = "Lưu trữ cuộc trò chuyện";
+
+"unarchive_thread" = "Bỏ lưu trữ cuộc trò chuyện";
+
+"show_archived_threads" = "Hiện cuộc trò chuyện đã lưu trữ";
+
 "delete_thread_dot" = "Xóa cuộc trò chuyện...";
 
 "delete_thread" = "Xóa cuộc trò chuyện";

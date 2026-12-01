@@ -28,6 +28,7 @@ extension ProjectThread: FlatBuffersEncodable {
       turnCountSinceLastReview: self.turnCountSinceLastReview, &flatBufferBuilder)
     zzz_DflatGen_ProjectThread.add(lastMessage: __lastMessage, &flatBufferBuilder)
     zzz_DflatGen_ProjectThread.add(lastMessageRole: __lastMessageRole, &flatBufferBuilder)
+    zzz_DflatGen_ProjectThread.add(archivedAt: self.archivedAt, &flatBufferBuilder)
     return zzz_DflatGen_ProjectThread.endProjectThread(&flatBufferBuilder, start: start)
   }
 }
@@ -64,6 +65,7 @@ public final class ProjectThreadChangeRequest: Dflat.ChangeRequest {
   public var turnCountSinceLastReview: Int64
   public var lastMessage: String?
   public var lastMessageRole: ProjectHistoryRole
+  public var archivedAt: Int64
   private init(type _type: ChangeRequestType) {
     _o = nil
     self._type = _type
@@ -78,6 +80,7 @@ public final class ProjectThreadChangeRequest: Dflat.ChangeRequest {
     turnCountSinceLastReview = 0
     lastMessage = nil
     lastMessageRole = .user
+    archivedAt = 0
   }
   private init(type _type: ChangeRequestType, _ _o: ProjectThread) {
     self._o = _o
@@ -93,6 +96,7 @@ public final class ProjectThreadChangeRequest: Dflat.ChangeRequest {
     turnCountSinceLastReview = _o.turnCountSinceLastReview
     lastMessage = _o.lastMessage
     lastMessageRole = _o.lastMessageRole
+    archivedAt = _o.archivedAt
   }
   public static func changeRequest(_ o: ProjectThread) -> ProjectThreadChangeRequest? {
     let transactionContext = SQLiteTransactionContext.current!
@@ -135,7 +139,7 @@ public final class ProjectThreadChangeRequest: Dflat.ChangeRequest {
       id: id, title: title, createdAt: createdAt, updatedAt: updatedAt, model: model,
       hasUnreadResponse: hasUnreadResponse, hasIncompleteResponse: hasIncompleteResponse,
       turnCountSinceLastReview: turnCountSinceLastReview, lastMessage: lastMessage,
-      lastMessageRole: lastMessageRole)
+      lastMessageRole: lastMessageRole, archivedAt: archivedAt)
     atom._rowid = _rowid
     return atom
   }

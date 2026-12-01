@@ -52,6 +52,12 @@
 
 "move_to_dot" = "Move to...";
 
+"archive_thread" = "Archive thread";
+
+"unarchive_thread" = "Unarchive thread";
+
+"show_archived_threads" = "Show archived threads";
+
 "delete_thread_dot" = "Delete thread...";
 
 "delete_thread" = "Delete thread";

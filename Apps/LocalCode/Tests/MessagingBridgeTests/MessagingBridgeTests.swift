@@ -60,7 +60,8 @@ private final class FakeDelegate: MessagingBridgeDelegate {
     nextThreadId += 1
     threads.insert(
       MessagingThread(
-        identifier: identifier, projectTitle: "New", title: "", status: .working, lastMessage: nil),
+        identifier: identifier, projectTitle: "New", title: "", status: .working, lastMessage: nil,
+        isArchived: false),
       at: 0)
     return .started(identifier, title: "")
   }
@@ -103,12 +104,13 @@ final class MessagingBridgeTests: XCTestCase {
       ?? [:]
   }
 
-  private func thread(_ id: Int64, _ title: String, status: MessagingThread.Status = .idle)
-    -> MessagingThread
-  {
+  private func thread(
+    _ id: Int64, _ title: String, status: MessagingThread.Status = .idle, isArchived: Bool = false
+  ) -> MessagingThread {
     MessagingThread(
       identifier: threadIdentifier("/p/app", id),
-      projectTitle: "App", title: title, status: status, lastMessage: "Last \(title)")
+      projectTitle: "App", title: title, status: status, lastMessage: "Last \(title)",
+      isArchived: isArchived)
   }
 
   // MARK: - Commands
@@ -317,13 +319,51 @@ final class MessagingBridgeTests: XCTestCase {
       delegate.threads.append(
         MessagingThread(
           identifier: started, projectTitle: "./", title: "Someone else's", status: .idle,
-          lastMessage: nil))
+          lastMessage: nil, isArchived: false))
       channel.receive("start over")
       XCTAssertEqual(delegate.starts.map(\.projectPath), ["/p", "/p"])
       XCTAssertEqual(channel.takeSent(), ["started_thread_detail"])
       XCTAssertEqual(savedTelegramThreads(), ["chat": threadIdentifier("/p", 101)])
       channel.receive("/bogus")
       XCTAssertEqual(channel.takeSent(), ["unknown_command_detail"])
+    }
+  }
+
+  func testListsLeaveOutArchivedThreadsWhoseChatsStayInThem() throws {
+    try onMain {
+      workspace.dictionary["messaging_telegram_paired_senders", [String].self] = ["42"]
+      workspace.dictionary[
+        "messaging_telegram_chat_threads", [String: ProjectThreadIdentifier].self] = [
+          "chat": threadIdentifier("/p/app", 1)
+        ]
+      let bridge = MessagingBridge(
+        workspace: workspace, permittedDirectories: PermittedDirectories(workspace: workspace))
+      let delegate = FakeDelegate()
+      delegate.threads = [
+        thread(1, "Build", status: .newReply, isArchived: true), thread(2, "Docs"),
+      ]
+      bridge.delegate = delegate
+      let channel = FakeChannel()
+      bridge.setChannel(channel, for: .telegram)
+
+      // A number used before any list counts as that list would.
+      channel.receive("/status 1")
+      XCTAssertEqual(channel.takeSent(), ["Docs · App · idle\n\nLast Docs"])
+      channel.receive("/threads")
+      XCTAssertEqual(channel.takeSent(), ["1. Docs · App · idle"])
+      channel.receive("/status")
+      XCTAssertEqual(
+        channel.takeSent(), ["thread_status_summary_detail\n1. Docs · App · idle"])
+      channel.receive("/send 2 hi")
+      XCTAssertEqual(channel.takeSent(), ["no_thread_numbered_detail"])
+
+      channel.receive("and the tests")
+      XCTAssertEqual(delegate.sends.last?.thread, threadIdentifier("/p/app", 1))
+      XCTAssertEqual(delegate.starts.count, 0)
+      // Another chat's first message starts a thread, and this one stays in its own.
+      channel.receive("hi", in: "other chat")
+      XCTAssertEqual(delegate.starts.count, 1)
+      XCTAssertEqual(savedTelegramThreads()["chat"], threadIdentifier("/p/app", 1))
     }
   }
 

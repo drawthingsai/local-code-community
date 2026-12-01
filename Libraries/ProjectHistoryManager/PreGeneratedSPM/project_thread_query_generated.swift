@@ -108,4 +108,14 @@ extension ProjectThread {
   }
   public static let lastMessageRole: FieldExpr<ProjectHistoryRole, ProjectThread> = FieldExpr(
     name: "f22", primaryKey: false, hasIndex: false, tableReader: _tr__f22, objectReader: _or__f22)
+
+  private static func _tr__f24(_ table: ByteBuffer) -> Int64? {
+    let tr0 = zzz_DflatGen_ProjectThread.getRootAsProjectThread(bb: table)
+    return tr0.archivedAt
+  }
+  private static func _or__f24(_ or0: ProjectThread) -> Int64? {
+    return or0.archivedAt
+  }
+  public static let archivedAt: FieldExpr<Int64, ProjectThread> = FieldExpr(
+    name: "f24", primaryKey: false, hasIndex: false, tableReader: _tr__f24, objectReader: _or__f24)
 }

@@ -57,6 +57,12 @@
 
 "move_to_dot" = "Mover a...";
 
+"archive_thread" = "Archivar conversación";
+
+"unarchive_thread" = "Desarchivar conversación";
+
+"show_archived_threads" = "Mostrar conversaciones archivadas";
+
 "delete_thread_dot" = "Eliminar conversación...";
 
 "delete_thread" = "Eliminar conversación";

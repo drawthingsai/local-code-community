@@ -52,6 +52,12 @@
 
 "move_to_dot" = "다음으로 이동...";
 
+"archive_thread" = "대화 보관";
+
+"unarchive_thread" = "대화 보관 해제";
+
+"show_archived_threads" = "보관된 대화 표시";
+
 "delete_thread_dot" = "대화 삭제...";
 
 "delete_thread" = "대화 삭제";

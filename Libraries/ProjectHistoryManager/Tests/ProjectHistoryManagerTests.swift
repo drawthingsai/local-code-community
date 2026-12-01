@@ -746,6 +746,75 @@ final class ProjectHistoryManagerTests: XCTestCase {
     XCTAssertEqual(manager.threadId, -1)
   }
 
+  func testArchiveKeepsRecencyAndPersists() {
+    let databaseURL = temporaryDirectory.appendingPathComponent("metadata.sqlite3")
+    var manager = ProjectHistoryManager(project: workspace)
+    let first = createThread(manager, title: "First", model: "one.ckpt", tokens: [1])
+    let second = createThread(manager, title: "Second", model: "two.ckpt", tokens: [2])
+    XCTAssertEqual(first.archivedAt, 0)
+
+    XCTAssertTrue(manager.setThreadArchivedAt(id: first.id, archivedAt: 42))
+    XCTAssertFalse(manager.setThreadArchivedAt(id: second.id + 1_000, archivedAt: 42))
+    XCTAssertEqual(manager.thread(id: first.id)?.archivedAt, 42)
+    XCTAssertEqual(manager.thread(id: first.id)?.updatedAt, first.updatedAt)
+    XCTAssertTrue(manager.renameThread(id: first.id, title: "Renamed"))
+    _ = manager.appendMemory(
+      threadId: first.id, memoryContext: MemoryContext(user: "User", memory: "Memory"))
+    workspace.shutdown(flags: [])
+
+    workspace = SQLiteWorkspace(
+      filePath: databaseURL.path, fileProtectionLevel: .noProtection)
+    manager = ProjectHistoryManager(project: workspace)
+
+    XCTAssertEqual(manager.threads.map(\.id), [second.id, first.id])
+    XCTAssertEqual(manager.threads.map(\.archivedAt), [0, 42])
+    XCTAssertEqual(manager.thread(id: first.id)?.title, "Renamed")
+    XCTAssertTrue(manager.setThreadArchivedAt(id: first.id, archivedAt: 0))
+    XCTAssertEqual(manager.thread(id: first.id)?.archivedAt, 0)
+    XCTAssertEqual(manager.thread(id: first.id)?.updatedAt, first.updatedAt)
+  }
+
+  func testActivityUnarchivesThread() throws {
+    let databaseURL = temporaryDirectory.appendingPathComponent("metadata.sqlite3")
+    var manager = ProjectHistoryManager(project: workspace)
+    let appended = createThread(manager, title: "Appended", model: "one.ckpt", tokens: [1])
+    let answered = createThread(manager, title: "Answered", model: "one.ckpt", tokens: [2])
+    let replaced = createThread(manager, title: "Replaced", model: "one.ckpt", tokens: [3])
+    for thread in [appended, answered, replaced] {
+      XCTAssertTrue(manager.setThreadArchivedAt(id: thread.id, archivedAt: 42))
+    }
+
+    _ = appendUser(manager, threadId: appended.id, tokens: [4])
+    _ = appendAssistant(
+      manager, threadId: answered.id, logTokens: [5], tokens: [6], compacted: false)
+    let node = try XCTUnwrap(manager.history(threadId: replaced.id).first)
+    XCTAssertNotNil(
+      manager.replaceUser(
+        threadId: replaced.id, datetime: node.datetime, tokens: [7], textEdits: 0, textLineage: 0))
+    XCTAssertEqual(manager.threads.map(\.archivedAt), [0, 0, 0])
+    workspace.shutdown(flags: [])
+
+    workspace = SQLiteWorkspace(
+      filePath: databaseURL.path, fileProtectionLevel: .noProtection)
+    manager = ProjectHistoryManager(project: workspace)
+    XCTAssertEqual(manager.threads.map(\.archivedAt), [0, 0, 0])
+  }
+
+  func testDeleteThreadSelectsLatestUnarchivedThread() {
+    let manager = ProjectHistoryManager(project: workspace)
+    let first = createThread(manager, title: "First", model: "one.ckpt", tokens: [1])
+    let second = createThread(manager, title: "Second", model: "two.ckpt", tokens: [2])
+    let third = createThread(manager, title: "Third", model: "two.ckpt", tokens: [3])
+    XCTAssertTrue(manager.setThreadArchivedAt(id: second.id, archivedAt: 42))
+
+    manager.threadId = third.id
+    XCTAssertTrue(manager.deleteThread(id: third.id))
+    XCTAssertEqual(manager.threadId, first.id)
+    XCTAssertTrue(manager.deleteThread(id: first.id))
+    XCTAssertEqual(manager.threadId, -1)
+    XCTAssertEqual(manager.threads.map(\.id), [second.id])
+  }
+
   func testDeleteThreadRemovesHistoryAndQueuedItemsAndUpdatesSelection() {
     let databaseURL = temporaryDirectory.appendingPathComponent("metadata.sqlite3")
     var manager = ProjectHistoryManager(project: workspace)

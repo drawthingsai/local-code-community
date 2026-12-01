@@ -17,6 +17,12 @@ protocol ProjectControllerDelegate: AnyObject {
   func projectController(
     _ controller: ProjectController, didSelectDeleteThread thread: ProjectController.Thread)
   func projectController(
+    _ controller: ProjectController, canArchiveThread thread: ProjectController.Thread
+  ) -> Bool
+  func projectController(
+    _ controller: ProjectController, didSetArchived isArchived: Bool,
+    for thread: ProjectController.Thread)
+  func projectController(
     _ controller: ProjectController, canMoveThread thread: ProjectController.Thread
   )
     -> Bool
@@ -63,6 +69,7 @@ struct ProjectItem: Hashable {
   var hasUnreadResponse: Bool
   var hasIncompleteResponse: Bool
   var status: ProjectController.Thread.Status
+  var archivedAt: Int64
   // Recent items render with a different cell, so they must not share identity with project items.
   var isRecent: Bool
   var newThread: Bool {
@@ -79,6 +86,7 @@ struct ProjectItem: Hashable {
     hasUnreadResponse = thread.hasUnreadResponse
     hasIncompleteResponse = thread.hasIncompleteResponse
     status = thread.status
+    archivedAt = thread.archivedAt
     self.isRecent = isRecent
   }
 
@@ -87,7 +95,7 @@ struct ProjectItem: Hashable {
       projectPath: projectPath, threadId: threadId, title: title,
       updatedAt: updatedAt, model: model, lastMessage: lastMessage,
       hasUnreadResponse: hasUnreadResponse, hasIncompleteResponse: hasIncompleteResponse,
-      status: status)
+      status: status, archivedAt: archivedAt)
   }
 }
 
@@ -106,14 +114,15 @@ final class ProjectController {
     let updatedAt: Int64
     let model: String?
     let lastMessage: String?
-    let hasUnreadResponse: Bool
-    let hasIncompleteResponse: Bool
-    let status: Status
+    var hasUnreadResponse: Bool
+    var hasIncompleteResponse: Bool
+    var status: Status
+    var archivedAt: Int64
 
     init(
       projectPath: String, threadId: Int64, title: String? = nil, updatedAt: Int64 = 0,
       model: String? = nil, lastMessage: String? = nil, hasUnreadResponse: Bool = false,
-      hasIncompleteResponse: Bool = false, status: Status = .idle
+      hasIncompleteResponse: Bool = false, status: Status = .idle, archivedAt: Int64 = 0
     ) {
       self.projectPath = projectPath
       self.threadId = threadId
@@ -124,6 +133,7 @@ final class ProjectController {
       self.hasUnreadResponse = hasUnreadResponse
       self.hasIncompleteResponse = hasIncompleteResponse
       self.status = status
+      self.archivedAt = archivedAt
     }
 
     var newThread: Bool {
@@ -139,6 +149,10 @@ final class ProjectController {
   private var verticalScrollIndicatorController: VerticalScrollIndicatorController? = nil
   private var displayingSections: [ProjectSection] = []
   private(set) var threads = [Thread]()
+  /// The threads listed under their projects, which Recents doesn't change.
+  var listedThreads: [Thread] {
+    threads.filter { isListed($0, isRecent: false) }
+  }
   var projects: [(path: String, title: String)] {
     orderedProjectPaths().map {
       (
@@ -171,9 +185,15 @@ final class ProjectController {
   var selectedThread: Thread? {
     didSet {
       guard selectedThread != oldValue else { return }
-      applySelectedThread()
+      // An archived thread may be listed only while it is open.
+      if (oldValue?.archivedAt ?? 0) != 0 || (selectedThread?.archivedAt ?? 0) != 0 {
+        applyThreadsSnapshot(animated: true)
+      } else {
+        applySelectedThread()
+      }
     }
   }
+  private var projectPathsShowingArchivedThreads = Set<String>()
   var workspaceFolder: String? {
     didSet {
       guard workspaceFolder != oldValue else { return }
@@ -243,7 +263,8 @@ final class ProjectController {
           title: item.title ?? "", subtitle: subtitle,
           datetime: Self.formatRecentDatetime(
             Date(timeIntervalSince1970: TimeInterval(item.updatedAt) / 1_000)),
-          folder: isRootProject ? "./" : folder, status: item.status)
+          folder: isRootProject ? "./" : folder, status: item.status,
+          isArchived: item.archivedAt != 0)
         return cell
       }
       let cell =
@@ -442,6 +463,15 @@ final class ProjectController {
     applyThreadsSnapshot(animated: animated)
   }
 
+  /// Archived threads are listed where their project shows them, which Recents doesn't follow. The
+  /// open one and those running are listed anyway.
+  private func isListed(_ thread: Thread, isRecent: Bool) -> Bool {
+    thread.archivedAt == 0 || thread.status == .inProgress
+      || (thread.projectPath == selectedThread?.projectPath
+        && thread.threadId == selectedThread?.threadId)
+      || (!isRecent && projectPathsShowingArchivedThreads.contains(thread.projectPath))
+  }
+
   private func applyThreadsSnapshot(animated: Bool) {
     guard isViewLoaded else { return }
     let isMoreRecent: (Thread, Thread) -> Bool = {
@@ -456,10 +486,12 @@ final class ProjectController {
       snapshot.appendSections([.recents])
       // The welcome thread is a built-in workspace item, not a recent conversation.
       snapshot.appendItems(
-        threads.filter { !$0.newThread && $0.threadId != OnboardingState.threadIdentifier }
-          .sorted(by: isMoreRecent).map {
-            ProjectItem(thread: $0, isRecent: true)
-          }, toSection: .recents)
+        threads.filter {
+          !$0.newThread && $0.threadId != OnboardingState.threadIdentifier
+            && isListed($0, isRecent: true)
+        }.sorted(by: isMoreRecent).map {
+          ProjectItem(thread: $0, isRecent: true)
+        }, toSection: .recents)
       emptyRecentsView.isHidden = snapshot.numberOfItems > 0
     } else {
       emptyRecentsView.isHidden = true
@@ -468,7 +500,7 @@ final class ProjectController {
       snapshot.appendSections(displayingSections)
       for projectPath in projectPaths {
         let threadItems = threads.filter {
-          $0.projectPath == projectPath && !$0.newThread
+          $0.projectPath == projectPath && !$0.newThread && isListed($0, isRecent: false)
         }.sorted {
           if ($0.threadId == OnboardingState.threadIdentifier)
             != ($1.threadId == OnboardingState.threadIdentifier)
@@ -735,6 +767,25 @@ extension ProjectController: ProjectSectionHeaderViewDelegate {
   }
 
   func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView,
+    showsArchivedThreadsForProjectAt projectPath: String
+  ) -> Bool {
+    projectPathsShowingArchivedThreads.contains(projectPath)
+  }
+
+  func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView, didSetShowsArchivedThreads showsArchivedThreads: Bool,
+    forProjectAt projectPath: String
+  ) {
+    if showsArchivedThreads {
+      projectPathsShowingArchivedThreads.insert(projectPath)
+    } else {
+      projectPathsShowingArchivedThreads.remove(projectPath)
+    }
+    applyThreadsSnapshot(animated: true)
+  }
+
+  func projectSectionHeaderView(
     _ headerView: ProjectSectionHeaderView, hasBrowserData completion: @escaping (Bool) -> Void
   ) {
     guard let projectPath = headerView.projectPath, let delegate else {
@@ -783,6 +834,18 @@ extension ProjectController: ProjectThreadCollectionViewCellDelegate {
   ) {
     guard let item = cell.item, !item.newThread else { return }
     delegate?.projectController(self, didSelectMoveThread: item.thread, toProjectAt: projectPath)
+  }
+
+  func projectThreadCollectionViewCellCanArchive(_ cell: ProjectThreadCollectionViewCell) -> Bool {
+    guard let item = cell.item, !item.newThread else { return false }
+    return delegate?.projectController(self, canArchiveThread: item.thread) ?? false
+  }
+
+  func projectThreadCollectionViewCell(
+    _ cell: ProjectThreadCollectionViewCell, didSetArchived isArchived: Bool
+  ) {
+    guard let item = cell.item, !item.newThread else { return }
+    delegate?.projectController(self, didSetArchived: isArchived, for: item.thread)
   }
 
   func projectThreadCollectionViewCellDidSelectRename(
@@ -836,6 +899,22 @@ extension ProjectController: RecentThreadCollectionViewCellDelegate {
       let item = collectionViewDiffableDataSource.itemIdentifier(for: indexPath)
     else { return }
     delegate?.projectController(self, didSelectMoveThread: item.thread, toProjectAt: projectPath)
+  }
+
+  func recentThreadCollectionViewCellCanArchive(_ cell: RecentThreadCollectionViewCell) -> Bool {
+    guard let indexPath = collectionView.indexPath(for: cell),
+      let item = collectionViewDiffableDataSource.itemIdentifier(for: indexPath)
+    else { return false }
+    return delegate?.projectController(self, canArchiveThread: item.thread) ?? false
+  }
+
+  func recentThreadCollectionViewCell(
+    _ cell: RecentThreadCollectionViewCell, didSetArchived isArchived: Bool
+  ) {
+    guard let indexPath = collectionView.indexPath(for: cell),
+      let item = collectionViewDiffableDataSource.itemIdentifier(for: indexPath)
+    else { return }
+    delegate?.projectController(self, didSetArchived: isArchived, for: item.thread)
   }
 
   func recentThreadCollectionViewCellDidSelectRename(

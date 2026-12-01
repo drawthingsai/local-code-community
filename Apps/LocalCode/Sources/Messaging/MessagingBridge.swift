@@ -18,6 +18,7 @@ struct MessagingThread: Equatable {
   let title: String
   let status: Status
   let lastMessage: String?
+  let isArchived: Bool
 }
 
 enum MessagingSendResult: Equatable {
@@ -30,7 +31,8 @@ enum MessagingSendResult: Equatable {
 }
 
 protocol MessagingBridgeDelegate: AnyObject {
-  /// Every thread, most recently updated first.
+  /// Every thread, most recently updated first. Lists leave out the archived ones, whose chats are
+  /// still in them.
   func messagingBridgeThreads(_ bridge: MessagingBridge) -> [MessagingThread]
   /// The workspace's base folder, where a chat's thread starts, whatever is open on the Mac.
   func messagingBridgeWorkspaceFolder(_ bridge: MessagingBridge) -> String
@@ -280,7 +282,8 @@ final class MessagingBridge {
     case .pair:
       reply(LocalizedString.forKey("paired_with_local_code_detail"), to: key)
     case .threads, .status(nil):
-      let threads = Array(delegate.messagingBridgeThreads(self).prefix(Self.listedThreads))
+      let threads = Array(
+        delegate.messagingBridgeThreads(self).filter { !$0.isArchived }.prefix(Self.listedThreads))
       conversation.threads = threads.map(\.identifier)
       guard !threads.isEmpty else {
         reply(LocalizedString.forKey("no_threads_yet_detail"), to: key)
@@ -407,7 +410,8 @@ final class MessagingBridge {
     guard let delegate else { return nil }
     let threads = delegate.messagingBridgeThreads(self)
     if conversation.threads.isEmpty {
-      conversation.threads = threads.prefix(Self.listedThreads).map(\.identifier)
+      conversation.threads = threads.filter { !$0.isArchived }.prefix(Self.listedThreads).map(
+        \.identifier)
     }
     guard number >= 1, number <= conversation.threads.count else { return nil }
     let identifier = conversation.threads[number - 1]

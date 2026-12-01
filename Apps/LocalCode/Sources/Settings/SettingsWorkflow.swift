@@ -760,9 +760,14 @@ final class SettingsWorkflow: Workflow {
     projectsController.projects
   }
 
-  /// Every project's threads as the drawer lists them, the welcome thread included.
+  /// Every project's threads, archived ones and the welcome thread included.
   var projectThreads: [ProjectController.Thread] {
     projectsController.threads
+  }
+
+  /// Those of `projectThreads` the drawer lists under their projects.
+  var listedProjectThreads: [ProjectController.Thread] {
+    projectsController.listedThreads
   }
 
   private func updateActiveProjectThreads(_ projectThreads: [ProjectThread]) {
@@ -772,38 +777,43 @@ final class SettingsWorkflow: Workflow {
       return
     }
     activeProjectThreads = projectThreads
-    let listedActiveProjectThreads =
-      projectThreads.map {
-        // An older subscription delivery must not overwrite flags from pending writes.
-        let thisThread = projectHistoryManager.cachedThread(id: $0.id) ?? $0
-        return ProjectController.Thread(
-          projectPath: projectHistoryProjectURL.path, threadId: $0.id, title: $0.title,
-          updatedAt: $0.updatedAt, model: $0.model, lastMessage: $0.lastMessage,
-          hasUnreadResponse: thisThread.hasUnreadResponse,
-          hasIncompleteResponse: thisThread.hasIncompleteResponse,
-          status: threadStatus(
-            projectPath: projectHistoryProjectURL.path, threadId: $0.id,
-            hasUnreadResponse: thisThread.hasUnreadResponse,
-            hasIncompleteResponse: thisThread.hasIncompleteResponse))
-      }
-      + [
-        ProjectController.Thread(
-          projectPath: projectHistoryProjectURL.path,
-          threadId: -1)
-      ]
     var threads = projectsController.threads
     if let insertionIndex = threads.firstIndex(where: {
       isSameProjectURL(
         URL(fileURLWithPath: $0.projectPath, isDirectory: true), projectHistoryProjectURL)
     }) {
-      threads.removeAll {
-        isSameProjectURL(
-          URL(fileURLWithPath: $0.projectPath, isDirectory: true), projectHistoryProjectURL)
-      }
-      threads.insert(contentsOf: listedActiveProjectThreads, at: insertionIndex)
+      // A restored bookmark can spell the project's path differently from the list, which keeps its
+      // own.
+      let projectPath = threads[insertionIndex].projectPath
+      threads.removeAll { $0.projectPath == projectPath }
+      threads.insert(
+        contentsOf: listedThreads(
+          projectThreads, projectPath: projectPath, projectHistoryManager: projectHistoryManager),
+        at: insertionIndex)
       projectsController.setThreads(threadsWithWelcomeThread(threads), animated: true)
     }
     updateActiveProjectSelection()
+  }
+
+  private func listedThreads(
+    _ projectThreads: [ProjectThread], projectPath: String,
+    projectHistoryManager: ProjectHistoryManager?
+  ) -> [ProjectController.Thread] {
+    dispatchPrecondition(condition: .onQueue(.main))
+    return projectThreads.map {
+      // An older subscription delivery must not overwrite flags from pending writes.
+      let thisThread = projectHistoryManager?.cachedThread(id: $0.id) ?? $0
+      return ProjectController.Thread(
+        projectPath: projectPath, threadId: $0.id, title: $0.title,
+        updatedAt: $0.updatedAt, model: $0.model, lastMessage: $0.lastMessage,
+        hasUnreadResponse: thisThread.hasUnreadResponse,
+        hasIncompleteResponse: thisThread.hasIncompleteResponse,
+        status: threadStatus(
+          projectPath: projectPath, threadId: $0.id,
+          hasUnreadResponse: thisThread.hasUnreadResponse,
+          hasIncompleteResponse: thisThread.hasIncompleteResponse),
+        archivedAt: thisThread.archivedAt)
+    } + [ProjectController.Thread(projectPath: projectPath, threadId: -1)]
   }
 
   private func updateActiveProjectSelection() {
@@ -857,17 +867,15 @@ final class SettingsWorkflow: Workflow {
       } else {
         thisThread = nil
       }
-      let hasUnreadResponse = thisThread?.hasUnreadResponse ?? $0.hasUnreadResponse
-      let hasIncompleteResponse = thisThread?.hasIncompleteResponse ?? $0.hasIncompleteResponse
-      return ProjectController.Thread(
-        projectPath: $0.projectPath, threadId: $0.threadId, title: $0.title,
-        updatedAt: $0.updatedAt, model: $0.model, lastMessage: $0.lastMessage,
-        hasUnreadResponse: hasUnreadResponse,
-        hasIncompleteResponse: hasIncompleteResponse,
-        status: threadStatus(
-          projectPath: $0.projectPath, threadId: $0.threadId,
-          hasUnreadResponse: hasUnreadResponse,
-          hasIncompleteResponse: hasIncompleteResponse))
+      var thread = $0
+      thread.hasUnreadResponse = thisThread?.hasUnreadResponse ?? $0.hasUnreadResponse
+      thread.hasIncompleteResponse = thisThread?.hasIncompleteResponse ?? $0.hasIncompleteResponse
+      thread.archivedAt = thisThread?.archivedAt ?? $0.archivedAt
+      thread.status = threadStatus(
+        projectPath: $0.projectPath, threadId: $0.threadId,
+        hasUnreadResponse: thread.hasUnreadResponse,
+        hasIncompleteResponse: thread.hasIncompleteResponse)
+      return thread
     }
     projectsController.setThreads(threads, animated: false)
   }
@@ -890,7 +898,9 @@ final class SettingsWorkflow: Workflow {
   }
 
   /// Threads outside the open project have no subscription, so mirror their writes into the list.
-  func setInactiveProjectThread(_ thread: ProjectThread, projectPath: String) {
+  func setInactiveProjectThread(
+    _ thread: ProjectThread, projectPath: String, animated: Bool = false
+  ) {
     dispatchPrecondition(condition: .onQueue(.main))
     let projectURL = URL(fileURLWithPath: projectPath, isDirectory: true)
     if let projectHistoryProjectURL,
@@ -915,10 +925,11 @@ final class SettingsWorkflow: Workflow {
       status: threadStatus(
         projectPath: threads[index].projectPath, threadId: thread.id,
         hasUnreadResponse: thread.hasUnreadResponse,
-        hasIncompleteResponse: thread.hasIncompleteResponse))
+        hasIncompleteResponse: thread.hasIncompleteResponse),
+      archivedAt: thread.archivedAt)
     guard threads[index] != updatedThread else { return }
     threads[index] = updatedThread
-    projectsController.setThreads(threads, animated: false)
+    projectsController.setThreads(threads, animated: animated)
   }
 
   func setRemoteContextStatus(_ status: RemoteAgentStatus?) {
@@ -1048,7 +1059,6 @@ final class SettingsWorkflow: Workflow {
     let workspaceFolderURL = self.workspaceFolderURL
     let activeProjectURL = projectHistoryProjectURL
     let activeThreads = activeProjectThreads
-    let activeThreadId = projectHistoryManager?.threadId
     let didStartAccessing = workspaceFolderURL.startAccessingSecurityScopedResource()
     projectsQueue.async { [weak self] in
       defer {
@@ -1087,14 +1097,6 @@ final class SettingsWorkflow: Workflow {
             && (!self.isSameProjectURL($0.deletingLastPathComponent(), workspaceFolderURL)
               || !self.isExistingProjectFolder($0))
         } ?? false
-      var threadsByProject = projectURLs.map {
-        [
-          ProjectController.Thread(
-            projectPath: $0.path,
-            threadId: -1)
-        ]
-      }
-      var selectedThread: ProjectController.Thread?
       var projectIndices = Array(projectURLs.indices)
       if let activeProjectIndex {
         projectIndices.removeAll { $0 == activeProjectIndex }
@@ -1115,48 +1117,33 @@ final class SettingsWorkflow: Workflow {
         } else {
           projectThreads = []
         }
-        let listedThreads =
-          projectThreads.map {
-            ProjectController.Thread(
-              projectPath: projectURL.path, threadId: $0.id, title: $0.title,
-              updatedAt: $0.updatedAt, model: $0.model, lastMessage: $0.lastMessage,
-              hasUnreadResponse: $0.hasUnreadResponse,
-              hasIncompleteResponse: $0.hasIncompleteResponse)
-          }
-          + [
-            ProjectController.Thread(
-              projectPath: projectURL.path,
-              threadId: -1)
-          ]
-        threadsByProject[projectIndex] = listedThreads
-        if projectIndex == activeProjectIndex, let activeThreadId {
-          selectedThread = listedThreads.first {
-            $0.threadId == activeThreadId
-          }
-        }
         guard self.projectsUpdateVersion.load(ordering: .acquiring) == updateVersion
         else { return }
-        let threads = threadsByProject.flatMap { $0 }
-        let selectedThread = selectedThread
+        let isFirstProject = projectIndex == projectIndices.first
         let isLastProject = projectIndex == projectIndices.last
         DispatchQueue.main.async { [weak self] in
           guard let self,
             self.projectsUpdateVersion.load(ordering: .acquiring) == updateVersion
           else { return }
+          // Threads change while projects load, so each project replaces only its own, and the open
+          // project's are the ones its subscription has delivered by now.
+          let isOpenProject =
+            self.projectHistoryProjectURL.map { self.isSameProjectURL(projectURL, $0) } ?? false
+          var threads =
+            isFirstProject
+            ? projectURLs.map { ProjectController.Thread(projectPath: $0.path, threadId: -1) }
+            : self.projectsController.threads
+          if let index = threads.firstIndex(where: { $0.projectPath == projectURL.path }) {
+            threads.removeAll { $0.projectPath == projectURL.path }
+            threads.insert(
+              contentsOf: self.listedThreads(
+                isOpenProject ? self.activeProjectThreads ?? projectThreads : projectThreads,
+                projectPath: projectURL.path,
+                projectHistoryManager: isOpenProject ? self.projectHistoryManager : nil),
+              at: index)
+          }
           self.projectsController.setThreads(
-            self.threadsWithWelcomeThread(
-              threads.map {
-                ProjectController.Thread(
-                  projectPath: $0.projectPath, threadId: $0.threadId, title: $0.title,
-                  updatedAt: $0.updatedAt, model: $0.model, lastMessage: $0.lastMessage,
-                  hasUnreadResponse: $0.hasUnreadResponse,
-                  hasIncompleteResponse: $0.hasIncompleteResponse,
-                  status: self.threadStatus(
-                    projectPath: $0.projectPath, threadId: $0.threadId,
-                    hasUnreadResponse: $0.hasUnreadResponse,
-                    hasIncompleteResponse: $0.hasIncompleteResponse))
-              }), animated: true)
-          self.projectsController.selectedThread = selectedThread
+            self.threadsWithWelcomeThread(threads), animated: true)
           self.updateActiveProjectSelection()
           // Acts once per update. Projects above a revealed one also still grow as their threads
           // load, which would push it out of view.
@@ -1208,6 +1195,37 @@ final class SettingsWorkflow: Workflow {
       .appendingPathComponent("metadata.sqlite3", isDirectory: false)
     guard FileManager.default.fileExists(atPath: metadataURL.path) else { return nil }
     return SQLiteWorkspace(filePath: metadataURL.path, fileProtectionLevel: .noProtection)
+  }
+
+  /// Runs `body` with the manager to change the project's threads with: the open project's, that of
+  /// a move in flight, one over its resident workspace, or else one over a workspace opened for
+  /// `body` alone.
+  private func withProjectHistoryManager(
+    forProjectAt projectPath: String,
+    _ body: (_ projectHistoryManager: ProjectHistoryManager, _ isActiveProject: Bool) -> Void
+  ) {
+    let rootURL = workspaceFolderURL
+    let didStartAccessing = rootURL.startAccessingSecurityScopedResource()
+    defer {
+      if didStartAccessing {
+        rootURL.stopAccessingSecurityScopedResource()
+      }
+    }
+    let projectURL = URL(fileURLWithPath: projectPath, isDirectory: true)
+    if let projectHistoryManager, let projectHistoryProjectURL,
+      isSameProjectURL(projectURL, projectHistoryProjectURL)
+    {
+      body(projectHistoryManager, true)
+    } else if let movingProject = movingProject(at: projectURL) {
+      body(movingProject.projectHistoryManager, false)
+    } else if let residentProjectWorkspace = delegate?.settingsWorkflow(
+      self, residentProjectWorkspace: projectPath)
+    {
+      body(ProjectHistoryManager(project: residentProjectWorkspace), false)
+    } else if let openedProjectWorkspace = openExistingProjectWorkspace(at: projectURL) {
+      body(ProjectHistoryManager(project: openedProjectWorkspace), false)
+      openedProjectWorkspace.shutdown(flags: [])
+    }
   }
 
   private func resolvedSelectedProjectURL() -> URL? {
@@ -1649,62 +1667,32 @@ extension SettingsWorkflow: ProjectControllerDelegate {
           in: .whitespacesAndNewlines),
         !title.isEmpty, title != thread.title
       else { return }
-      let rootURL = self.workspaceFolderURL
-      let didStartAccessing = rootURL.startAccessingSecurityScopedResource()
-      defer {
-        if didStartAccessing {
-          rootURL.stopAccessingSecurityScopedResource()
-        }
-      }
-      let projectURL = URL(fileURLWithPath: thread.projectPath, isDirectory: true)
-      let projectWorkspace: SQLiteWorkspace?
-      let projectHistoryManager: ProjectHistoryManager
-      let isActiveProject: Bool
-      if let activeProjectHistoryManager = self.projectHistoryManager,
-        let activeProjectURL = self.projectHistoryProjectURL,
-        self.isSameProjectURL(projectURL, activeProjectURL)
-      {
-        projectWorkspace = nil
-        projectHistoryManager = activeProjectHistoryManager
-        isActiveProject = true
-      } else if let residentProjectWorkspace = self.delegate?.settingsWorkflow(
-        self, residentProjectWorkspace: thread.projectPath)
-      {
-        projectWorkspace = nil
-        projectHistoryManager = ProjectHistoryManager(project: residentProjectWorkspace)
-        isActiveProject = false
-      } else {
-        guard let openedProjectWorkspace = self.openExistingProjectWorkspace(at: projectURL) else {
-          return
-        }
-        projectWorkspace = openedProjectWorkspace
-        projectHistoryManager = ProjectHistoryManager(project: openedProjectWorkspace)
-        isActiveProject = false
-      }
-      defer { projectWorkspace?.shutdown(flags: []) }
-      guard projectHistoryManager.renameThread(id: thread.threadId, title: title)
-      else { return }
-      if !isActiveProject, let updatedThread = projectHistoryManager.thread(id: thread.threadId) {
-        let updatedThread = ProjectController.Thread(
-          projectPath: thread.projectPath, threadId: updatedThread.id,
-          title: updatedThread.title, updatedAt: updatedThread.updatedAt,
-          model: updatedThread.model, lastMessage: updatedThread.lastMessage,
-          hasUnreadResponse: updatedThread.hasUnreadResponse,
-          hasIncompleteResponse: updatedThread.hasIncompleteResponse,
-          status: thread.status
-        )
-        var threads = self.projectsController.threads
-        if let index = threads.firstIndex(where: {
-          $0.projectPath == thread.projectPath
-            && $0.threadId == thread.threadId
-        }) {
-          threads[index] = updatedThread
-          self.projectsController.setThreads(threads, animated: false)
-        }
-        if self.projectsController.selectedThread?.projectPath == thread.projectPath,
-          self.projectsController.selectedThread?.threadId == thread.threadId
-        {
-          self.projectsController.selectedThread = updatedThread
+      self.withProjectHistoryManager(forProjectAt: thread.projectPath) {
+        projectHistoryManager, isActiveProject in
+        guard projectHistoryManager.renameThread(id: thread.threadId, title: title)
+        else { return }
+        if !isActiveProject, let updatedThread = projectHistoryManager.thread(id: thread.threadId) {
+          let updatedThread = ProjectController.Thread(
+            projectPath: thread.projectPath, threadId: updatedThread.id,
+            title: updatedThread.title, updatedAt: updatedThread.updatedAt,
+            model: updatedThread.model, lastMessage: updatedThread.lastMessage,
+            hasUnreadResponse: updatedThread.hasUnreadResponse,
+            hasIncompleteResponse: updatedThread.hasIncompleteResponse,
+            status: thread.status, archivedAt: updatedThread.archivedAt
+          )
+          var threads = self.projectsController.threads
+          if let index = threads.firstIndex(where: {
+            $0.projectPath == thread.projectPath
+              && $0.threadId == thread.threadId
+          }) {
+            threads[index] = updatedThread
+            self.projectsController.setThreads(threads, animated: false)
+          }
+          if self.projectsController.selectedThread?.projectPath == thread.projectPath,
+            self.projectsController.selectedThread?.threadId == thread.threadId
+          {
+            self.projectsController.selectedThread = updatedThread
+          }
         }
       }
     }
@@ -1811,52 +1799,52 @@ extension SettingsWorkflow: ProjectControllerDelegate {
       title: LocalizedString.forKey("delete"), style: .destructive
     ) { [weak self] _ in
       guard let self else { return }
-      let rootURL = self.workspaceFolderURL
-      let didStartAccessing = rootURL.startAccessingSecurityScopedResource()
-      defer {
-        if didStartAccessing {
-          rootURL.stopAccessingSecurityScopedResource()
+      self.withProjectHistoryManager(forProjectAt: thread.projectPath) {
+        projectHistoryManager, isActiveProject in
+        guard projectHistoryManager.deleteThread(id: thread.threadId) else { return }
+        self.delegate?.settingsWorkflow(self, didDeleteThread: thread)
+        guard !isActiveProject else { return }
+        var threads = self.projectsController.threads
+        threads.removeAll {
+          $0.projectPath == thread.projectPath && $0.threadId == thread.threadId
         }
+        self.projectsController.setThreads(threads, animated: true)
       }
-      let projectURL = URL(fileURLWithPath: thread.projectPath, isDirectory: true)
-      let projectWorkspace: SQLiteWorkspace?
-      let projectHistoryManager: ProjectHistoryManager
-      let isActiveProject: Bool
-      if let activeProjectHistoryManager = self.projectHistoryManager,
-        let activeProjectURL = self.projectHistoryProjectURL,
-        self.isSameProjectURL(projectURL, activeProjectURL)
-      {
-        projectWorkspace = nil
-        projectHistoryManager = activeProjectHistoryManager
-        isActiveProject = true
-      } else if let residentProjectWorkspace = self.delegate?.settingsWorkflow(
-        self, residentProjectWorkspace: thread.projectPath)
-      {
-        projectWorkspace = nil
-        projectHistoryManager = ProjectHistoryManager(project: residentProjectWorkspace)
-        isActiveProject = false
-      } else {
-        guard let openedProjectWorkspace = self.openExistingProjectWorkspace(at: projectURL) else {
-          return
-        }
-        projectWorkspace = openedProjectWorkspace
-        projectHistoryManager = ProjectHistoryManager(project: openedProjectWorkspace)
-        isActiveProject = false
-      }
-      defer { projectWorkspace?.shutdown(flags: []) }
-      guard projectHistoryManager.deleteThread(id: thread.threadId) else { return }
-      self.delegate?.settingsWorkflow(self, didDeleteThread: thread)
-      guard !isActiveProject else { return }
-      var threads = self.projectsController.threads
-      threads.removeAll {
-        $0.projectPath == thread.projectPath && $0.threadId == thread.threadId
-      }
-      self.projectsController.setThreads(threads, animated: true)
     }
     alertController.addAction(deleteAction)
     alertController.addAction(
       UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
     viewController.present(alertController, animated: true)
+  }
+
+  /// A running turn writes its thread, which would undo the change.
+  func projectController(
+    _ controller: ProjectController, canArchiveThread thread: ProjectController.Thread
+  ) -> Bool {
+    thread.status != .inProgress
+      && delegate?.settingsWorkflow(self, isRemoteConversationActiveFor: thread) != true
+  }
+
+  func projectController(
+    _ controller: ProjectController, didSetArchived isArchived: Bool,
+    for thread: ProjectController.Thread
+  ) {
+    // A turn can start between offering this and choosing it.
+    guard
+      let currentThread = projectsController.threads.first(where: {
+        $0.projectPath == thread.projectPath && $0.threadId == thread.threadId
+      }), projectController(controller, canArchiveThread: currentThread)
+    else { return }
+    withProjectHistoryManager(forProjectAt: thread.projectPath) {
+      projectHistoryManager, isActiveProject in
+      guard
+        projectHistoryManager.setThreadArchivedAt(
+          id: thread.threadId,
+          archivedAt: isArchived ? Int64(Date().timeIntervalSince1970 * 1_000) : 0),
+        !isActiveProject, let updatedThread = projectHistoryManager.thread(id: thread.threadId)
+      else { return }
+      setInactiveProjectThread(updatedThread, projectPath: thread.projectPath, animated: true)
+    }
   }
 
   /// Only a thread at rest can move: a running one belongs to the agent scheduler or its remote
@@ -1972,7 +1960,8 @@ extension SettingsWorkflow: ProjectControllerDelegate {
         projectPath: projectPath, threadId: newThreadId, title: thread.title,
         updatedAt: thread.updatedAt, model: thread.model, lastMessage: thread.lastMessage,
         hasUnreadResponse: thread.hasUnreadResponse,
-        hasIncompleteResponse: thread.hasIncompleteResponse, status: currentThread.status)
+        hasIncompleteResponse: thread.hasIncompleteResponse, status: currentThread.status,
+        archivedAt: thread.archivedAt)
       // Selecting the moved thread below replaces the source's subscription before it reports the
       // delete, so this removes the row itself. The destination's subscription, when it is open,
       // reports the new row.

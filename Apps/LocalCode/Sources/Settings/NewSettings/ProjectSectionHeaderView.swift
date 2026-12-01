@@ -8,6 +8,13 @@ protocol ProjectSectionHeaderViewDelegate: AnyObject {
   func projectSectionHeaderViewDidSelectDelete(_ headerView: ProjectSectionHeaderView)
   func projectSectionHeaderViewDidSelectReveal(_ headerView: ProjectSectionHeaderView)
   func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView,
+    showsArchivedThreadsForProjectAt projectPath: String
+  ) -> Bool
+  func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView, didSetShowsArchivedThreads showsArchivedThreads: Bool,
+    forProjectAt projectPath: String)
+  func projectSectionHeaderView(
     _ headerView: ProjectSectionHeaderView, hasBrowserData completion: @escaping (Bool) -> Void)
   func projectSectionHeaderViewDidSelectClearBrowserData(_ headerView: ProjectSectionHeaderView)
   func projectSectionHeaderView(
@@ -53,6 +60,26 @@ final class ProjectSectionHeaderView: UICollectionReusableView {
           self.delegate?.projectSectionHeaderViewDidSelectRename(self)
         })
     }
+    // Checked while the project shows its archived threads, so the menu asks each time it opens.
+    actions.append(
+      UIDeferredMenuElement.uncached { [weak self] completion in
+        guard let self, let delegate = self.delegate else {
+          completion([])
+          return
+        }
+        let showsArchivedThreads = delegate.projectSectionHeaderView(
+          self, showsArchivedThreadsForProjectAt: projectPath)
+        completion([
+          UIAction(
+            title: LocalizedString.forKey("show_archived_threads"),
+            image: UIImage(systemName: "archivebox"), state: showsArchivedThreads ? .on : .off
+          ) { [weak self] _ in
+            guard let self else { return }
+            self.delegate?.projectSectionHeaderView(
+              self, didSetShowsArchivedThreads: !showsArchivedThreads, forProjectAt: projectPath)
+          }
+        ])
+      })
     // Shown only once the project's browsers have saved data, so the menu asks each time it
     // opens.
     actions.append(

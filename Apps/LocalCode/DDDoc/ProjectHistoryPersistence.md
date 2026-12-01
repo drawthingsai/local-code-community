@@ -56,6 +56,7 @@ conversations and restore the model associated with a selected thread.
 | `created_at` | Creation-sequence marker. The current contract stores the same monotonic sequence value as `id`. |
 | `updated_at` | Latest history-node `datetime`. It drives recency ordering, with `id` as the tie-breaker, and remains unchanged by rename. |
 | `model` | Persisted local model identity used to select the tokenizer and chat template. Remote assistant entries carry their provider and model identity in `log_plaintext`. |
+| `archived_at` | When the thread was archived, in milliseconds, or 0 when it isn't, including on older thread records. Archiving keeps `updated_at`. Whatever advances `updated_at` resets it, so an archived thread has had no activity since. The drawer leaves archived threads out unless the project shows them, or the thread is open or running. |
 | `turn_count_since_last_review` | Completed user-turn counter for memory-review cadence. Incremented with the assistant-node write; reset after successful review or halved after a stopped review, without changing recency. Defaults to zero, including on older thread records. |
 
 ### `ProjectHistoryNode`

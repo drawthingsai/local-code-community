@@ -12,6 +12,8 @@ table ProjectThread {
   // The latest visible message; for assistant turns, the final response without tool calls.
   last_message: string;
   last_message_role: ProjectHistoryRole;
+  // When the thread was archived, in milliseconds, or 0. Its next activity resets it.
+  archived_at: long;
 }
 
 root_type ProjectThread;

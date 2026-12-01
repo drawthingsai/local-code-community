@@ -18,6 +18,7 @@ public final class ProjectThread: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatBuffer
     guard lhs.turnCountSinceLastReview == rhs.turnCountSinceLastReview else { return false }
     guard lhs.lastMessage == rhs.lastMessage else { return false }
     guard lhs.lastMessageRole == rhs.lastMessageRole else { return false }
+    guard lhs.archivedAt == rhs.archivedAt else { return false }
     return true
   }
   public var _rowid: Int64 = -1
@@ -32,11 +33,12 @@ public final class ProjectThread: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatBuffer
   public let turnCountSinceLastReview: Int64
   public let lastMessage: String?
   public let lastMessageRole: ProjectHistoryRole
+  public let archivedAt: Int64
   public init(
     id: Int64, title: String? = nil, createdAt: Int64? = 0, updatedAt: Int64? = 0,
     model: String? = nil, hasUnreadResponse: Bool? = false, hasIncompleteResponse: Bool? = false,
     turnCountSinceLastReview: Int64? = 0, lastMessage: String? = nil,
-    lastMessageRole: ProjectHistoryRole? = .user
+    lastMessageRole: ProjectHistoryRole? = .user, archivedAt: Int64? = 0
   ) {
     self.id = id
     self.title = title ?? nil
@@ -48,6 +50,7 @@ public final class ProjectThread: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatBuffer
     self.turnCountSinceLastReview = turnCountSinceLastReview ?? 0
     self.lastMessage = lastMessage ?? nil
     self.lastMessageRole = lastMessageRole ?? .user
+    self.archivedAt = archivedAt ?? 0
   }
   public init(_ obj: zzz_DflatGen_ProjectThread) {
     self.id = obj.id
@@ -60,6 +63,7 @@ public final class ProjectThread: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatBuffer
     self.turnCountSinceLastReview = obj.turnCountSinceLastReview
     self.lastMessage = obj.lastMessage
     self.lastMessageRole = ProjectHistoryRole(rawValue: obj.lastMessageRole.rawValue) ?? .user
+    self.archivedAt = obj.archivedAt
   }
   public static func from(data: Data) -> Self {
     return data.withUnsafeBytes { buffer in
@@ -115,6 +119,7 @@ public struct ProjectThreadBuilder {
   public var turnCountSinceLastReview: Int64
   public var lastMessage: String?
   public var lastMessageRole: ProjectHistoryRole
+  public var archivedAt: Int64
   public init(from object: ProjectThread) {
     id = object.id
     title = object.title
@@ -126,13 +131,14 @@ public struct ProjectThreadBuilder {
     turnCountSinceLastReview = object.turnCountSinceLastReview
     lastMessage = object.lastMessage
     lastMessageRole = object.lastMessageRole
+    archivedAt = object.archivedAt
   }
   public func build() -> ProjectThread {
     ProjectThread(
       id: id, title: title, createdAt: createdAt, updatedAt: updatedAt, model: model,
       hasUnreadResponse: hasUnreadResponse, hasIncompleteResponse: hasIncompleteResponse,
       turnCountSinceLastReview: turnCountSinceLastReview, lastMessage: lastMessage,
-      lastMessageRole: lastMessageRole)
+      lastMessageRole: lastMessageRole, archivedAt: archivedAt)
   }
 }
 

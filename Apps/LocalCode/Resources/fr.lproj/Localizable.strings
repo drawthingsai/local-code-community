@@ -52,6 +52,12 @@
 
 "move_to_dot" = "Déplacer vers...";
 
+"archive_thread" = "Archiver la discussion";
+
+"unarchive_thread" = "Désarchiver la discussion";
+
+"show_archived_threads" = "Afficher les discussions archivées";
+
 "delete_thread_dot" = "Supprimer la discussion...";
 
 "delete_thread" = "Supprimer la discussion";

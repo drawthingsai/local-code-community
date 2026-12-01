@@ -7,6 +7,9 @@ import UIKit
 protocol ProjectThreadCollectionViewCellDelegate: AnyObject {
   func projectThreadCollectionViewCellDidSelectRename(_ cell: ProjectThreadCollectionViewCell)
   func projectThreadCollectionViewCellDidSelectDelete(_ cell: ProjectThreadCollectionViewCell)
+  func projectThreadCollectionViewCellCanArchive(_ cell: ProjectThreadCollectionViewCell) -> Bool
+  func projectThreadCollectionViewCell(
+    _ cell: ProjectThreadCollectionViewCell, didSetArchived isArchived: Bool)
   func projectThreadCollectionViewCellMoveDestinations(_ cell: ProjectThreadCollectionViewCell)
     -> [(path: String, title: String)]
   func projectThreadCollectionViewCell(
@@ -41,7 +44,9 @@ final class ProjectThreadCollectionViewCell: UICollectionViewCell {
         button.isHidden = true
         button.menu = nil
       } else {
-        if item.status == .new {
+        if item.archivedAt != 0 {
+          image = #imageLiteral(resourceName: "archive-24").withRenderingMode(.alwaysTemplate)
+        } else if item.status == .new {
           image = #imageLiteral(resourceName: "chat-badge-blue-24")
         } else if item.status == .incomplete {
           image = #imageLiteral(resourceName: "chat-badge-orange-24")
@@ -108,6 +113,24 @@ final class ProjectThreadCollectionViewCell: UICollectionViewCell {
           ) { [weak self] _ in
             guard let self else { return }
             self.delegate?.projectThreadCollectionViewCellDidSelectExportModelContext(self)
+          },
+          // Hidden while a turn runs, so the menu asks each time it opens.
+          UIDeferredMenuElement.uncached { [weak self] completion in
+            guard let self, self.delegate?.projectThreadCollectionViewCellCanArchive(self) == true
+            else {
+              completion([])
+              return
+            }
+            let isArchived = item.archivedAt != 0
+            completion([
+              UIAction(
+                title: LocalizedString.forKey(isArchived ? "unarchive_thread" : "archive_thread"),
+                image: UIImage(systemName: "archivebox")
+              ) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.projectThreadCollectionViewCell(self, didSetArchived: !isArchived)
+              }
+            ])
           },
           UIAction(
             title: LocalizedString.forKey("delete_thread_dot"),
@@ -209,7 +232,9 @@ final class ProjectThreadCollectionViewCell: UICollectionViewCell {
       cell.contentView.backgroundColor =
         state.isSelected
         ? (isPhone ? .senaryFill : .quinaryBackground) : .secondaryBackground
-      if cell.item?.status != .new && cell.item?.status != .incomplete {
+      if cell.item?.archivedAt != 0
+        || (cell.item?.status != .new && cell.item?.status != .incomplete)
+      {
         cell.imageView.tintColor = contentColor
         cell.highlightImageView.tintColor = contentColor
       }

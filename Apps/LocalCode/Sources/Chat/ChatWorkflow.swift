@@ -2998,7 +2998,8 @@ extension ChatWorkflow: ProjectBarControllerDelegate {
     let threadsByProject =
       isPhone
       ? Dictionary(
-        grouping: settingsWorkflow.projectThreads.filter { !$0.newThread }, by: \.projectPath)
+        grouping: settingsWorkflow.listedProjectThreads.filter { !$0.newThread },
+        by: \.projectPath)
       : [:]
     var items = [ItemDisplayCollectionViewCellViewModel]()
     var listedThreads = [ProjectController.Thread]()
@@ -3030,8 +3031,10 @@ extension ChatWorkflow: ProjectBarControllerDelegate {
               title: .title(thread.title ?? LocalizedString.forKey("untitled")),
               backgroundColor: .senaryBackground, detail: thread.lastMessage ?? "",
               thumbnail: .image(
-                #imageLiteral(resourceName: "chat-24").withTintColor(
-                  .secondaryText, renderingMode: .alwaysOriginal)),
+                (thread.archivedAt != 0
+                  ? #imageLiteral(resourceName: "archive-24")
+                  : #imageLiteral(resourceName: "chat-24")).withTintColor(
+                    .secondaryText, renderingMode: .alwaysOriginal)),
               isList: true, titleWeight: .regular)))
         listedThreads.append(thread)
       }
@@ -4392,7 +4395,8 @@ extension ChatWorkflow: MessagingBridgeDelegate {
         identifier: identifier,
         projectTitle: titles[thread.projectPath]
           ?? URL(fileURLWithPath: thread.projectPath).lastPathComponent,
-        title: thread.title ?? "", status: status, lastMessage: thread.lastMessage)
+        title: thread.title ?? "", status: status, lastMessage: thread.lastMessage,
+        isArchived: thread.archivedAt != 0)
     }
   }
 

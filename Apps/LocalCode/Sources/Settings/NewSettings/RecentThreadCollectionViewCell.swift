@@ -7,6 +7,9 @@ import UIKit
 protocol RecentThreadCollectionViewCellDelegate: AnyObject {
   func recentThreadCollectionViewCellDidSelectRename(_ cell: RecentThreadCollectionViewCell)
   func recentThreadCollectionViewCellDidSelectDelete(_ cell: RecentThreadCollectionViewCell)
+  func recentThreadCollectionViewCellCanArchive(_ cell: RecentThreadCollectionViewCell) -> Bool
+  func recentThreadCollectionViewCell(
+    _ cell: RecentThreadCollectionViewCell, didSetArchived isArchived: Bool)
   func recentThreadCollectionViewCellMoveDestinations(_ cell: RecentThreadCollectionViewCell)
     -> [(path: String, title: String)]
   func recentThreadCollectionViewCell(
@@ -28,6 +31,7 @@ final class RecentThreadCollectionViewCell: UICollectionViewCell {
     var datetime: String
     var folder: String
     var status: ProjectController.Thread.Status
+    var isArchived: Bool
   }
 
   weak var delegate: RecentThreadCollectionViewCellDelegate?
@@ -203,6 +207,23 @@ final class RecentThreadCollectionViewCell: UICollectionViewCell {
       ) { [weak self] _ in
         guard let self else { return }
         self.delegate?.recentThreadCollectionViewCellDidSelectExportModelContext(self)
+      },
+      // Hidden while a turn runs, so the menu asks each time it opens.
+      UIDeferredMenuElement.uncached { [weak self] completion in
+        guard let self, self.delegate?.recentThreadCollectionViewCellCanArchive(self) == true else {
+          completion([])
+          return
+        }
+        let isArchived = self.viewModel?.isArchived == true
+        completion([
+          UIAction(
+            title: LocalizedString.forKey(isArchived ? "unarchive_thread" : "archive_thread"),
+            image: UIImage(systemName: "archivebox")
+          ) { [weak self] _ in
+            guard let self else { return }
+            self.delegate?.recentThreadCollectionViewCell(self, didSetArchived: !isArchived)
+          }
+        ])
       },
       UIAction(
         title: LocalizedString.forKey("delete_thread_dot"),
