@@ -11,8 +11,10 @@ public final class FloatingTabBar {
   public private(set) var index: Int
   public weak var delegate: FloatingTabBarDelegate? = nil
   private let stackView: UIStackView
+  private let items: [Item]
   private let buttons: [UIButton]
   private let pill: UIView
+  private var showsSelectedTitleOnly = false
 
   public struct Item {
     public var title: String
@@ -25,6 +27,7 @@ public final class FloatingTabBar {
 
   public init(items: [Item]) {
     precondition(!items.isEmpty)
+    self.items = items
     view = UIView(frame: .zero)
     let backgroundColor = UIColor {
       if $0.userInterfaceStyle == .light {
@@ -128,12 +131,41 @@ public final class FloatingTabBar {
     }
   }
 
+  /// Leaves only the selected tab its title in a width too narrow for all of them. The others show
+  /// their image, so every item needs one.
+  public func fit(toWidth width: CGFloat) {
+    let font = UIFont.systemFont(
+      ofSize: 14 * FontMetrics.default.size.rawValue, weight: .semibold)
+    let titledWidth = items.reduce(8) {
+      $0 + 8 + ($1.image?.size.width ?? 0) + 4
+        + ($1.title as NSString).size(withAttributes: [.font: font]).width + 14
+    }
+    guard (titledWidth > width) != showsSelectedTitleOnly else { return }
+    showsSelectedTitleOnly.toggle()
+    updateTitles()
+  }
+
+  private func updateTitles() {
+    for (i, button) in buttons.enumerated() {
+      let showsTitle = !showsSelectedTitleOnly || i == index
+      guard var configuration = button.configuration, (configuration.title != nil) != showsTitle
+      else { continue }
+      configuration.title = showsTitle ? items[i].title : nil
+      configuration.contentInsets.leading = showsTitle ? 8 : 4
+      configuration.contentInsets.trailing = showsTitle ? 14 : 4
+      button.configuration = configuration
+      // Set during layout, a title that comes back doesn't widen the button by itself.
+      button.invalidateIntrinsicContentSize()
+    }
+  }
+
   public func setIndex(_ index: Int, animated: Bool) {
     guard index != self.index else { return }
     self.index = index
     for (i, button) in buttons.enumerated() {
       button.isSelected = (i == index)
     }
+    updateTitles()
     let oldFrame = pill.frame
     pill.snp.remakeConstraints { make in
       make.height.equalTo(32)

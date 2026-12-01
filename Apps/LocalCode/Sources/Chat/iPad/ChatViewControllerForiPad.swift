@@ -736,6 +736,9 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
       // A window that turns too narrow puts settings away, and one that widens has it beside the
       // chat again.
       isSettingsSlidIn = false
+      if slidesSettingsIn {
+        settingsViewController.view.endEditing(true)
+      }
       projectBarController.showsSettingsButton = slidesSettingsIn
     }
     updateSettingsPosition()
@@ -750,9 +753,8 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
   func setSettingsSlidIn(_ isSlidIn: Bool, animated: Bool) {
     guard slidesSettingsIn, isSlidIn != isSettingsSlidIn else { return }
     isSettingsSlidIn = isSlidIn
-    if isSlidIn {
-      view.endEditing(true)
-    }
+    // Putting settings away leaves the chat input alone, which does so as it takes focus.
+    (isSlidIn ? view : settingsViewController.view).endEditing(true)
     updateSettingsPosition()
     guard animated, view.window != nil else { return }
     UIView.animate(
