@@ -111,7 +111,9 @@ public final class KeyboardAppearanceMonitor {
         viewController.view.safeAreaInsets.bottom - viewController.additionalSafeAreaInsets.bottom
         + self.additionalSafeAreaInsets.bottom
       let viewFrame = viewController.view.convert(viewController.view.bounds, to: nil)
-      let screenBottom = UIScreen.main.bounds.maxY
+      // Not the main screen, which is the outer display of an iPhone Duo even when it is open.
+      let screen = viewController.view.window?.windowScene?.screen ?? UIScreen.main
+      let screenBottom = screen.bounds.maxY
       let viewFrameBottomWithSystemSafeAreaInset = viewFrame.maxY - systemSafeAreaBottomInset
       if isAdditionalSafeAreaInsetsManaged {
         viewController.additionalSafeAreaInsets.bottom +=
