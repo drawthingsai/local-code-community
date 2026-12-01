@@ -79,7 +79,8 @@ final class RemoteChatProvider {
   private var conversations = [ProjectThreadIdentifier: Conversation]()
   private var limitsLoad: LimitsLoad?
   private var cachedLimits: (key: ProviderKey, limits: RemoteModelLimits)?
-  private var calibration: (key: ProviderKey, tokenPerByte: Double?, effectiveWindow: Int?)?
+  // A lowered context window is not shared: it stays with the conversation whose server stated it.
+  private var calibration: (key: ProviderKey, tokenPerByte: Double?)?
 
   var profile: RemoteProviderProfile? {
     provider.profile(in: workspace)
@@ -321,7 +322,6 @@ final class RemoteChatProvider {
     let key = ProviderKey(environment.profile)
     if calibration?.key == key {
       state.tokenPerByte = calibration?.tokenPerByte
-      state.effectiveContextWindowTokens = calibration?.effectiveWindow
     }
     let configuration = RemoteAgentConfiguration(
       contextWindowTokens: limits.contextWindowTokens,
@@ -437,10 +437,7 @@ final class RemoteChatProvider {
 
   private func captureCalibration(from agent: RemoteAgent, profile: RemoteProviderProfile?) {
     guard let profile else { return }
-    let state = agent.state
-    calibration = (
-      ProviderKey(profile), state.tokenPerByte, state.effectiveContextWindowTokens
-    )
+    calibration = (ProviderKey(profile), agent.state.tokenPerByte)
   }
 
   private func refreshStatus(for id: ProjectThreadIdentifier, conversation: Conversation) {

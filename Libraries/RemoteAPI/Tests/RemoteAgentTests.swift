@@ -490,11 +490,381 @@ final class RemoteAgentTests: XCTestCase {
 
     XCTAssertEqual(try result?.get().text, "Recovered")
     XCTAssertEqual(provider.requests.count, 3)
-    XCTAssertLessThan(agent.state.effectiveContextWindowTokens ?? .max, 128_000)
+    // The server stated no limit, so the window is only lowered for the recovery.
+    XCTAssertNil(agent.state.effectiveContextWindowTokens)
     XCTAssertTrue(
       agent.state.transcript.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
     XCTAssertFalse(
       agent.state.transcript.contains { $0.text == initialState.transcript[0].text })
+  }
+
+  func testStatedContextLimitLowersTheConversationWindow() throws {
+    let provider = RecordingProvider { _, index in
+      switch index {
+      case 0:
+        return .failure(
+          .provider(
+            statusCode: 400,
+            message: "This model's maximum context length is 65,536 tokens. However, you requested "
+              + "70000 tokens."))
+      case 1:
+        return .success(RemoteCompletion(text: "## Active Task\nAnswer.", toolCalls: []))
+      default:
+        return .success(RemoteCompletion(text: "Recovered", toolCalls: []))
+      }
+    }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 128_000, reservedOutputTokens: 1_024),
+      state: Self.longHistory)
+    XCTAssertEqual(try send("latest", with: agent).get().text, "Recovered")
+    XCTAssertEqual(agent.state.effectiveContextWindowTokens, 65_536)
+  }
+
+  func testStatedContextLimitThatExplainsTheRejectionNeedsNoMargin() throws {
+    // The latest message fits the stated window, but not three quarters of it.
+    let provider = RecordingProvider { request, _ in
+      if request.tools.isEmpty {
+        return .success(RemoteCompletion(text: "## Active Task\nAnswer.", toolCalls: []))
+      }
+      let tokens = RemoteContext.estimatedTokens(
+        messages: request.messages, tools: request.tools, tokenPerByte: nil
+      ).tokens
+      return tokens + 1_024 > 32_768
+        ? .failure(
+          .provider(
+            statusCode: 400, message: "This model's maximum context length is 32768 tokens."))
+        : .success(RemoteCompletion(text: "Recovered", toolCalls: []))
+    }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 131_072, reservedOutputTokens: 1_024),
+      state: RemoteAgentState(transcript: [
+        .user(String(repeating: "first ", count: 8_000)), .assistant("a"), .user("more"),
+        .assistant("b"),
+      ]))
+    XCTAssertEqual(
+      try send(String(repeating: "word ", count: 15_900), with: agent).get().text, "Recovered")
+    XCTAssertEqual(provider.requests.count, 3)
+    XCTAssertEqual(agent.state.effectiveContextWindowTokens, 32_768)
+  }
+
+  func testContextRecoveryIsLimitedPerRequestRatherThanPerTurn() throws {
+    // Each round overflows once, compacts, then calls a tool; the fourth answers.
+    var rounds = 0
+    var shouldOverflow = true
+    let provider = RecordingProvider { request, _ in
+      if request.tools.isEmpty {
+        return .success(RemoteCompletion(text: "## Active Task\nAnswer.", toolCalls: []))
+      }
+      if shouldOverflow {
+        shouldOverflow = false
+        return .failure(.provider(statusCode: 400, message: "maximum context length exceeded"))
+      }
+      shouldOverflow = true
+      rounds += 1
+      return .success(
+        rounds == 4
+          ? RemoteCompletion(text: "Finished", toolCalls: [])
+          : RemoteCompletion(
+            text: "",
+            toolCalls: [RemoteToolCall(id: "call\(rounds)", name: "read", arguments: "{}")]))
+    }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 128_000, reservedOutputTokens: 1_024),
+      state: Self.longHistory,
+      executor: { call, _, completion in
+        completion(
+          RemoteToolExecutionResult(
+            content: String(repeating: "output ", count: 2_000), subtitle: call.name))
+        return nil
+      })
+    XCTAssertEqual(try send("latest", with: agent).get().text, "Finished")
+    XCTAssertNil(agent.state.effectiveContextWindowTokens)
+  }
+
+  func testOversizedRequestCompactsWithItsImagesAndKeepsTheWindow() throws {
+    let old = try paddedImage(bytes: 3_000)
+    let new = try paddedImage(bytes: 4_000)
+    let provider = RecordingProvider { request, _ in
+      let images = request.messages.flatMap(\.images)
+      if images.contains(old), images.contains(new) {
+        return .failure(.requestTooLarge(maximumBytes: 8_000))
+      }
+      return .success(
+        RemoteCompletion(
+          text: request.tools.isEmpty ? "## Active Task\nAnswer." : "Recovered", toolCalls: []))
+    }
+    provider.supportsImageInput = true
+    var state = Self.longHistory
+    state.transcript[0] = .user(String(repeating: "first ", count: 600), images: [old])
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 128_000, reservedOutputTokens: 1_024),
+      state: state)
+    XCTAssertEqual(try send("latest", images: [new], with: agent).get().text, "Recovered")
+    XCTAssertEqual(provider.requests.count, 3)
+    XCTAssertTrue(provider.requests[1].tools.isEmpty)
+    XCTAssertEqual(provider.requests[1].messages.flatMap(\.images), [old])
+    XCTAssertEqual(provider.requests[2].messages.flatMap(\.images), [new])
+    XCTAssertTrue(
+      agent.state.transcript.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
+    XCTAssertNil(agent.state.effectiveContextWindowTokens)
+  }
+
+  func testOversizedRequestInANewThreadFailsWithoutChangingTheWindow() throws {
+    let images = try (0..<3).map { try paddedImage(bytes: 3_000 + $0) }
+    let provider = RecordingProvider { _, _ in
+      .failure(.requestTooLarge(maximumBytes: 8_000))
+    }
+    provider.supportsImageInput = true
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 262_144, reservedOutputTokens: 8_192))
+    XCTAssertEqual(
+      send("Inspect", images: images, with: agent),
+      .failure(.requestTooLarge(maximumBytes: 8_000)))
+    XCTAssertEqual(provider.requests.count, 1)
+    XCTAssertNil(agent.state.effectiveContextWindowTokens)
+  }
+
+  func testOversizedCompactionReplacesTheOldestImages() throws {
+    let images = try (0..<4).map { try paddedImage(bytes: 3_000 + $0) }
+    let latest = try paddedImage(bytes: 2_000)
+    let maximumBytes = 14_000
+    let provider = RecordingProvider { request, _ in
+      let bytes = request.messages.flatMap(\.images).reduce(0) { $0 + $1.base64ByteCount }
+      guard bytes <= maximumBytes else {
+        return .failure(.requestTooLarge(maximumBytes: maximumBytes))
+      }
+      return .success(
+        RemoteCompletion(
+          text: request.tools.isEmpty ? "## Active Task\nAnswer." : "Recovered", toolCalls: []))
+    }
+    provider.supportsImageInput = true
+    var state = Self.longHistory
+    state.transcript[0] = .user(String(repeating: "first ", count: 600), images: images)
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 128_000, reservedOutputTokens: 1_024),
+      state: state)
+    XCTAssertEqual(try send("latest", images: [latest], with: agent).get().text, "Recovered")
+    XCTAssertEqual(agent.state.transcript.flatMap(\.images), [latest])
+    XCTAssertTrue(
+      agent.state.transcript[0].text?.contains(
+        "[Earlier image omitted from active context: \(images[0].description)]") == true)
+    XCTAssertTrue(agent.state.transcript[0].text?.hasPrefix("first first") == true)
+    XCTAssertNil(agent.state.effectiveContextWindowTokens)
+  }
+
+  func testOversizedLatestImagesFailWithoutRewritingHistory() throws {
+    let old = try paddedImage(bytes: 2_000)
+    let new = try paddedImage(bytes: 9_000)
+    for state in [Self.longHistory, Self.shortHistory(images: [old])] {
+      let provider = imageLimitedProvider(maximumBytes: 8_000) { _ in
+        .success(RemoteCompletion(text: "## Active Task\nAnswer.", toolCalls: []))
+      }
+      let agent = makeAgent(
+        provider: provider,
+        configuration: RemoteAgentConfiguration(
+          contextWindowTokens: 128_000, reservedOutputTokens: 1_024),
+        state: state)
+      XCTAssertEqual(
+        send("latest", images: [new], with: agent),
+        .failure(.requestTooLarge(maximumBytes: 8_000)))
+      XCTAssertEqual(provider.requests.count, 1)
+      XCTAssertTrue(agent.state.transcript.starts(with: state.transcript))
+      XCTAssertEqual(
+        agent.state.transcript[state.transcript.count].text,
+        "latest\n[Earlier image omitted from active context: \(new.description)]")
+
+      // The failed images are gone, so sending again needs no recovery.
+      XCTAssertEqual(try send("smaller", images: [old], with: agent).get().text, "Recovered")
+      XCTAssertEqual(provider.requests.count, 2)
+      XCTAssertTrue(agent.state.transcript.starts(with: state.transcript))
+    }
+  }
+
+  func testRequestSizeCheckpointIsChosenToFitTheLimit() throws {
+    // The whole history exceeds the limit, so only its first exchange can be checkpointed.
+    let old = try [4_400, 4_500].map { try paddedImage(bytes: $0) }
+    let new = try paddedImage(bytes: 2_000)
+    let provider = sizeLimitedProvider(maximumBytes: 12_000)
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 262_144, reservedOutputTokens: 8_192),
+      state: RemoteAgentState(transcript: [
+        .user("one", images: [old[0]]), .assistant("saw one"),
+        .user("two", images: [old[1]]), .assistant("saw two"),
+      ]))
+    XCTAssertEqual(try send("latest", images: [new], with: agent).get().text, "Recovered")
+    XCTAssertEqual(
+      provider.requests.map { $0.messages.flatMap(\.images) },
+      [old + [new], [old[0]], [old[1], new]])
+    XCTAssertEqual(agent.state.transcript.flatMap(\.images), [old[1], new])
+    XCTAssertTrue(
+      agent.state.transcript.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
+  }
+
+  func testCompactionThatMeetsTheRequestLimitIsPlannedAgainToFitIt() throws {
+    // The long message brings on a compaction by tokens, which is too large by bytes.
+    let old = try (0..<2).map { try paddedImage(bytes: 90_000 + $0) }
+    let provider = sizeLimitedProvider(maximumBytes: 220_000)
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 32_768, reservedOutputTokens: 1_024),
+      state: RemoteAgentState(transcript: [
+        .user("one", images: [old[0]]), .assistant("saw one"),
+        .user("two", images: [old[1]]), .assistant("saw two"),
+      ]))
+    XCTAssertEqual(
+      try send(String(repeating: "word ", count: 16_000), with: agent).get().text, "Recovered")
+    XCTAssertEqual(
+      provider.requests.map { $0.messages.flatMap(\.images) }, [old, [old[0]], [old[1]]])
+    XCTAssertEqual(provider.requests.map(\.tools.isEmpty), [true, true, false])
+    XCTAssertNil(agent.state.effectiveContextWindowTokens)
+  }
+
+  func testRequestSizeCompactionMayFreeImageBytesInsteadOfTokens() throws {
+    // The old image is most of the bytes to free but few of the tokens, beside a long message.
+    let old = try paddedImage(bytes: 3_000)
+    let new = try (0..<3).map { try paddedImage(bytes: 4_000 + $0) }
+    let provider = imageLimitedProvider(maximumBytes: 17_000) { _ in
+      .success(RemoteCompletion(text: "## Active Task\nAnswer.", toolCalls: []))
+    }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 262_144, reservedOutputTokens: 8_192),
+      state: Self.shortHistory(images: [old]))
+    XCTAssertEqual(
+      try send(String(repeating: "word ", count: 20_000), images: new, with: agent).get().text,
+      "Recovered")
+    XCTAssertEqual(provider.requests.count, 3)
+    XCTAssertEqual(agent.state.transcript.flatMap(\.images), new)
+    XCTAssertTrue(
+      agent.state.transcript.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
+  }
+
+  func testUnusableRequestSizeCheckpointReplacesTheOldestImages() throws {
+    for checkpoint in [
+      RemoteCompletion(text: "", toolCalls: []),
+      RemoteCompletion(text: "## Active Task", toolCalls: [], stopReason: "length"),
+    ] {
+      let old = try paddedImage(bytes: 3_000)
+      let new = try paddedImage(bytes: 4_000)
+      let provider = imageLimitedProvider(maximumBytes: 8_000) { _ in .success(checkpoint) }
+      let agent = makeAgent(provider: provider, state: Self.shortHistory(images: [old]))
+      XCTAssertEqual(try send("latest", images: [new], with: agent).get().text, "Recovered")
+      XCTAssertEqual(agent.state.transcript.flatMap(\.images), [new])
+      XCTAssertEqual(agent.state.transcript.first?.text?.contains("Earlier image omitted"), true)
+      XCTAssertFalse(
+        agent.state.transcript.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
+    }
+  }
+
+  func testLostConnectionDuringRequestSizeCompactionKeepsImages() throws {
+    let old = try paddedImage(bytes: 3_000)
+    let new = try paddedImage(bytes: 4_000)
+    let provider = imageLimitedProvider(maximumBytes: 8_000) { _ in .failure(.network("offline")) }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 32_768, maximumRequestRetries: 1, retryBaseDelay: 0.01),
+      state: Self.shortHistory(images: [old]))
+    XCTAssertEqual(send("latest", images: [new], with: agent), .failure(.network("offline")))
+    XCTAssertEqual(agent.state.transcript.flatMap(\.images), [old, new])
+  }
+
+  func testOversizedRequestKeepsRemovingImagesBelowHalfTheLimit() throws {
+    // Text takes most of the limit, so images already under half of it still have to go.
+    let images = try (0..<3).map { try paddedImage(bytes: 3_000 + $0) }
+    let maximumBytes = 40_000
+    let provider = RecordingProvider { request, _ in
+      // The checkpoint is unusable here, which leaves the images to remove.
+      if request.tools.isEmpty { return .success(RemoteCompletion(text: "", toolCalls: [])) }
+      let bytes = request.messages.reduce(0) { $0 + ($1.text?.utf8.count ?? 0) }
+      guard bytes + Self.imageBytes(request.messages) <= maximumBytes else {
+        return .failure(.requestTooLarge(maximumBytes: maximumBytes))
+      }
+      return .success(RemoteCompletion(text: "Recovered", toolCalls: []))
+    }
+    provider.supportsImageInput = true
+    var state = Self.shortHistory(images: [])
+    state.transcript = images.enumerated().flatMap { index, image -> [RemoteTranscriptEntry] in
+      [.user("Inspect \(index)", images: [image]), .assistant("Seen \(index)")]
+    }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 262_144, reservedOutputTokens: 8_192),
+      state: state)
+    XCTAssertEqual(
+      try send(String(repeating: "word ", count: 7_600), with: agent).get().text, "Recovered")
+    XCTAssertEqual(agent.state.transcript.flatMap(\.images), [])
+  }
+
+  func testRemovingOldImagesStopsAtTheLimitAndKeepsUnansweredImages() throws {
+    let images = try (0..<4).map { try paddedImage(bytes: 3_000 + $0) }
+    let transcript: [RemoteTranscriptEntry] = [
+      .user("Compare", images: [images[0]]),
+      .assistant(nil, toolCalls: [.init(id: "a", name: "read", arguments: "{}")]),
+      .toolResult("one", toolCallID: "a", toolName: "read", isError: false, images: [images[1]]),
+      .assistant(nil, toolCalls: [.init(id: "b", name: "read", arguments: "{}")]),
+      .toolResult("two", toolCallID: "b", toolName: "read", isError: false, images: [images[2]]),
+      .assistant(nil, toolCalls: [.init(id: "c", name: "read", arguments: "{}")]),
+      .toolResult("three", toolCallID: "c", toolName: "read", isError: false, images: [images[3]]),
+    ]
+    let total = images.reduce(0) { $0 + $1.base64ByteCount }
+    XCTAssertNil(RemoteContext.removingOldImages(from: transcript, maximumBytes: total))
+    let trimmed = try XCTUnwrap(
+      RemoteContext.removingOldImages(from: transcript, maximumBytes: total - 1))
+    XCTAssertEqual(trimmed.flatMap(\.images), [images[0], images[2], images[3]])
+    XCTAssertEqual(
+      trimmed[2].toolResults.first?.content,
+      "one\n[Earlier image omitted from active context: \(images[1].description)]")
+    let minimal = try XCTUnwrap(
+      RemoteContext.removingOldImages(from: transcript, maximumBytes: 0))
+    XCTAssertEqual(minimal.flatMap(\.images), [images[0], images[3]])
+    XCTAssertNil(RemoteContext.removingOldImages(from: minimal, maximumBytes: 0))
+  }
+
+  func testStatedContextWindowTokens() {
+    func stated(_ message: String, statusCode: Int = 400) -> Int? {
+      RemoteChatError.provider(statusCode: statusCode, message: message)
+        .statedContextWindowTokens(reservedOutputTokens: 1_000)
+    }
+    XCTAssertEqual(
+      stated("OpenRouter: this endpoint's maximum context length is 8192 tokens."), 8_192)
+    XCTAssertEqual(stated("Max context window of 128,000 tokens exceeded"), 128_000)
+    XCTAssertEqual(stated("prompt is too long: 210000 tokens > 200000 maximum"), 200_000)
+    XCTAssertEqual(
+      stated("prompt is too long: 9000 tokens > 8000 maximum input tokens"), 9_000)
+    XCTAssertNil(stated("maximum context length exceeded: 33000 tokens requested"))
+    XCTAssertNil(stated("Your input exceeds the context window of this model."))
+    XCTAssertNil(stated("maximum context length is 8192 tokens", statusCode: 500))
+    XCTAssertNil(stated("maximum context length is 99999999999999999999 tokens"))
+    XCTAssertEqual(stated("This model's maximum context length is 8192."), 8_192)
+    XCTAssertEqual(stated("maximum context length is 8192, however you requested 9000"), 8_192)
+    for limit in ["128k", "1.5m", "128,000k", "1,048.5k", "0"] {
+      XCTAssertNil(stated("Max context window of \(limit) tokens exceeded"), limit)
+    }
+    XCTAssertNil(stated("prompt is too long: 5 tokens > 0 maximum"))
+    XCTAssertNil(stated("prompt is too long: 5 tokens > 200k maximum"))
+    XCTAssertNil(stated("prompt is too long: 1 tokens > 9223372036854775807 maximum input tokens"))
+    XCTAssertNil(
+      RemoteChatError.requestTooLarge(maximumBytes: 32).statedContextWindowTokens(
+        reservedOutputTokens: 1_000))
+    XCTAssertFalse(RemoteChatError.requestTooLarge(maximumBytes: 32).indicatesContextLimit)
   }
 
   func testCancellationClosesEveryOutstandingToolCallAndIgnoresLateCompletion() {
@@ -690,6 +1060,81 @@ final class RemoteAgentTests: XCTestCase {
     XCTAssertFalse(try XCTUnwrap(result?.get().metrics.isOutputRateEstimated))
   }
 
+  private static let longHistory = RemoteAgentState(
+    transcript: [
+      .user(String(repeating: "first ", count: 600)),
+      .assistant("first answer"),
+      .user(String(repeating: "second ", count: 600)),
+      .assistant("second answer"),
+    ])
+
+  private static func shortHistory(images: [RemoteImage]) -> RemoteAgentState {
+    RemoteAgentState(
+      transcript: [
+        .user("Inspect", images: images), .assistant("A cat."), .user("Thanks"),
+        .assistant("Any time."),
+      ])
+  }
+
+  private static func imageBytes(_ messages: [RemoteTranscriptEntry]) -> Int {
+    messages.flatMap(\.images).reduce(0) { $0 + $1.base64ByteCount }
+  }
+
+  /// Accepts requests whose images fit, and answers checkpoint requests with `checkpoint`.
+  private func imageLimitedProvider(
+    maximumBytes: Int,
+    checkpoint: @escaping (Int) -> Result<RemoteCompletion, RemoteChatError>
+  ) -> RecordingProvider {
+    let provider = RecordingProvider { request, index in
+      guard Self.imageBytes(request.messages) <= maximumBytes else {
+        return .failure(.requestTooLarge(maximumBytes: maximumBytes))
+      }
+      return request.tools.isEmpty
+        ? checkpoint(index) : .success(RemoteCompletion(text: "Recovered", toolCalls: []))
+    }
+    provider.supportsImageInput = true
+    return provider
+  }
+
+  /// Accepts requests whose text and images fit.
+  private func sizeLimitedProvider(maximumBytes: Int) -> RecordingProvider {
+    let provider = RecordingProvider { request, _ in
+      let textBytes = request.messages.reduce(0) { $0 + ($1.text?.utf8.count ?? 0) }
+      guard textBytes + Self.imageBytes(request.messages) <= maximumBytes else {
+        return .failure(.requestTooLarge(maximumBytes: maximumBytes))
+      }
+      return .success(
+        RemoteCompletion(
+          text: request.tools.isEmpty ? "## Active Task\nAnswer." : "Recovered", toolCalls: []))
+    }
+    provider.supportsImageInput = true
+    return provider
+  }
+
+  private func send(
+    _ text: String, images: [RemoteImage] = [], with agent: RemoteAgent
+  ) -> Result<RemoteAgentCompletion, RemoteChatError> {
+    var result: Result<RemoteAgentCompletion, RemoteChatError>?
+    let completion = expectation(description: "turn finished")
+    agent.send(text, images: images, progress: { _ in }) {
+      result = $0
+      completion.fulfill()
+    }
+    wait(for: [completion], timeout: 5)
+    return result ?? .failure(.cancelled)
+  }
+
+  /// A 1×1 PNG padded to a size, so that images differ in bytes but not in tokens.
+  private func paddedImage(bytes: Int) throws -> RemoteImage {
+    var data = try XCTUnwrap(
+      Data(
+        base64Encoded:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      ))
+    data.append(Data(repeating: 0, count: bytes - data.count))
+    return try RemoteImage(data: data)
+  }
+
   private func makeAgent(
     provider: RemoteChatProviding,
     configuration: RemoteAgentConfiguration = RemoteAgentConfiguration(
@@ -762,6 +1207,7 @@ private final class RecordingProvider: RemoteChatProviding {
   }
 
   let modelIdentity: RemoteModelIdentity
+  var supportsImageInput = false
   var requests = [Request]()
   private let response:
     (Request, Int, (RemoteStreamProgress) -> Void) -> Result<RemoteCompletion, RemoteChatError>

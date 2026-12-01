@@ -96,6 +96,8 @@ public struct RemoteImage: Equatable, Sendable, Codable {
 
   var dataURL: String { "data:\(mediaType);base64,\(data.base64EncodedString())" }
 
+  var base64ByteCount: Int { (data.count + 2) / 3 * 4 }
+
   // A conservative planning allowance, not a provider billing formula. Image tokens must
   // never be estimated from base64 length or used to calibrate the text token/byte ratio.
   var estimatedTokens: Int { max(1_024, ((width + 15) / 16) * ((height + 15) / 16)) }

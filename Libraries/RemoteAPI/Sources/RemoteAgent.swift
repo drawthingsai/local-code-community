@@ -122,6 +122,10 @@ public final class RemoteAgent {
     var bypassCompaction = false
     var forceCompaction = false
     var contextRecoveryAttempts = 0
+    // The window to plan with after the server rejected a prompt, until a request completes.
+    var recoveryContextWindowTokens: Int?
+    // The client's byte limit, once a request exceeded it, until a request completes.
+    var exceededRequestBytes: Int?
     var requestRetryCount = 0
     var toolArgumentRegenerationAttempts = 0
     var requestStartedAt: TimeInterval?
@@ -334,10 +338,12 @@ public final class RemoteAgent {
 
   private func prepareRequest(for generation: Generation) {
     let state: RemoteAgentState
+    let planningState: RemoteAgentState
     let revision: Int
     let forceCompaction: Bool
     let bypassCompaction: Bool
     let compactionsForNextRequest: Int
+    let exceededRequestBytes: Int?
     let round: Int
     let previousRequestIdentifier: Int
     lock.lock()
@@ -346,10 +352,12 @@ public final class RemoteAgent {
       return
     }
     state = storedState
+    planningState = self.planningState(for: generation)
     revision = statusRevision
     forceCompaction = generation.forceCompaction
     bypassCompaction = generation.bypassCompaction
     compactionsForNextRequest = generation.compactionsForNextRequest
+    exceededRequestBytes = generation.exceededRequestBytes
     round = generation.round
     previousRequestIdentifier = generation.requestIdentifier
     lock.unlock()
@@ -357,10 +365,11 @@ public final class RemoteAgent {
     let requestIdentifier: Int
 
     let prepared = RemoteContext.preparedContext(
-      state: state, systemPrompt: systemPrompt, tools: tools, configuration: configuration)
+      state: planningState, systemPrompt: systemPrompt, tools: tools,
+      configuration: configuration)
     let compactionRequest = RemoteContext.compactionRequest(
-      state: state, preparedContext: prepared, systemPrompt: systemPrompt, tools: tools,
-      configuration: configuration, force: forceCompaction)
+      state: planningState, preparedContext: prepared, systemPrompt: systemPrompt, tools: tools,
+      configuration: configuration, force: forceCompaction, maximumBytes: exceededRequestBytes)
     let compactionToStart =
       !bypassCompaction
         && compactionsForNextRequest < configuration.maximumCompactionsPerRequest
@@ -369,7 +378,7 @@ public final class RemoteAgent {
     if compactionToStart != nil {
       immediateFailure = nil
     } else if RemoteContext.isHardLimitExceeded(
-      prepared, state: state, configuration: configuration)
+      prepared, state: planningState, configuration: configuration)
     {
       immediateFailure =
         compactionRequest == nil
@@ -560,11 +569,12 @@ public final class RemoteAgent {
           from: completionError, estimatedTokens: request.estimatedTokens,
           generation: generation, compactionRequest: request)
       } else if let updated = RemoteContext.state(
-        byApplying: completion.text, request: request, to: storedState,
+        byApplying: completion.text, request: request, to: planningState(for: generation),
         systemPrompt: systemPrompt,
-        tools: tools, configuration: configuration)
+        tools: tools, configuration: configuration,
+        acceptsFewerImageBytes: generation.exceededRequestBytes != nil)
       {
-        storedState = updated
+        storedState.transcript = updated.transcript
         generation.requestRetryCount = 0
         generation.bypassCompaction = false
         action = .retry
@@ -697,6 +707,9 @@ public final class RemoteAgent {
         previous: storedState.tokenPerByte)
     }
     generation.round += 1
+    generation.contextRecoveryAttempts = 0
+    generation.recoveryContextWindowTokens = nil
+    generation.exceededRequestBytes = nil
     generation.requestRetryCount = 0
     generation.compactionsForNextRequest = 0
     generation.bypassCompaction = false
@@ -990,8 +1003,60 @@ public final class RemoteAgent {
     compactionRequest: RemoteCompactionRequest? = nil
   ) -> RecoveryAction {
     let duringCompaction = compactionRequest != nil
+    // The client's own byte limit, met before sending. Images are nearly all of a request that
+    // large, and their bytes say nothing about tokens, so the context window is not involved.
+    let exceededBytes: Int?
+    switch error {
+    case .requestTooLarge(let maximumBytes):
+      // Nothing below reaches images the model has yet to answer. When they alone do not fit, they
+      // can never be sent: remove them, and leave the history before them as it is.
+      let answeredCount = RemoteContext.answeredCount(in: storedState.transcript)
+      let unanswered = Array(storedState.transcript[answeredCount...])
+      guard RemoteContext.imageBytes(in: unanswered) <= maximumBytes else {
+        storedState.transcript.replaceSubrange(
+          answeredCount..., with: unanswered.map(RemoteContext.replacingImages))
+        statusRevision += 1
+        return .finish(error)
+      }
+      // Compact first, so that the checkpoint describes the images it replaces. A compaction that
+      // met the limit is planned again, now to fit it.
+      if generation.exceededRequestBytes == nil {
+        generation.exceededRequestBytes = maximumBytes
+        generation.requestRetryCount = 0
+        generation.forceCompaction = true
+        generation.bypassCompaction = false
+        generation.compactionsForNextRequest =
+          duringCompaction
+          ? max(0, generation.compactionsForNextRequest - 1) : 0
+        return .retry
+      }
+      exceededBytes = maximumBytes
+    case .compactionFailed, .incompleteResponse:
+      // The checkpoint is unusable. Other failures, such as a lost connection, remove nothing.
+      exceededBytes = duringCompaction ? generation.exceededRequestBytes : nil
+    default:
+      exceededBytes = nil
+    }
+    // Half the limit leaves room for the text, and for more images before this comes up again.
+    // Halving smaller images too frees room when the rest of the request is what is large.
+    if let exceededBytes,
+      let transcript = RemoteContext.removingOldImages(
+        from: storedState.transcript,
+        maximumBytes: min(
+          exceededBytes, RemoteContext.imageBytes(in: storedState.transcript)) / 2)
+    {
+      storedState.transcript = transcript
+      statusRevision += 1
+      generation.requestRetryCount = 0
+      generation.forceCompaction = false
+      if duringCompaction {
+        generation.compactionsForNextRequest = max(
+          0, generation.compactionsForNextRequest - 1)
+      }
+      return .retry
+    }
     if error.indicatesContextLimit, generation.contextRecoveryAttempts < 2,
-      reduceContextWindow(estimatedTokens: estimatedTokens)
+      reduceContextWindow(for: error, estimatedTokens: estimatedTokens, generation: generation)
     {
       generation.contextRecoveryAttempts += 1
       generation.requestRetryCount = 0
@@ -1006,7 +1071,9 @@ public final class RemoteAgent {
       generation.requestRetryCount < configuration.maximumRequestRetries
     {
       generation.requestRetryCount += 1
-      if duringCompaction {
+      if let compactionRequest {
+        // Starting the compaction cleared this; the retry needs the same one.
+        generation.forceCompaction = compactionRequest.requiresCapacityRecovery
         generation.compactionsForNextRequest = max(
           0, generation.compactionsForNextRequest - 1)
       }
@@ -1035,16 +1102,43 @@ public final class RemoteAgent {
     return .finish(error)
   }
 
-  private func reduceContextWindow(estimatedTokens: Int) -> Bool {
-    let currentWindow =
-      storedState.effectiveContextWindowTokens ?? configuration.contextWindowTokens
+  /// The state to plan the generation's requests with. Call with the lock held.
+  private func planningState(for generation: Generation) -> RemoteAgentState {
+    var state = storedState
+    if let recoveryContextWindowTokens = generation.recoveryContextWindowTokens {
+      state.effectiveContextWindowTokens = recoveryContextWindowTokens
+    }
+    return state
+  }
+
+  /// The server said the prompt does not fit. Only a limit it states lowers the conversation's
+  /// window. When the estimate fell short instead, which says nothing about the server's window, a
+  /// lower window plans just this recovery.
+  private func reduceContextWindow(
+    for error: RemoteChatError, estimatedTokens: Int, generation: Generation
+  ) -> Bool {
     let minimumWindow = max(4_096, configuration.reservedOutputTokens * 2)
-    let inferredWindow = max(
-      minimumWindow, estimatedTokens + configuration.reservedOutputTokens)
-    let reducedWindow = max(
-      minimumWindow, min(currentWindow - 1, min(currentWindow * 3 / 4, inferredWindow)))
+    let conversationWindow =
+      storedState.effectiveContextWindowTokens ?? configuration.contextWindowTokens
+    let currentWindow = generation.recoveryContextWindowTokens ?? conversationWindow
+    let statedWindow = error.statedContextWindowTokens(
+      reservedOutputTokens: configuration.reservedOutputTokens
+    ).map { max(minimumWindow, $0) }
+    let inferredWindow = estimatedTokens + configuration.reservedOutputTokens
+    let reducedWindow: Int
+    if let statedWindow, statedWindow < min(currentWindow, inferredWindow) {
+      // The stated limit explains the rejection, so the estimate needs no margin.
+      reducedWindow = statedWindow
+    } else {
+      reducedWindow = max(
+        minimumWindow,
+        min(min(currentWindow, statedWindow ?? currentWindow) * 3 / 4, inferredWindow))
+    }
     guard reducedWindow < currentWindow else { return false }
-    storedState.effectiveContextWindowTokens = reducedWindow
+    if let statedWindow, statedWindow < conversationWindow {
+      storedState.effectiveContextWindowTokens = statedWindow
+    }
+    generation.recoveryContextWindowTokens = reducedWindow
     statusRevision += 1
     return true
   }

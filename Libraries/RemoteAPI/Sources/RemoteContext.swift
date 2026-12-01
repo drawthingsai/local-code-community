@@ -226,7 +226,7 @@ enum RemoteContext {
   static func compactionRequest(
     state: RemoteAgentState, preparedContext: RemotePreparedContext,
     systemPrompt: String, tools: [RemoteFunctionTool],
-    configuration: RemoteAgentConfiguration, force: Bool
+    configuration: RemoteAgentConfiguration, force: Bool, maximumBytes: Int? = nil
   ) -> RemoteCompactionRequest? {
     let contextWindowTokens =
       state.effectiveContextWindowTokens ?? configuration.contextWindowTokens
@@ -289,27 +289,39 @@ enum RemoteContext {
         encodedBytes: estimate.bytes, estimatedTokens: estimate.tokens,
         requiresCapacityRecovery: requiresCapacityRecovery)
     }
-    var lowerBound = 0
-    var upperBound = candidates.count
-    var selectedRequest: RemoteCompactionRequest?
-    while lowerBound < upperBound {
-      let middle = (lowerBound + upperBound) / 2
-      if let request = materializedRequest(for: candidates[middle]),
-        request.estimatedTokens + reserve < contextWindowTokens
-      {
-        selectedRequest = request
-        lowerBound = middle + 1
-      } else {
-        upperBound = middle
+    func largestRequest(fitting maximumBytes: Int?) -> RemoteCompactionRequest? {
+      var lowerBound = 0
+      var upperBound = candidates.count
+      var selectedRequest: RemoteCompactionRequest?
+      while lowerBound < upperBound {
+        let middle = (lowerBound + upperBound) / 2
+        if let request = materializedRequest(for: candidates[middle]),
+          request.estimatedTokens + reserve < contextWindowTokens,
+          maximumBytes.map({ requestBytes(of: request.messages) <= $0 }) ?? true
+        {
+          selectedRequest = request
+          lowerBound = middle + 1
+        } else {
+          upperBound = middle
+        }
       }
+      return selectedRequest
     }
-    return selectedRequest
+    // A prefix that fits the byte limit keeps its images described. When none does, the caller
+    // removes images instead.
+    if let maximumBytes, let request = largestRequest(fitting: maximumBytes) {
+      return request
+    }
+    return largestRequest(fitting: nil)
   }
 
+  /// The state with the request's entries replaced by their checkpoint, or nil when the checkpoint
+  /// is unusable or frees too little. A compaction for the request's size may free image bytes
+  /// instead of tokens.
   static func state(
     byApplying summary: String, request: RemoteCompactionRequest, to state: RemoteAgentState,
     systemPrompt: String, tools: [RemoteFunctionTool],
-    configuration: RemoteAgentConfiguration
+    configuration: RemoteAgentConfiguration, acceptsFewerImageBytes: Bool = false
   ) -> RemoteAgentState? {
     let summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !summary.isEmpty else { return nil }
@@ -325,7 +337,11 @@ enum RemoteContext {
       summary, to: Array(updated.transcript.dropFirst(request.sourceMessageCount)))
     let prepared = preparedContext(
       state: updated, systemPrompt: systemPrompt, tools: tools, configuration: configuration)
-    guard prepared.estimatedTokens < request.estimatedTokensBefore * 9 / 10 else { return nil }
+    let freesImageBytes =
+      acceptsFewerImageBytes
+      && imageBytes(in: updated.transcript) < imageBytes(in: state.transcript)
+    guard freesImageBytes || prepared.estimatedTokens < request.estimatedTokensBefore * 9 / 10
+    else { return nil }
     return updated
   }
 
@@ -412,19 +428,31 @@ enum RemoteContext {
   static func estimatedTokens(
     messages: [RemoteTranscriptEntry], tools: [RemoteFunctionTool], tokenPerByte: Double?
   ) -> (tokens: Int, bytes: Int) {
-    let bytes =
-      (try? JSONEncoder().encode(
-        EstimateEnvelope(messages: flattenedTranscript(messages), tools: tools)
-      ).count)
-      ?? messages.reduce(0) {
-        $0 + ($1.text?.utf8.count ?? 0)
-          + $1.toolResults.reduce(0) { $0 + $1.content.utf8.count }
-      }
+    let bytes = encodedTextBytes(messages: messages, tools: tools)
     let ratio = tokenPerByte ?? (1.0 / 3.0)
     let images = messages.flatMap(\.images)
     let imageTokens = images.reduce(0) { $0 + $1.estimatedTokens }
     // Usage includes image tokens; do not calibrate the text ratio from these requests.
     return (max(1, Int(ceil(Double(bytes) * ratio))) + imageTokens, images.isEmpty ? bytes : 0)
+  }
+
+  private static func encodedTextBytes(
+    messages: [RemoteTranscriptEntry], tools: [RemoteFunctionTool]
+  ) -> Int {
+    (try? JSONEncoder().encode(
+      EstimateEnvelope(messages: flattenedTranscript(messages), tools: tools)
+    ).count)
+      ?? messages.reduce(0) {
+        $0 + ($1.text?.utf8.count ?? 0)
+          + $1.toolResults.reduce(0) { $0 + $1.content.utf8.count }
+      }
+  }
+
+  /// About the size of a request body. The twentieth on top covers what a client adds: its own
+  /// fields, and escaped slashes in base64.
+  private static func requestBytes(of messages: [RemoteTranscriptEntry]) -> Int {
+    let bytes = encodedTextBytes(messages: messages, tools: []) + imageBytes(in: messages)
+    return bytes + bytes / 20
   }
 
   private static func flattenedTranscript(
@@ -452,6 +480,56 @@ enum RemoteContext {
       }
       return message
     }
+  }
+
+  /// The bytes a request spends on the transcript's images.
+  static func imageBytes(in transcript: [RemoteTranscriptEntry]) -> Int {
+    transcript.reduce(0) { $0 + $1.images.reduce(0) { $0 + $1.base64ByteCount } }
+  }
+
+  /// How many entries the model has answered; the ones after were never in a completed request.
+  static func answeredCount(in transcript: [RemoteTranscriptEntry]) -> Int {
+    transcript.lastIndex { $0.role == .assistant }.map { $0 + 1 } ?? 0
+  }
+
+  /// The transcript with its oldest images replaced by placeholders until the images left take at
+  /// most `maximumBytes` encoded, or nil when no image can be removed. The user's latest message
+  /// and anything the model has not answered keep theirs.
+  static func removingOldImages(
+    from transcript: [RemoteTranscriptEntry], maximumBytes: Int
+  ) -> [RemoteTranscriptEntry]? {
+    var transcript = transcript
+    var bytes = imageBytes(in: transcript)
+    let latestUserIndex = transcript.lastIndex { $0.role == .user }
+    var didRemove = false
+    for index in 0..<answeredCount(in: transcript) where index != latestUserIndex {
+      guard bytes > maximumBytes else { break }
+      guard !transcript[index].images.isEmpty else { continue }
+      bytes -= imageBytes(in: [transcript[index]])
+      didRemove = true
+      transcript[index] = replacingImages(in: transcript[index])
+    }
+    return didRemove ? transcript : nil
+  }
+
+  /// The entry with a placeholder in place of each image.
+  static func replacingImages(in entry: RemoteTranscriptEntry) -> RemoteTranscriptEntry {
+    var entry = entry
+    entry.content = entry.content.map { block in
+      switch block {
+      case .image(let image):
+        return .text("\n[Earlier image omitted from active context: \(image.description)]")
+      case .toolResult(var result):
+        for image in result.images {
+          result.content += "\n[Earlier image omitted from active context: \(image.description)]"
+        }
+        result.images = []
+        return .toolResult(result)
+      default:
+        return block
+      }
+    }
+    return entry
   }
 
   static func atomicBoundaries(_ messages: [RemoteTranscriptEntry]) -> [Int] {
