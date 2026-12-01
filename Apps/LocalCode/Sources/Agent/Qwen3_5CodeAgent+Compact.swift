@@ -31,7 +31,8 @@ extension Qwen3_5CodeAgent {
   static let contextCheckpointCompactionSummaryPrefix = """
     Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:
     """
-  static let continueAfterCompactionPrompt = "Continue the unfinished task."
+  static let continueAfterCompactionPrompt =
+    "Continue the unfinished task. Any tool call in your last message did not run."
   private static let readResponsePreviewTokenThreshold = 8_192
   private static let toolResponseExternalizationTokenThreshold = 2_048
   private static let toolResponsePreviewLineLimit = 40

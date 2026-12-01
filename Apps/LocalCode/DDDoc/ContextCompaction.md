@@ -127,9 +127,11 @@ request arrives and the existing prefix is already above the checkpoint
 threshold, the agent holds that request aside, checkpoints the existing
 conversation first, and then processes the original request against the
 rebuilt prefix. If checkpointing interrupted an unfinished generation or tool
-loop, it issues the fixed prompt "Continue the unfinished task." If the
-completed response only needed to compact context for the next request, the
-checkpoint ends after the bridge and returns the already completed response.
+loop, it issues a fixed prompt to continue the unfinished task, which says that
+any tool call in the last message did not run, because the bridge's calls are
+not executed. If the completed response only needed to compact context for the
+next request, the checkpoint ends after the bridge and returns the already
+completed response.
 
 Checkpoint construction is all-or-nothing with respect to continuation state.
 Before starting the handoff, the agent keeps the pre-checkpoint prefix. If
