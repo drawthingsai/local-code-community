@@ -119,6 +119,10 @@ enum RemoteContext {
     Treat retained assistant conclusions as the result of those operations. Do not invent \
     omitted commands, tool output, or reasoning.
 
+    Record only what is already known. Do not continue, check, or solve any part of the task, in \
+    your thinking or in the checkpoint: if something is unresolved, note it as open in one line \
+    and move on.
+
     Use these headings:
     ## Active Task
     ## Constraints and Preferences
@@ -134,7 +138,7 @@ enum RemoteContext {
     outputs, test results, tool failures, and why decisions were made. When a previous checkpoint \
     is present, update it with the new events instead of discarding still-relevant facts. \
     Distinguish completed work from remaining work. Be concise but specific. Output only the \
-    checkpoint body.
+    checkpoint body, and end it after the last heading above.
     """
 
   static func compactionReserveTokens(

@@ -969,6 +969,7 @@ public final class GLM5_3CodeAgent: CodeAgent {
           appendGeneratedTokens(outputTokensBeforeDecode)
           var generated = [Int32]()
           var didPause = false
+          var didFillContext = false
           let shouldRestoreFromCache = kvCache.isEmpty
           restoredTokenLength = 0
           let tokenGPU = graph.variable(Tensor<Int32>(inputTokens).toGPU(0))
@@ -1022,6 +1023,13 @@ public final class GLM5_3CodeAgent: CodeAgent {
               }
               if decision == .abort {
                 stoppedByUser = true
+              }
+              // A summary that fills the context has run away.
+              if compactionState == .handoffSummary, !didPause, !stoppedByUser,
+                contextTokens.count + tokens.count >= Self.maximumContextLength
+              {
+                didFillContext = true
+                return .abort
               }
               return GLM5_3TextGenerator.ContinuationState(decision)
             }
@@ -1164,15 +1172,29 @@ public final class GLM5_3CodeAgent: CodeAgent {
             generation.outputTokens, thinkingBudget: thisThinkingBudget)
 
           if compactionState == .handoffSummary {
-            let handoffSummary = latestParsed.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !handoffSummary.isEmpty else {
+            // A call in the summary goes on with the task, and never runs.
+            let handoffSummary =
+              (latestParsed.parser.toolCalls.isEmpty
+              ? latestParsed.output
+              : GLM5_3ToolCallParser.removeToolCalls(latestParsed.output))
+              .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !handoffSummary.isEmpty, !didFillContext else {
+              kvCache = KVCache()
+              cachedTokenLength = 0
+              // Run it again with another seed, unless a full context has no room for one.
+              if Self.maximumContextLength - generation.baseContextTokens.count
+                >= Self.minimumGenerationReserve / 2
+              {
+                state.seed &+= 1
+                DynamicGraph.setSeed(state.seed)
+                state.thisGeneration = nil
+                continue
+              }
               if let prefixTokensBeforeContextCheckpointCompaction {
                 prefixTokens = prefixTokensBeforeContextCheckpointCompaction
                 prefixEmbedSpans = state.prefixEmbedSpansBeforeContextCheckpointCompaction ?? []
               }
               shouldReinsertSystemReminderAfterCompaction = false
-              kvCache = KVCache()
-              cachedTokenLength = 0
               break
             }
             let (_, safeHandoffTokens, _, _, _) = safeTokenizer.tokenize(

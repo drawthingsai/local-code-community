@@ -854,15 +854,25 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
               cachedTokenLength = 0
             }
             let contextTokens = systemTokens + prefixTokens + userTurnTokens
-            let thisThinkingBudget =
-              thinkingBudget > 0 && compactionState != .bridge
-              ? min(
-                thinkingBudget,
-                max(
-                  1,
-                  Self.maximumContextLength - contextTokens.count
-                    - Self.minimumGenerationReserve))
-              : 0
+            let thisThinkingBudget: Int
+            switch compactionState {
+            case .none:
+              thisThinkingBudget =
+                thinkingBudget > 0
+                ? min(
+                  thinkingBudget,
+                  max(
+                    1,
+                    Self.maximumContextLength - contextTokens.count
+                      - Self.minimumGenerationReserve))
+                : 0
+            case .handoffSummary:
+              // A summary's thinking runs to its end: cut off, the model can call a tool instead of
+              // writing the summary. It stops at the end of the context instead.
+              thisThinkingBudget = max(0, thinkingBudget)
+            case .bridge:
+              thisThinkingBudget = 0
+            }
             var thisGeneration = SuspendedGeneration(
               userTurnTokens: userTurnTokens, baseContextTokens: contextTokens,
               thinkingBudget: thisThinkingBudget,
@@ -1029,6 +1039,7 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
           appendGeneratedTokens(outputTokensBeforeDecode)
           var generated = [Int32]()
           var didPause = false
+          var didFillContext = false
           let tokenGPU = graph.variable(Tensor<Int32>(inputTokens).toGPU(0))
           let thisOutputTokens = textGenerator.decode(
             graph: graph, tokens: tokenGPU, tokenOffset: tokenOffset,
@@ -1076,6 +1087,13 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
               }
               if decision == .abort {
                 stoppedByUser = true
+              }
+              // A summary that fills the context has run away.
+              if compactionState == .handoffSummary, !didPause, !stoppedByUser,
+                contextTokens.count + tokens.count >= Self.maximumContextLength
+              {
+                didFillContext = true
+                return .abort
               }
               return DeepSeekGenerationContinuationState(decision)
             }
@@ -1211,15 +1229,31 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
             generation.outputTokens, thinkingBudget: thisThinkingBudget)
 
           if compactionState == .handoffSummary {
-            let handoffSummary = latestParsed.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !handoffSummary.isEmpty else {
+            // A call in the summary goes on with the task, and never runs.
+            let handoffSummary =
+              (latestParsed.parser.toolCalls.isEmpty
+              ? latestParsed.output
+              : ToolCallParser.removeToolCalls(latestParsed.output, format: Self.toolCallFormat))
+              .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !handoffSummary.isEmpty, !didFillContext else {
+              kvCache = KVCache()
+              cachedTokenLength = 0
+              // Run it again with another seed, unless that can't help: a greedy summary without
+              // thinking repeats itself, and a full context has no room for one.
+              if thinkingBudget > 0 || !deterministic,
+                Self.maximumContextLength - generation.baseContextTokens.count
+                  >= Self.minimumGenerationReserve / 2
+              {
+                state.seed &+= 1
+                DynamicGraph.setSeed(state.seed)
+                state.thisGeneration = nil
+                continue
+              }
               if let prefixTokensBeforeContextCheckpointCompaction {
                 prefixTokens = prefixTokensBeforeContextCheckpointCompaction
                 prefixEmbedSpans = state.prefixEmbedSpansBeforeContextCheckpointCompaction ?? []
               }
               shouldReinsertSystemReminderAfterCompaction = false
-              kvCache = KVCache()
-              cachedTokenLength = 0
               break
             }
             let (_, safeHandoffTokens, _, _, _) = safeTokenizer.tokenize(

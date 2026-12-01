@@ -14,7 +14,7 @@ extension DeepSeek4CodeAgent {
 
   static var contextCheckpointCompactionPrompt: String {
     """
-    You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+    You are performing a CONTEXT CHECKPOINT COMPACTION. Stop working on the task. Create a handoff summary for another LLM that will resume the task.
 
     Include:
     - Current progress and key decisions made
@@ -22,7 +22,9 @@ extension DeepSeek4CodeAgent {
     - What remains to be done (clear next steps)
     - Any critical data, examples, or references needed to continue
 
-    Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
+    Record only what is already known. Do not continue, check or solve any part of the task, in your thinking or in the summary: if something is unresolved, note it as open in one line and move on.
+
+    Be concise, structured, and focused on helping the next LLM seamlessly continue the work. End the summary after the last item above.
     """
   }
   static var contextCheckpointCompactionSummaryPrefix: String {
