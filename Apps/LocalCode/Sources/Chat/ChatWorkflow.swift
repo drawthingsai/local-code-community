@@ -2666,8 +2666,7 @@ extension ChatWorkflow: ItemSelectWorkflowDelegate {
         ExternalURLPolicy.revealURL(forFolder: fileURLs[0].deletingLastPathComponent()))
     }
     // Keep files another downloaded model still needs, such as an engram its variants share.
-    let filesRequired = LLMZoo.availableFiles(excluding: LLMZoo.self).union(
-      LLMZoo.availableFiles(excluding: specification.file))
+    let filesRequired = LLMZoo.availableFiles(excluding: specification.file)
     let removingFileURLs = fileURLs.filter { !filesRequired.contains($0.lastPathComponent) }
     guard !removingFileURLs.isEmpty else { return UIMenu(children: [revealAction]) }
     let removeDownloadAction = UIAction(
