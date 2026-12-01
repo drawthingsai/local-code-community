@@ -39,11 +39,14 @@ open class SheetViewController: UIViewController {
       view.backgroundColor = contentView.backgroundColor
       contentView.backgroundColor = nil
     }
-    if #available(iOS 26.1, macCatalyst 26.1, *) {
-      let detent = UISheetPresentationController.Detent.large()
-      detent.backgroundEffect = isUnderSideBar ? UIVisualEffect() : nil
-      sheetPresentationController?.detents = [detent]
-    }
+    // Mac Catalyst has no detent background effect, and no side bar.
+    #if !targetEnvironment(macCatalyst)
+      if #available(iOS 26.1, *) {
+        let detent = UISheetPresentationController.Detent.large()
+        detent.backgroundEffect = isUnderSideBar ? UIVisualEffect() : nil
+        sheetPresentationController?.detents = [detent]
+      }
+    #endif
     view.setNeedsLayout()
   }
 
