@@ -2755,6 +2755,7 @@ extension ChatWorkflow {
   private func presentSettings(interactive: Bool, completion: (() -> Void)? = nil) {
     dispatchPrecondition(condition: .onQueue(.main))
     viewController.view.endEditing(true)
+    (viewController as? ChatViewControllerForiPhone)?.removeSettingsViewController()
     settingsWorkflow.presentInteractively = interactive
     viewController.present(
       settingsWorkflow.viewControllable, animated: true, completion: completion)

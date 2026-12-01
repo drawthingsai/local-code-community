@@ -55,11 +55,8 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
   private(set) var isSettingsBeside = false
   /// An unfolded iPhone Duo held wide has room for settings beside the chat. Turned upright it
   /// goes back to bars along the top, and to the layout of any other phone with them.
-  var canShowSettingsBeside: Bool {
-    guard #available(iOS 27.1, *) else { return false }
-    return traitCollection.horizontalSizeClass == .regular
-      && traitCollection.verticalBarEdge != .unspecified
-  }
+  private(set) var canShowSettingsBeside = false
+  private var settingsWidth = settingsBesideWidth
   /// How wide settings is beside the chat with the phone open flat: as wide as it is over the
   /// chat on a 402 pt wide iPhone, which shows its title in full. Like the leading column the
   /// system gives a split view on this display, which is 320 pt, it stops well short of the fold.
@@ -68,9 +65,11 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
   private let chatInputController: ChatInputController
   private let projectBarController: ProjectBarController
   private let emptyBannerController: EmptyBannerController
+  /// Once it has been beside the chat, settings waits off the leading edge while away, so a turn of
+  /// the phone slides it out and back in with the rest of the layout, until
+  /// `removeSettingsViewController` takes it out to present it over the chat.
   private let settingsViewController: UIViewController
   private var chatContainerLeadingConstraint: Constraint?
-  private var settingsBesideWidthConstraint: Constraint?
   private var backgroundViewTopConstraint: Constraint?
   private var statusBarBackgroundViewHeightConstraint: Constraint?
   private var onboardingViewController: OnboardingViewController?
@@ -83,6 +82,9 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
   private var chatBannerBottomToQueueConstraint: Constraint?
   private var chatInputHorizontalConstraint: Constraint?
   private var keyboardAppearanceMonitor: KeyboardAppearanceMonitor? = nil
+  /// How long the turn of the phone that is under way takes.
+  private var turnDuration: TimeInterval?
+  private var sideBarWidth: CGFloat = 0
 
   /// Its layout margins hold its safe area, and the chat lays out in those. See
   /// `updateChatSafeArea`.
@@ -421,7 +423,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       registerForTraitChanges(
         UITraitCollection.systemTraitsAffectingVerticalBarEdge + [UITraitHorizontalSizeClass.self]
       ) { (self: ChatViewControllerForiPhone, _: UITraitCollection) in
-        self.updateForVerticalBar()
+        self.view.setNeedsLayout()
       }
     }
 
@@ -432,33 +434,71 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       scrollToItem: !projectHistoryItems.isEmpty)
   }
 
-  override func viewIsAppearing(_ animated: Bool) {
-    super.viewIsAppearing(animated)
-    if #available(iOS 27.1, *) {
-      updateForVerticalBar()
+  override func viewWillTransition(
+    to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
+  ) {
+    super.viewWillTransition(to: size, with: coordinator)
+    guard #available(iOS 27.1, *) else { return }
+    if coordinator.isAnimated {
+      turnDuration = coordinator.transitionDuration
+      coordinator.animate(alongsideTransition: nil) { _ in
+        self.turnDuration = nil
+      }
+    }
+    // The scene has the size class the window ends with. In an unfold, this view controller still
+    // has the one it starts with.
+    guard size.width > size.height,
+      view.window?.windowScene?.traitCollection.horizontalSizeClass == .regular
+    else {
+      // Constraints update ahead of the layout pass. The labels in the chat would be measured there
+      // in what settings leaves of the new width, and keep the width they wrap at.
+      chatContainerLeadingConstraint?.update(offset: 0)
+      return
+    }
+    if settingsViewController.presentingViewController != nil {
+      // Open over the chat, settings stays open and moves beside it. With something of its own
+      // open over it, it stays where it is.
+      guard settingsViewController.presentedViewController == nil else { return }
+      let isBeside = !settingsViewController.isBeingDismissed || !hidesSettingsBeside
+      settingsViewController.dismiss(animated: false) {
+        self.addSettingsViewController(frame: self.settingsViewController.view.frame)
+        // This runs before dismiss returns, unless settings is still opening or closing. Then it
+        // runs when that ends, after the layout for the new size.
+        if self.canShowSettingsBeside {
+          self.setSettingsBeside(isBeside, animated: true)
+        } else {
+          self.updateSettingsBeside(isBeside)
+        }
+      }
+    } else if !hidesSettingsBeside {
+      // Settings starts off the leading edge, so a turn of the phone slides it in.
+      addSettingsViewController(
+        frame: CGRect(
+          x: -settingsWidth, y: 0, width: settingsWidth, height: view.bounds.height))
+    }
+  }
+
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    guard let turnDuration else { return }
+    // The safe area follows the size in a turn of the phone, at once but outside the animation that
+    // turns the screen. This has the layout it changes move along with that animation.
+    UIView.animate(withDuration: turnDuration) {
+      self.view.setNeedsLayout()
+      self.view.layoutIfNeeded()
     }
   }
 
   override func viewWillLayoutSubviews() {
     super.viewWillLayoutSubviews()
-    guard settingsViewController.parent === self else { return }
-    // Held half folded, settings and the chat have a half each and meet on the fold, which is
-    // where the system moves a split view's columns too.
-    var settingsWidth = Self.settingsBesideWidth
-    if #available(iOS 27.1, *),
-      let fold = view.reservedRegions(kind: .division).first(where: {
-        $0.frame.height > $0.frame.width
-      })
-    {
-      settingsWidth = fold.frame.midX
+    if #available(iOS 27.1, *) {
+      updateForDisplay()
     }
-    settingsBesideWidthConstraint?.update(offset: settingsWidth)
-    chatContainerLeadingConstraint?.update(offset: isSettingsBeside ? settingsWidth : 0)
+    updateChatSafeArea()
   }
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    updateChatSafeArea()
     // With settings over the chat, the chat takes the settings color above where settings starts
     // and keeps its own below. Settings starts below the status bar on most phones. Where it
     // starts at the top, as on an unfolded iPhone Duo turned upright, the chat's own color runs
@@ -490,57 +530,33 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
 
   /// Shows settings beside the chat or puts it away. The chat has the width that is left.
   func setSettingsBeside(_ isBeside: Bool, animated: Bool) {
-    guard isBeside != isSettingsBeside else { return }
-    // Still open over the chat, as it stays with something of its own open over it, settings
-    // cannot also go beside the chat.
-    guard !isBeside || settingsViewController.presentingViewController == nil else { return }
-    if isBeside, settingsViewController.parent !== self {
-      addChild(settingsViewController)
-      view.insertSubview(settingsViewController.view, belowSubview: chatContainerView)
-      settingsViewController.view.snp.remakeConstraints { make in
-        make.top.bottom.equalToSuperview()
-        // A width settings can lay out in. The layout pass below sets it for how the phone is
-        // held.
-        settingsBesideWidthConstraint = make.width.equalTo(Self.settingsBesideWidth).constraint
-        make.trailing.equalTo(chatContainerView.snp.leading)
-      }
-      settingsViewController.didMove(toParent: self)
-      // Settings takes the look it ends with when it slides in over the chat.
-      (settingsViewController as? AnimatingTransitioningPresentable)?.animate(
-        alongsideTransition: .easeIn)
-      view.layoutIfNeeded()
-    }
-    isSettingsBeside = isBeside
-    if isBeside {
-      settingsBorderView.alpha = 1
-    }
-    updateChatSafeArea()
-    view.setNeedsLayout()
-    let completion = { [self] (_: Bool) in
-      // Put away, settings leaves once it is out of sight, unless it was shown again meanwhile.
-      guard !isSettingsBeside, settingsViewController.parent === self else { return }
-      settingsViewController.willMove(toParent: nil)
-      settingsBorderView.alpha = 0
-      settingsViewController.view.snp.removeConstraints()
-      settingsViewController.view.removeFromSuperview()
-      // Presented over the chat again, it is placed by its frame, and starts from the look it
-      // has before it slides in.
-      settingsViewController.view.translatesAutoresizingMaskIntoConstraints = true
-      (settingsViewController as? AnimatingTransitioningPresentable)?.animate(
-        alongsideTransition: .easeOut)
-      settingsViewController.removeFromParent()
-    }
+    guard canShowSettingsBeside, isBeside != isSettingsBeside else { return }
     guard animated, view.window != nil else {
-      view.layoutIfNeeded()
-      completion(true)
+      updateSettingsBeside(isBeside)
+      view.setNeedsLayout()
       return
     }
     UIView.animate(
       withDuration: 0.4, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
       options: [.beginFromCurrentState, .curveEaseOut],
       animations: {
+        self.updateSettingsBeside(isBeside)
+        self.view.setNeedsLayout()
         self.view.layoutIfNeeded()
-      }, completion: completion)
+      })
+  }
+
+  /// Takes settings out of the view to present it over the chat.
+  func removeSettingsViewController() {
+    guard settingsViewController.parent === self else { return }
+    isSettingsBeside = false
+    settingsViewController.willMove(toParent: nil)
+    settingsViewController.view.removeFromSuperview()
+    settingsViewController.view.accessibilityElementsHidden = false
+    // Presented, it starts from the look it has before it slides in.
+    (settingsViewController as? AnimatingTransitioningPresentable)?.animate(
+      alongsideTransition: .easeOut)
+    settingsViewController.removeFromParent()
   }
 
   // MARK: - ChatViewControllable
@@ -807,26 +823,74 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
   /// Settings and new chat are in the bar down the side where an iPhone Duo has one, and in the
   /// project bar otherwise. Settings is beside the chat where there is room, unless it was put
   /// away there.
+  ///
+  /// This is decided in the layout pass, from the size it lays out for, because the one that
+  /// follows a turn of the phone runs inside the animation that turns the screen. The traits change
+  /// about 0.2 s before it.
   @available(iOS 27.1, *)
-  private func updateForVerticalBar() {
-    let hasVerticalBar = traitCollection.verticalBarEdge != .unspecified
-    navigationController?.setNavigationBarHidden(!hasVerticalBar, animated: false)
+  private func updateForDisplay() {
+    guard let window = view.window, let navigationController else { return }
+    let isRegular = traitCollection.horizontalSizeClass == .regular
+    let canShowSettingsBeside = isRegular && view.bounds.width > view.bounds.height
+    let hasVerticalBar =
+      traitCollection.verticalBarEdge != .unspecified && (canShowSettingsBeside || !isRegular)
+    if navigationController.isNavigationBarHidden == hasVerticalBar {
+      navigationController.setNavigationBarHidden(!hasVerticalBar, animated: false)
+    }
     projectBarController.showsButtonsInVerticalBar = hasVerticalBar
-    guard canShowSettingsBeside else {
-      setSettingsBeside(false, animated: false)
-      return
+    // Held half folded, settings and the chat have a half each and meet on the fold, which is
+    // where the system moves a split view's columns too.
+    let fold = window.reservedRegions(kind: .division).first {
+      $0.frame.height > $0.frame.width
     }
-    guard !isSettingsBeside else { return }
-    guard settingsViewController.presentingViewController != nil else {
-      setSettingsBeside(!hidesSettingsBeside, animated: false)
-      return
+    settingsWidth = fold?.frame.midX ?? Self.settingsBesideWidth
+    // Settings moved from over the chat is beside it already, even where it was put away.
+    let isBeside =
+      canShowSettingsBeside
+      && (isSettingsBeside || (!self.canShowSettingsBeside && !hidesSettingsBeside))
+    self.canShowSettingsBeside = canShowSettingsBeside
+    if isBeside != isSettingsBeside {
+      updateSettingsBeside(isBeside)
     }
-    // Settings was open over the chat when the phone unfolded, and moves beside it. With
-    // something of its own open over it, it stays where it is.
-    guard settingsViewController.presentedViewController == nil else { return }
-    settingsViewController.dismiss(animated: false) {
-      guard self.canShowSettingsBeside else { return }
-      self.setSettingsBeside(true, animated: false)
+    chatContainerLeadingConstraint?.update(offset: isSettingsBeside ? settingsWidth : 0)
+    guard settingsViewController.parent === self else { return }
+    settingsViewController.view.frame = CGRect(
+      x: isSettingsBeside ? 0 : -settingsWidth, y: 0, width: settingsWidth,
+      height: view.bounds.height)
+  }
+
+  private func updateSettingsBeside(_ isBeside: Bool) {
+    if isBeside {
+      addSettingsViewController(
+        frame: CGRect(
+          x: -settingsWidth, y: 0, width: settingsWidth, height: view.bounds.height))
+    }
+    guard settingsViewController.parent === self else { return }
+    isSettingsBeside = isBeside
+    settingsBorderView.alpha = isBeside ? 1 : 0
+    settingsViewController.view.accessibilityElementsHidden = !isBeside
+    if !isBeside {
+      settingsViewController.view.endEditing(true)
+    }
+  }
+
+  private func addSettingsViewController(frame: CGRect) {
+    // Still open over the chat, as it stays with something of its own open over it, settings
+    // cannot also go beside the chat.
+    guard settingsViewController.parent == nil,
+      settingsViewController.presentingViewController == nil
+    else { return }
+    UIView.performWithoutAnimation {
+      addChild(settingsViewController)
+      // Laid out before it goes in, it moves as a whole from there.
+      settingsViewController.view.frame = frame
+      settingsViewController.view.layoutIfNeeded()
+      view.insertSubview(settingsViewController.view, belowSubview: settingsBorderView)
+      settingsViewController.view.accessibilityElementsHidden = true
+      settingsViewController.didMove(toParent: self)
+      // Settings takes the look it ends with when it slides in over the chat.
+      (settingsViewController as? AnimatingTransitioningPresentable)?.animate(
+        alongsideTransition: .easeIn)
     }
   }
 
@@ -839,13 +903,15 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     // which leaves its center alone.
     let pushedView: UIView = navigationController?.view ?? view
     guard pushedView.center.x == pushedView.bounds.midX else { return }
-    var safeAreaInsets = view.safeAreaInsets
-    if let window = view.window, navigationController?.isNavigationBarHidden == false {
-      // The navigation bar that feeds an iPhone Duo's side bar has no height, but it sits a
-      // little way down the display, and the safe area starts below it. The chat has nothing
-      // to clear there. It starts where the window's safe area does, as settings beside it
-      // does.
-      safeAreaInsets.top = window.safeAreaInsets.top
+    // Not the view's safe area, which starts below the navigation bar that feeds an iPhone Duo's
+    // side bar. That bar has no height, and the chat has nothing to clear there.
+    var safeAreaInsets = view.window?.safeAreaInsets ?? view.safeAreaInsets
+    if safeAreaInsets.right > 0 {
+      sideBarWidth = safeAreaInsets.right
+    } else if canShowSettingsBeside, turnDuration != nil {
+      // A turn to wide starts with the safe area the phone turns from.
+      safeAreaInsets.top = 0
+      safeAreaInsets.right = sideBarWidth
     }
     if canShowSettingsBeside, !isSettingsBeside {
       // With an unfolded iPhone Duo's width to itself, the chat is centered on the fold. It
