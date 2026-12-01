@@ -2899,7 +2899,7 @@
 "location" = "Speicherort";
 "serve_context_cache_detail" = "Eine Unterhaltung, die an eine frühere Anfrage anschließt, macht dort weiter, statt alles neu zu lesen. Diese Datei wird mit den Chats im Arbeitsordner geteilt.";
 "limits" = "Grenzen";
-"serve_limits_detail" = "Anfragen laufen nacheinander, da die Modelle noch nicht bündeln können. Bis zu 128 weitere warten, und ein laufender Chat hat immer Vorrang. Zwischen Anfragen wird nichts gespeichert, daher sendet jede die gesamte Unterhaltung. Bilder werden noch nicht unterstützt.";
+"serve_limits_detail" = "Anfragen laufen nacheinander, da die Modelle noch nicht bündeln können. Bis zu 128 weitere warten, und ein laufender Chat hat immer Vorrang. Zwischen Anfragen wird nichts gespeichert, daher sendet jede die gesamte Unterhaltung. Bilder müssen als Base64-Daten an ein Modell gesendet werden, das sie versteht.";
 "port_x_is_in_use" = "Port %@ wird von einer anderen App verwendet";
 
 "local_model_not_on_phone" = "Dieses Modell ist nicht auf diesem iPhone und zu groß, um es hier herunterzuladen. Wählen Sie ein anderes Modell.";

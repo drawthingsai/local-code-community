@@ -2859,7 +2859,7 @@
 "location" = "Ubicación";
 "serve_context_cache_detail" = "Una conversación que continúa una solicitud anterior sigue donde se quedó en lugar de leerlo todo otra vez. Este archivo se comparte con los chats de la carpeta de trabajo.";
 "limits" = "Límites";
-"serve_limits_detail" = "Las solicitudes se ejecutan de una en una, ya que los modelos aún no admiten lotes. Hasta 128 más esperan en cola, y un chat en curso siempre tiene prioridad. No se guarda nada entre solicitudes, así que cada una envía toda la conversación. Aún no se admiten imágenes.";
+"serve_limits_detail" = "Las solicitudes se ejecutan de una en una, ya que los modelos aún no admiten lotes. Hasta 128 más esperan en cola, y un chat en curso siempre tiene prioridad. No se guarda nada entre solicitudes, así que cada una envía toda la conversación. Las imágenes deben enviarse como datos base64 a un modelo que las entienda.";
 "port_x_is_in_use" = "Otra app está usando el puerto %@";
 
 "local_model_not_on_phone" = "Este modelo no está en este iPhone y es demasiado grande para descargarlo aquí. Elige otro modelo.";

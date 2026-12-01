@@ -153,7 +153,9 @@ Model Speed page, cache aqua, memory lavender, and waiting gray.
 
 ## Limits
 
-- No `previous_response_id`, `conversation`, structured output or images: these return 400.
+- No `previous_response_id`, `conversation` or structured output: these return 400.
+- Images are base64 data in user messages and tool results, for the models that read them. DeepSeek 4
+  doesn't, and returns 400, as do image URLs, file ids and images in other messages.
 - `tool_choice` other than `none` behaves as `auto`, since nothing can force a call.
 - Hosted and custom tools are dropped, and `temperature` only matters at 0.
 - There is no compaction. Input over the model's limit returns `context_length_exceeded`.
