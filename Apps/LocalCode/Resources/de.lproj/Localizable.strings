@@ -74,6 +74,12 @@
 
 "clear_bot_browser_data_detail" = "Die Cookies und anderen Websitedaten dieses Bots werden gelöscht. Bei Websites, bei denen seine Threads angemeldet waren, ist eine neue Anmeldung nötig.";
 
+"clear_context_cache_dot" = "Kontext-Cache löschen (%@)...";
+
+"clear_context_cache" = "Kontext-Cache löschen";
+
+"clear_context_cache_detail" = "Der gespeicherte Modellkontext dieser Threads wird gelöscht. Ihre Nachrichten bleiben erhalten, aber die nächste Nachricht in einem langen Thread dauert länger, weil das Modell ihn erneut liest. Eine unterbrochene Antwort kann nicht fortgesetzt werden.";
+
 "clear" = "Löschen";
 
 "close" = "Schließen";

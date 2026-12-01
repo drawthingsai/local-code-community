@@ -37,6 +37,11 @@ protocol ProjectControllerDelegate: AnyObject {
   func projectController(
     _ controller: ProjectController, didSelectClearBrowserDataForProjectAt projectPath: String)
   func projectController(
+    _ controller: ProjectController, contextCacheSizeForProjectAt projectPath: String,
+    completion: @escaping (Int) -> Void)
+  func projectController(
+    _ controller: ProjectController, didSelectClearContextCacheForProjectAt projectPath: String)
+  func projectController(
     _ controller: ProjectController, didSelectRevealProject projectPath: String)
   func projectController(_ controller: ProjectController, didSelectWorkspaceFolder: String?)
   func projectControllerDidSelectInsideAppDocuments(_ controller: ProjectController)
@@ -743,6 +748,25 @@ extension ProjectController: ProjectSectionHeaderViewDelegate {
   func projectSectionHeaderViewDidSelectClearBrowserData(_ headerView: ProjectSectionHeaderView) {
     guard let projectPath = headerView.projectPath else { return }
     delegate?.projectController(self, didSelectClearBrowserDataForProjectAt: projectPath)
+  }
+
+  func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView, contextCacheSizeForProjectAt projectPath: String,
+    completion: @escaping (Int) -> Void
+  ) {
+    guard let delegate else {
+      completion(0)
+      return
+    }
+    delegate.projectController(
+      self, contextCacheSizeForProjectAt: projectPath, completion: completion)
+  }
+
+  func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView,
+    didSelectClearContextCacheForProjectAt projectPath: String
+  ) {
+    delegate?.projectController(self, didSelectClearContextCacheForProjectAt: projectPath)
   }
 }
 

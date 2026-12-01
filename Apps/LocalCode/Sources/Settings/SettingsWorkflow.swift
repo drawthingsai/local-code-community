@@ -45,6 +45,8 @@ protocol SettingsWorkflowDelegate: AnyObject {
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, didConfirmClearBrowserDataForProjectAt url: URL)
   func settingsWorkflow(
+    _ workflow: SettingsWorkflow, didConfirmClearContextCacheForProjectAt url: URL)
+  func settingsWorkflow(
     _ workflow: SettingsWorkflow, hasBrowserFor thread: ProjectController.Thread
   ) -> Bool
   func settingsWorkflow(
@@ -2204,6 +2206,45 @@ extension SettingsWorkflow: ProjectControllerDelegate {
         self.delegate?.settingsWorkflow(
           self,
           didConfirmClearBrowserDataForProjectAt: URL(
+            fileURLWithPath: projectPath, isDirectory: true))
+      })
+    alertController.addAction(
+      UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
+    viewController.present(alertController, animated: true)
+  }
+
+  func projectController(
+    _ controller: ProjectController, contextCacheSizeForProjectAt projectPath: String,
+    completion: @escaping (Int) -> Void
+  ) {
+    let rootURL = workspaceFolderURL
+    let didStartAccessing = rootURL.startAccessingSecurityScopedResource()
+    // The workspace folder can be on a slow volume.
+    DispatchQueue.global(qos: .userInitiated).async {
+      let size = contextCacheStoreSize(projectPath: projectPath)
+      DispatchQueue.main.async {
+        if didStartAccessing {
+          rootURL.stopAccessingSecurityScopedResource()
+        }
+        completion(size)
+      }
+    }
+  }
+
+  func projectController(
+    _ controller: ProjectController, didSelectClearContextCacheForProjectAt projectPath: String
+  ) {
+    let alertController = UIAlertController(
+      title: LocalizedString.forKey("clear_context_cache"),
+      message: LocalizedString.forKey("clear_context_cache_detail"),
+      preferredStyle: .alert)
+    alertController.addAction(
+      UIAlertAction(title: LocalizedString.forKey("clear"), style: .destructive) {
+        [weak self] _ in
+        guard let self else { return }
+        self.delegate?.settingsWorkflow(
+          self,
+          didConfirmClearContextCacheForProjectAt: URL(
             fileURLWithPath: projectPath, isDirectory: true))
       })
     alertController.addAction(

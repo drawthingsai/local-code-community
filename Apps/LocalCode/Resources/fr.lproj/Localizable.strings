@@ -74,6 +74,12 @@
 
 "clear_bot_browser_data_detail" = "Les cookies et autres données de sites web de ce bot seront supprimés. Les sites auxquels ses discussions se sont connectées demanderont une nouvelle connexion.";
 
+"clear_context_cache_dot" = "Effacer le cache de contexte (%@)...";
+
+"clear_context_cache" = "Effacer le cache de contexte";
+
+"clear_context_cache_detail" = "Le contexte du modèle enregistré pour ces discussions sera supprimé. Leurs messages sont conservés, mais le prochain message d’une longue discussion prendra plus de temps, car le modèle devra la relire. Une réponse interrompue ne pourra pas reprendre.";
+
 "clear" = "Effacer";
 
 "close" = "Fermer";

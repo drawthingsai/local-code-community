@@ -74,6 +74,12 @@
 
 "clear_bot_browser_data_detail" = "This bot's cookies and other website data will be deleted. Sites its threads signed in to will need a new sign-in.";
 
+"clear_context_cache_dot" = "Clear context cache (%@)...";
+
+"clear_context_cache" = "Clear context cache";
+
+"clear_context_cache_detail" = "The model's saved context for these threads will be deleted. Their messages stay, but the next message in a long thread takes longer while the model reads it again. A reply that was interrupted can't resume.";
+
 "clear" = "Clear";
 
 "close" = "Close";

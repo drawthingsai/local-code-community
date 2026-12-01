@@ -74,6 +74,12 @@
 
 "clear_bot_browser_data_detail" = "Cookie và các dữ liệu trang web khác của bot này sẽ bị xóa. Những trang mà các cuộc trò chuyện của bot đã đăng nhập sẽ cần đăng nhập lại.";
 
+"clear_context_cache_dot" = "Xóa bộ nhớ đệm ngữ cảnh (%@)...";
+
+"clear_context_cache" = "Xóa bộ nhớ đệm ngữ cảnh";
+
+"clear_context_cache_detail" = "Ngữ cảnh mô hình đã lưu của các cuộc trò chuyện này sẽ bị xóa. Tin nhắn vẫn được giữ lại, nhưng tin nhắn tiếp theo trong một cuộc trò chuyện dài sẽ mất nhiều thời gian hơn vì mô hình phải đọc lại. Câu trả lời bị gián đoạn sẽ không thể tiếp tục.";
+
 "clear" = "Xóa";
 
 "close" = "Đóng";

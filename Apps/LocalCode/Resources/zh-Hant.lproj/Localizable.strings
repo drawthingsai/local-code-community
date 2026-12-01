@@ -79,6 +79,12 @@
 
 "clear_bot_browser_data_detail" = "此機器人的 Cookie 和其他網站資料將被刪除。其對話已登入的網站需要重新登入。";
 
+"clear_context_cache_dot" = "清除上下文快取（%@）...";
+
+"clear_context_cache" = "清除上下文快取";
+
+"clear_context_cache_detail" = "為這些對話儲存的模型上下文將被刪除。訊息會保留，但在較長的對話中，模型需要重新讀取對話，下一則訊息會花更長時間。被中斷的回覆將無法繼續。";
+
 "clear" = "清除";
 
 "close" = "關閉";

@@ -63,17 +63,43 @@ struct ContextCachePrefixHasher {
   }
 }
 
+private func contextCacheStoreURL(projectPath: String) -> URL {
+  URL(fileURLWithPath: projectPath, isDirectory: true)
+    .appendingPathComponent(".localc", isDirectory: true)
+    .appendingPathComponent("context_cache.sqlite3")
+}
+
 func contextCacheStorePath(projectPath: String?) -> String? {
   guard let projectPath else { return nil }
-  let metadataURL = URL(fileURLWithPath: projectPath, isDirectory: true)
-    .appendingPathComponent(".localc", isDirectory: true)
+  let storeURL = contextCacheStoreURL(projectPath: projectPath)
   guard
     (try? FileManager.default.createDirectory(
-      at: metadataURL, withIntermediateDirectories: true)) != nil
+      at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil
   else {
     return nil
   }
-  return metadataURL.appendingPathComponent("context_cache.sqlite3").path
+  return storeURL.path
+}
+
+/// The store first, then what SQLite can leave beside it when the app exits mid-write.
+private func contextCacheStoreFileURLs(projectPath: String) -> [URL] {
+  let storePath = contextCacheStoreURL(projectPath: projectPath).path
+  return ["", "-journal", "-wal", "-shm"].map { URL(fileURLWithPath: storePath + $0) }
+}
+
+/// The bytes the project's store takes, or 0 without one.
+func contextCacheStoreSize(projectPath: String) -> Int {
+  contextCacheStoreFileURLs(projectPath: projectPath).reduce(0) {
+    $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+  }
+}
+
+/// Removes the project's store, the threads' suspended turns in it included. Call this on the queue
+/// turns run on, so that none has the store open.
+func removeContextCacheStore(projectPath: String) {
+  for url in contextCacheStoreFileURLs(projectPath: projectPath) {
+    try? FileManager.default.removeItem(at: url)
+  }
 }
 
 /// Every model keeps a thread's suspended turn under the same key.

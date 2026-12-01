@@ -4342,6 +4342,21 @@ extension ChatWorkflow {
   ) {
     browserDataStores.removeData(forProjectAt: url)
   }
+
+  func settingsWorkflow(
+    _ workflow: SettingsWorkflow, didConfirmClearContextCacheForProjectAt url: URL
+  ) {
+    let rootURL = workflow.workspaceFolderURL
+    let didStartAccessing = rootURL.startAccessingSecurityScopedResource()
+    // Turns read and write the store on this queue, so a running one keeps it until it finishes or
+    // waits for a tool.
+    queue.async {
+      removeContextCacheStore(projectPath: url.path)
+      if didStartAccessing {
+        rootURL.stopAccessingSecurityScopedResource()
+      }
+    }
+  }
 }
 
 extension ChatWorkflow: BrowserWorkflowDelegate {
