@@ -31,6 +31,9 @@ open class Highlighter {
   // When `true`, forces highlighting to finish even if illegal syntax is detected.
   open var ignoreIllegals = false
 
+  // The languages auto-detection chooses from, or `nil` for every supported language.
+  open var autoDetectionLanguages: [String]?
+
   // MARK: - Private Properties
 
   private let hljs: JSValue
@@ -138,9 +141,11 @@ open class Highlighter {
         withArguments: [code, options])
     } else {
       // Use language auto detection
+      let arguments: [Any] =
+        if let autoDetectionLanguages { [code, autoDetectionLanguages] } else { [code] }
       returnValue = hljs.invokeMethod(
         "highlightAuto",
-        withArguments: [code])
+        withArguments: arguments)
     }
 
     // Check we got a valid string back - fail if we didn't

@@ -2,9 +2,9 @@
 /// CommonMark closes a span on a backtick run as long as its opener, and a block on a bare run at
 /// least as long, so a delimiter longer than the text's longest run keeps the text intact.
 enum MarkdownCode {
-  static func block(_ code: String) -> String {
+  static func block(_ code: String, language: String = "") -> String {
     let fence = String(repeating: "`", count: max(3, longestBacktickRun(in: code) + 1))
-    return "\(fence)\n\(code)\n\(fence)"
+    return "\(fence)\(language)\n\(code)\n\(fence)"
   }
 
   static func inline(_ code: String) -> String {

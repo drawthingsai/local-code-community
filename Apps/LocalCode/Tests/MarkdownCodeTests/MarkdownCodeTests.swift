@@ -37,6 +37,18 @@ struct MarkdownCodeTests {
     #expect(MarkdownCode.block("ls\npwd") == "```\nls\npwd\n```")
   }
 
+  @Test func blockLabelsItsLanguage() throws {
+    let markdown = MarkdownCode.block("ls\npwd", language: "bash")
+    #expect(markdown == "```bash\nls\npwd\n```")
+
+    let token = try #require(
+      MarkdownTokenizer.parseTokensViaAST(in: markdown).first { $0.kind == .codeBlock })
+    #expect(MarkdownTokenizer.extractLanguage(from: token, in: markdown) == "bash")
+    #expect(
+      BacktickFence.contentProjection(forCodeBlock: token, in: markdown as NSString).text
+        == "ls\npwd\n")
+  }
+
   @Test func inlineOutrunsBackticksInTheCode() {
     #expect(MarkdownCode.inline("ls -la") == "`ls -la`")
     #expect(MarkdownCode.inline("echo `date` && ls") == "``echo `date` && ls``")

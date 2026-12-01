@@ -991,7 +991,7 @@ public struct BashTool {
     if lines.count <= 1 {
       return "**\(title)**: \(MarkdownCode.inline(command))"
     } else {
-      return "**\(title)**: \n\(MarkdownCode.block(command))"
+      return "**\(title)**: \n\(MarkdownCode.block(command, language: "bash"))"
     }
   }
 

@@ -34,6 +34,15 @@ extension Notification.Name {
 /// ``Notification/Name/markdownEngineHighlighterDidChangeAppearance`` so
 /// the engine can re-render code blocks.
 public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendable {
+  // Detection runs the code through each language's grammar, and JavaScriptCore has no JIT inside an
+  // app, so all 192 languages cost about 60 ms per KB. The rarer ones also win matches they
+  // shouldn't: JSON reads as Perl, YAML as Nix.
+  private static let autoDetectionLanguages = [
+    "bash", "c", "cpp", "csharp", "css", "diff", "go", "ini", "java", "javascript", "json",
+    "kotlin", "objectivec", "php", "python", "ruby", "rust", "sql", "swift", "typescript", "xml",
+    "yaml",
+  ]
+
   private let highlighter: Highlighter?
   private let lightTheme: String
   private let darkTheme: String
@@ -73,13 +82,14 @@ public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendabl
     preferredFontNames: [String] = []
   ) {
     self.highlighter = Highlighter()
+    self.highlighter?.autoDetectionLanguages = Self.autoDetectionLanguages
     self.lightTheme = lightTheme
     self.darkTheme = darkTheme
     self.autoSwitchAppearance = autoSwitchAppearance
     self.lightBackground = lightBackground ?? .clear
     self.darkBackground = darkBackground ?? .clear
     self.preferredFontNames = preferredFontNames
-    highlightCache.countLimit = 256
+    highlightCache.countLimit = 1024
     highlightCache.totalCostLimit = 2_000_000
     failedCache.countLimit = 256
     failedCache.totalCostLimit = 2_000_000
@@ -117,8 +127,6 @@ public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendabl
     if currentTheme != theme {
       currentTheme = theme
       highlighter.setTheme(theme)
-      highlightCache.removeAllObjects()
-      failedCache.removeAllObjects()
     }
   }
 
