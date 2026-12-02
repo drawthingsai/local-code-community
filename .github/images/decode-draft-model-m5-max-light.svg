@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="304" viewBox="0 0 760 304" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' role="img" aria-labelledby="title desc">
 <title id="title">Decode speed without and with the draft model, M5 Max (128 GB)</title>
-<desc id="desc">Decode speed in tokens per second with 32K tokens already in context, averaged over eight tasks, without and with the draft model. Higher is better. DeepSeek 4.1 Flash 1017 (2-bit S): 22.6 without, 24.8 with (1.09 times); Inkling 2 Small (2-bit S): 17.9 without, 16.7 with (0.93 times); Inkling 2 Mini (3-bit S): 61.1 without, 70.8 with (1.16 times).</desc>
+<desc id="desc">Decode speed in tokens per second with 32K tokens already in context, averaged over eight tasks, without and with the draft model. Higher is better. DeepSeek 4.1 Flash 1017 (2-bit S): 22.6 without, 24.8 with (1.09 times); Inkling 2 Small (2-bit S): 17.9 without, 16.7 with (0.93 times); Inkling 2 Mini (2-bit S): 57.8 without, 65.1 with (1.13 times).</desc>
 <rect x="0.5" y="0.5" width="759" height="303" rx="12" fill="#fcfcfb" stroke="rgba(11,11,11,0.10)"/>
 <text x="24" y="34" font-size="16" font-weight="600" fill="#0b0b0b">Decode speed without and with the draft model, M5 Max (128 GB)</text>
 <circle cx="30" cy="60" r="5" fill="#86b6ef" stroke="#fcfcfb" stroke-width="2"/>
@@ -32,9 +32,9 @@
 <circle cx="343.2" cy="166" r="5" fill="#86b6ef" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="339.1" cy="166" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
 <text x="355.2" y="170.5" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">0.93×</text>
-<text x="24" y="220.5" font-size="13" fill="#52514e">Inkling 2 Mini (3-bit S)</text>
-<line x1="485.7" y1="216" x2="517.7" y2="216" stroke="#86b6ef" stroke-width="2" stroke-linecap="round"/>
-<circle cx="485.7" cy="216" r="5" fill="#86b6ef" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="517.7" cy="216" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<text x="529.7" y="220.5" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">1.16×</text>
+<text x="24" y="220.5" font-size="13" fill="#52514e">Inkling 2 Mini (2-bit S)</text>
+<line x1="474.8" y1="216" x2="498.9" y2="216" stroke="#86b6ef" stroke-width="2" stroke-linecap="round"/>
+<circle cx="474.8" cy="216" r="5" fill="#86b6ef" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="498.9" cy="216" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="510.9" y="220.5" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">1.13×</text>
 </svg>
