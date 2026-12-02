@@ -115,10 +115,10 @@ struct BrowserCommand: ParsableCommand {
       are web addresses unless a file by that name exists.
 
       API: tab.playwright.getByRole, getByLabel, getByText, and locator; click, hover, fill, \
-      press, pressSequentially, check, selectOption, and waitFor; tab.playwright.keyboard.press \
-      and type; tab.playwright.evaluate (DOM, isolated world); tab.page.evaluate (page \
-      globals); tab.dom_cua.get_visible_dom, click, and scroll. Options use Playwright names \
-      such as timeout.
+      press, pressSequentially, check, selectOption, dragTo, setInputFiles, and waitFor; \
+      tab.playwright.mouse (viewport coordinates) and keyboard; tab.playwright.evaluate (DOM, \
+      isolated world); tab.page.evaluate (page globals); tab.dom_cua.get_visible_dom, click, \
+      and scroll. Options use Playwright names such as timeout.
 
       Results are JSON; snapshots and dom stop at 20000 characters unless --max-chars is \
       given. screenshot returns an inline PNG to bash unless --file is used; add --inline to \

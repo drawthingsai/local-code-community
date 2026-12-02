@@ -77,16 +77,25 @@ async tab => {
 
 Locators follow Playwright: `getByRole`, `getByLabel`, `getByText`, `getByPlaceholder`,
 `getByTestId`, and `locator`, narrowed with `filter`, `nth`, `first`, or `last`. They act
-with `click`, `hover`, `fill`, `press`, `pressSequentially`, `check`, `uncheck`,
-`selectOption`, and `waitFor`, and read with `innerText`, `inputValue`, `getAttribute`,
-`isVisible`, `count`, and `ariaSnapshot`. `tab.playwright.keyboard.press` presses a key on
-the focused element. An action waits up to 5 seconds for its element (`{timeout: ms}`
-changes that), and a command ends after 30 seconds, so split long flows across commands.
+with `click`, `dblclick`, `hover`, `fill`, `clear`, `press`, `pressSequentially`, `check`,
+`uncheck`, `selectOption`, `dragTo`, `setInputFiles`, and `waitFor`, and read with
+`innerText`, `inputValue`, `getAttribute`, `isVisible`, `count`, and `ariaSnapshot`. Clicks
+take Playwright's `button`, `clickCount`, `modifiers`, and `position` options. An action
+waits up to 5 seconds for its element to be visible, enabled, not moving, and not covered
+(`{timeout: ms}` changes that), and a command ends after 30 seconds, so split long flows
+across commands.
 
-Keys behave as in a browser: in fields, arrows, Home, and End move the caret (Shift
-selects, Alt or Control by word, Meta to the edge), Backspace and Delete edit, and Control
-or Meta with A selects all; elsewhere, navigation keys scroll. A key the client cannot
-carry out, such as copy or paste, fails after the page receives it.
+Prefer locators. When only a screenshot shows where something is, `tab.playwright.mouse`
+acts at its coordinates, one image pixel per CSS pixel: `move(x, y)`, `click(x, y)`,
+`dblclick`, `down`, `up`, and `wheel(deltaX, deltaY)`. `tab.playwright.keyboard` has `press`,
+`type`, `insertText`, `down`, and `up`; a key held with `down` applies to later clicks until
+`up`. The mouse and keys held stay as they were between commands until the page navigates.
+
+Keys use Playwright's names: `Enter`, `Tab`, `ArrowLeft`, `F5`, `Shift`, codes such as
+`KeyA` and `Digit1`, and the characters a US keyboard types. In fields, arrows, Home, and
+End move the caret (Shift selects, Alt or Control by word, Meta to the edge), Backspace and
+Delete edit, and Control or Meta with A selects all; elsewhere, navigation keys scroll. A
+key the client cannot carry out, such as copy or paste, fails after the page receives it.
 
 `tab.playwright.evaluate(fn)` sees the DOM but not the page's JavaScript globals.
 `tab.page.evaluate(fn, arg)` runs in the page's own world, like Playwright's
@@ -113,7 +122,8 @@ Common errors and what to do:
 - `Strict locator matched N elements`: add `exact: true`, a name, `filter`, or `nth()`.
 - `Locator timed out waiting for…`: the element is missing, hidden, or disabled; observe
   again.
-- `Element is obscured by…`: dismiss the dialog, banner, or overlay that covers it.
+- `Locator timed out: the element is obscured by…`: dismiss the dialog, banner, or overlay
+  that covers it.
 - `The page navigated before the script finished`: the steps after the navigation did not
   run. End a script with the action that navigates.
 - `Browser request timed out`: check the page before repeating an action that may have run.
@@ -126,4 +136,5 @@ Input is synthetic, so some pages need another route:
 | An action guarded by `confirm()` does nothing; `console` shows `confirm (dismissed)` | Dialogs are dismissed automatically. If the user asked for that action, run `await tab.page.evaluate(() => { window.confirm = () => true; })` before the click; replace `prompt` the same way. |
 | A menu that opens on hover stays closed | CSS `:hover` never matches scripted pointers. Click its trigger, or read the item's `href` and `goto` it. |
 | The snapshot shows `iframe [ref=…]` with nothing inside | Locators do not enter frames. Read the frame's `src` and `open` it. |
-| A file input, drag and drop, or a control that ignores scripted clicks and typing | `show` the tab and ask the user to do that step. |
+| A file input | `setInputFiles('path/in/project.pdf')` on the input or its label; pass an array for several files. |
+| A control that ignores scripted clicks, typing, or `dragTo` | `show` the tab and ask the user to do that step. |

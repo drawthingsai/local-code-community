@@ -40,8 +40,8 @@ enum BrowserError: LocalizedError {
 }
 
 struct BrowserScripts {
-  /// The Playwright runtime and the browser client, evaluated in the client's world the first
-  /// time a command needs them in each document.
+  /// The Playwright runtime, its keyboard layout, and the browser client, evaluated in the
+  /// client's world the first time a command needs them in each document.
   let client: String
   /// Forwards console output and uncaught errors from the page's own world, from document start.
   let pageConsole: String
@@ -53,6 +53,8 @@ struct BrowserScripts {
       contentsOf: directory.appendingPathComponent("injected-script.js"), encoding: .utf8)
     let browserClient = try String(
       contentsOf: directory.appendingPathComponent("browser-client.js"), encoding: .utf8)
+    let keyboardLayout = try String(
+      contentsOf: directory.appendingPathComponent("keyboard-layout.json"), encoding: .utf8)
     client = """
       (() => {
         const module = { exports: {} };
@@ -62,7 +64,7 @@ struct BrowserScripts {
           browserName: "webkit", sdkLanguage: "javascript", isUnderTest: false,
           testIdAttributeName: "data-testid", stableRafCount: 1, frameSeq: 0, customEngines: []
         });
-        globalThis.__browserClient = createBrowserClient(injected);
+        globalThis.__browserClient = createBrowserClient(injected, \(keyboardLayout));
         return true;
       })();
       """

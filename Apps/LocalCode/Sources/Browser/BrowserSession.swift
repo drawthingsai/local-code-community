@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import UniformTypeIdentifiers
 import WebKit
 import WebSearch
 
@@ -352,6 +353,53 @@ final class BrowserSession {
     }
   }
 
+  /// Reads files for setInputFiles in the script running against `tab`, through the paths that
+  /// run --file accepts, as the payloads Playwright sets on a file input. The paths resolve here,
+  /// against the running command, and the files are read off the main thread.
+  private func readFiles(
+    _ paths: [String], for tab: BrowserTab, reply: @escaping (Any?, String?) -> Void
+  ) {
+    guard let invocation = current, invocation.target === tab else {
+      reply(nil, "No command is running against this tab.")
+      return
+    }
+    var files: [(path: String, url: URL)] = []
+    for path in paths {
+      guard let (url, _) = invocation.resolvePath(path) else {
+        reply(nil, "\(path) is outside the permitted directories")
+        return
+      }
+      files.append((path, url))
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let payloads = Result {
+        try files.map { path, url -> [String: Any] in
+          let values = try url.resourceValues(forKeys: [
+            .isRegularFileKey, .contentModificationDateKey,
+          ])
+          guard values.isRegularFile == true else {
+            throw BrowserError.invalidArguments("\(path) is not a file")
+          }
+          let data = try Data(contentsOf: url, options: .mappedIfSafe)
+          return [
+            "name": url.lastPathComponent,
+            "mimeType": UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+              ?? "application/octet-stream",
+            "buffer": data.base64EncodedString(),
+            "lastModifiedMs": (values.contentModificationDate ?? Date()).timeIntervalSince1970
+              * 1000,
+          ]
+        }
+      }
+      DispatchQueue.main.async {
+        switch payloads {
+        case .success(let payloads): reply(payloads, nil)
+        case .failure(let error): reply(nil, error.localizedDescription)
+        }
+      }
+    }
+  }
+
   /// Lists tabs that pages opened while the command ran; the last of them is now selected.
   private func output(of text: String, openedTabs: [BrowserTab]) -> String {
     guard !openedTabs.isEmpty,
@@ -425,10 +473,18 @@ final class BrowserSession {
       _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
       replyHandler: @escaping (Any?, String?) -> Void
     ) {
-      guard let body = message.body as? [String: Any],
-        let tab = session?.tab(for: message.webView)
+      guard let body = message.body as? [String: Any], let session,
+        let tab = session.tab(for: message.webView)
       else {
         replyHandler(nil, "This tab is no longer in the browser session")
+        return
+      }
+      if let files = body["files"] {
+        guard let paths = files as? [String] else {
+          replyHandler(nil, "setInputFiles takes file paths")
+          return
+        }
+        session.readFiles(paths, for: tab, reply: replyHandler)
         return
       }
       tab.evaluateInPage(body, frame: message.frameInfo, reply: replyHandler)

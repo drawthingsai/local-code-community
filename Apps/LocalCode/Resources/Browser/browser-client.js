@@ -1,6 +1,7 @@
 // Browser-side adapter. Selector construction, accessible names, and snapshots
-// come from the pinned Playwright InjectedScript; input below uses public DOM APIs.
-globalThis.createBrowserClient = function(injected) {
+// come from the pinned Playwright InjectedScript, and key names from its US keyboard layout;
+// input below uses public DOM APIs.
+globalThis.createBrowserClient = function(injected, keyboardLayout) {
   injected.consoleApi.install();
   const selectors = injected.window.playwright;
   const bridge = globalThis.webkit?.messageHandlers?.browser;
@@ -8,8 +9,6 @@ globalThis.createBrowserClient = function(injected) {
   // Observations go into a model's context, so they stop at this many characters unless asked otherwise.
   const defaultMaxChars = 20000;
   let activeRun;
-  // The element the pointer is over, so the next move can send it leave/out events.
-  let hovered;
 
   const clip = (text, limit) => text.length > limit ? text.slice(0, limit) + '…' : text;
   const collapse = text => text.replace(/\s+/g, ' ').trim();
@@ -33,48 +32,34 @@ globalThis.createBrowserClient = function(injected) {
   const isEditable = element => !element.disabled && !element.readOnly && (element.isContentEditable ||
     element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement && textTypes.has(element.type));
 
-  // Untrusted events have no browser default actions, so the pointer and keyboard below send the
-  // events a person's input would and then perform the common defaults themselves.
+  // A mouse and keyboard arranged like Playwright's: they remember where the pointer is and what is
+  // held for the life of the document, and locator actions act through them. Untrusted events have
+  // no browser default actions, so they send the events a person's input would and then perform
+  // the common defaults themselves.
+  const modifierNames = ['Alt', 'Control', 'Meta', 'Shift'];
   // Pages run on Apple platforms, so ControlOrMeta is Meta (Command).
-  const modifierKeys = { Alt: 'altKey', Control: 'ctrlKey', ControlOrMeta: 'metaKey', Meta: 'metaKey', Shift: 'shiftKey' };
-  const modifierFlags = modifiers => {
-    const flags = {};
-    for (const name of modifiers ?? []) {
-      if (!modifierKeys[name]) throw new Error(`Unsupported modifier ${name}; use Alt, Control, ControlOrMeta, Meta, or Shift`);
-      flags[modifierKeys[name]] = true;
-    }
-    return flags;
-  };
-  const pointerInit = (point, flags, extra) => ({
+  const resolveModifier = name => name === 'ControlOrMeta' ? 'Meta' : name;
+  const held = { keys: new Set(), modifiers: new Set() };
+  // pressedOn is where each held button went down; dragSource is the draggable element the left
+  // button pressed, until a move starts its drag.
+  const pointer = { x: 0, y: 0, buttons: new Set(), pressedOn: new Map(), hovered: undefined, mouseSuppressed: false, dragSource: undefined, drag: undefined };
+  const modifierFlags = () => ({ altKey: held.modifiers.has('Alt'), ctrlKey: held.modifiers.has('Control'), metaKey: held.modifiers.has('Meta'), shiftKey: held.modifiers.has('Shift') });
+  const buttonNumbers = { left: 0, middle: 1, right: 2 };
+  const buttonBits = { left: 1, right: 2, middle: 4 };
+  const mouseInit = extra => ({
     bubbles: true, cancelable: true, composed: true, view: window,
-    clientX: point.x, clientY: point.y, screenX: point.x, screenY: point.y,
-    button: 0, buttons: 0, detail: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1,
-    ...flags, ...extra,
+    clientX: pointer.x, clientY: pointer.y, screenX: pointer.x, screenY: pointer.y,
+    buttons: [...pointer.buttons].reduce((mask, button) => mask | buttonBits[button], 0),
+    ...modifierFlags(), ...extra,
   });
-  const movePointer = (target, point, flags) => {
-    if (hovered !== target) {
-      const previous = hovered?.isConnected ? ancestry(hovered) : [];
-      const next = ancestry(target);
-      const leaving = { ...pointerInit(point, flags), bubbles: false, cancelable: false };
-      if (previous.length) {
-        previous[0].dispatchEvent(new PointerEvent('pointerout', pointerInit(point, flags)));
-        previous[0].dispatchEvent(new MouseEvent('mouseout', pointerInit(point, flags)));
-      }
-      for (const element of previous.filter(e => !next.includes(e))) {
-        element.dispatchEvent(new PointerEvent('pointerleave', leaving));
-        element.dispatchEvent(new MouseEvent('mouseleave', leaving));
-      }
-      target.dispatchEvent(new PointerEvent('pointerover', pointerInit(point, flags)));
-      target.dispatchEvent(new MouseEvent('mouseover', pointerInit(point, flags)));
-      for (const element of next.filter(e => !previous.includes(e)).reverse()) {
-        element.dispatchEvent(new PointerEvent('pointerenter', leaving));
-        element.dispatchEvent(new MouseEvent('mouseenter', leaving));
-      }
-      hovered = target;
-    }
-    target.dispatchEvent(new PointerEvent('pointermove', pointerInit(point, flags)));
-    target.dispatchEvent(new MouseEvent('mousemove', pointerInit(point, flags)));
-  };
+  // Pointer events report button -1 unless a button changed.
+  const pointerInit = extra => mouseInit({ button: -1, pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1, pressure: pointer.buttons.size ? 0.5 : 0, ...extra });
+  const boundary = { bubbles: false, cancelable: false };
+  // Playwright's hit-target interceptor, which runs in this world, checks untrusted events with this mark.
+  const send = (target, event) => { event.__pwTrustedSynthetic = true; return target.dispatchEvent(event); };
+  // Each event goes to the element under the pointer at that moment, as a browser's hit test does.
+  const hitTarget = () => elementAt(pointer) ?? document.documentElement;
+
   // A mouse press focuses the nearest focusable ancestor, or blurs the focused element.
   const focusFrom = hit => {
     for (let element = hit; element; element = parentOf(element)) {
@@ -88,6 +73,159 @@ globalThis.createBrowserClient = function(injected) {
     const active = deepActiveElement();
     if (active && active !== document.body) active.blur();
   };
+  // An HTML drag replaces pointer and mouse events until the left button comes up. A drop target
+  // accepts the drop by cancelling dragover.
+  const dragEvent = (type, drag, extra) => new DragEvent(type, mouseInit({ dataTransfer: drag.dataTransfer, ...extra }));
+  const dragOver = (drag, target) => {
+    send(drag.source, dragEvent('drag', drag));
+    if (drag.over !== target) {
+      send(target, dragEvent('dragenter', drag));
+      if (drag.over?.isConnected) send(drag.over, dragEvent('dragleave', drag, { cancelable: false }));
+      drag.over = target;
+    }
+    drag.accepted = !send(target, dragEvent('dragover', drag));
+  };
+  const endDrag = drag => {
+    if (drag.over?.isConnected) send(drag.over, drag.accepted ? dragEvent('drop', drag) : dragEvent('dragleave', drag, { cancelable: false }));
+    send(drag.source, dragEvent('dragend', drag, { cancelable: false }));
+  };
+  const movePointer = (x, y) => {
+    // A press on a draggable element that then moves starts a drag, unless dragstart is
+    // cancelled. As in WebKit, dragstart carries the position of the press.
+    const source = pointer.dragSource;
+    pointer.dragSource = undefined;
+    if (source?.isConnected) {
+      const dataTransfer = new DataTransfer();
+      if (send(source, new DragEvent('dragstart', mouseInit({ dataTransfer })))) {
+        send(pointer.pressedOn.get('left') ?? source, new PointerEvent('pointercancel', pointerInit({ cancelable: false, pressure: 0 })));
+        pointer.drag = { source, dataTransfer };
+      }
+    }
+    pointer.x = x;
+    pointer.y = y;
+    const target = hitTarget();
+    if (pointer.drag) return dragOver(pointer.drag, target);
+    if (pointer.hovered !== target) {
+      const previous = pointer.hovered?.isConnected ? ancestry(pointer.hovered) : [];
+      const next = ancestry(target);
+      if (previous.length) {
+        send(previous[0], new PointerEvent('pointerout', pointerInit()));
+        send(previous[0], new MouseEvent('mouseout', mouseInit()));
+      }
+      for (const element of previous.filter(e => !next.includes(e))) {
+        send(element, new PointerEvent('pointerleave', pointerInit(boundary)));
+        send(element, new MouseEvent('mouseleave', mouseInit(boundary)));
+      }
+      send(target, new PointerEvent('pointerover', pointerInit()));
+      send(target, new MouseEvent('mouseover', mouseInit()));
+      for (const element of next.filter(e => !previous.includes(e)).reverse()) {
+        send(element, new PointerEvent('pointerenter', pointerInit(boundary)));
+        send(element, new MouseEvent('mouseenter', mouseInit(boundary)));
+      }
+      pointer.hovered = target;
+    }
+    send(target, new PointerEvent('pointermove', pointerInit()));
+    if (!pointer.mouseSuppressed) send(target, new MouseEvent('mousemove', mouseInit()));
+  };
+  const pressButton = (button, clickCount) => {
+    const target = hitTarget();
+    const first = !pointer.buttons.size;
+    pointer.buttons.add(button);
+    pointer.pressedOn.set(button, target);
+    const init = { button: buttonNumbers[button], detail: clickCount };
+    // Cancelling pointerdown suppresses the mouse compatibility events but not the click.
+    if (first) pointer.mouseSuppressed = !send(target, new PointerEvent('pointerdown', pointerInit({ button: init.button })));
+    else send(target, new PointerEvent('pointermove', pointerInit({ button: init.button })));
+    if (!pointer.mouseSuppressed && send(target, new MouseEvent('mousedown', mouseInit(init)))) {
+      focusFrom(target);
+      if (button === 'left') pointer.dragSource = ancestry(target).find(element => element.draggable);
+    }
+    // Apple platforms open the context menu as the right button goes down.
+    if (button === 'right') send(target, new MouseEvent('contextmenu', mouseInit(init)));
+  };
+  // Lets go of a button without sending events, for an action that cancellation or a failed
+  // hit-target check interrupted.
+  const forgetButton = button => {
+    pointer.buttons.delete(button);
+    pointer.pressedOn.delete(button);
+    if (button === 'left') { pointer.dragSource = undefined; pointer.drag = undefined; }
+    if (!pointer.buttons.size) pointer.mouseSuppressed = false;
+  };
+  const releaseButton = (button, clickCount) => {
+    const drag = button === 'left' && pointer.drag;
+    if (drag) {
+      forgetButton(button);
+      return endDrag(drag);
+    }
+    const target = hitTarget();
+    const pressedOn = pointer.pressedOn.get(button);
+    const suppressed = pointer.mouseSuppressed;
+    forgetButton(button);
+    const init = { button: buttonNumbers[button], detail: clickCount };
+    send(target, new PointerEvent(pointer.buttons.size ? 'pointermove' : 'pointerup', pointerInit({ button: init.button })));
+    if (!suppressed) send(target, new MouseEvent('mouseup', mouseInit(init)));
+    // The click goes to the nearest element that both the press and the release were over. As in
+    // WebKit, nothing is clicked when the pressed element left the document before the release,
+    // as a dismiss button that removes itself on mousedown does.
+    if (!pressedOn?.isConnected) return;
+    const pressedChain = ancestry(pressedOn);
+    const clicked = ancestry(target).find(element => pressedChain.includes(element));
+    if (!clicked) return;
+    if (button !== 'left') {
+      send(clicked, new MouseEvent('auxclick', mouseInit(init)));
+      return;
+    }
+    // A dispatched click still runs activation: links navigate, labels and checkboxes toggle.
+    send(clicked, new MouseEvent('click', mouseInit(init)));
+    if (clickCount === 2) send(clicked, new MouseEvent('dblclick', mouseInit(init)));
+  };
+  // The nearest ancestor that scrolls along the axis, or the page.
+  const scrollerFor = (target, vertical) => {
+    const isPage = element => !element || element === document.body || element === document.documentElement;
+    let scroller = target;
+    for (; !isPage(scroller); scroller = parentOf(scroller)) {
+      const style = getComputedStyle(scroller);
+      if (/auto|scroll|overlay/.test(vertical ? style.overflowY : style.overflowX) &&
+          (vertical ? scroller.scrollHeight > scroller.clientHeight : scroller.scrollWidth > scroller.clientWidth)) return scroller;
+    }
+    return document.scrollingElement ?? document.documentElement;
+  };
+  const turnWheel = (deltaX, deltaY) => {
+    const target = hitTarget();
+    if (!send(target, new WheelEvent('wheel', mouseInit({ deltaX, deltaY, deltaMode: 0 })))) return;
+    if (deltaX) scrollerFor(target, false).scrollBy({ left: deltaX, behavior: 'instant' });
+    if (deltaY) scrollerFor(target, true).scrollBy({ top: deltaY, behavior: 'instant' });
+  };
+
+  // Key names resolve as in Playwright's Keyboard, through its US layout: codes such as KeyA and
+  // Digit1, the characters the layout types such as a, A, and !, and named keys such as Enter,
+  // F5, and Shift. Key events carry the layout's keyCode and which for listeners written before
+  // key and code.
+  const keys = new Map();
+  const keyAliases = { ShiftLeft: ['Shift'], ControlLeft: ['Control'], AltLeft: ['Alt'], MetaLeft: ['Meta'], Enter: ['\n', '\r'] };
+  for (const [code, definition] of Object.entries(keyboardLayout)) {
+    const description = {
+      key: definition.key, code, keyCode: definition.keyCodeWithoutLocation ?? definition.keyCode,
+      location: definition.location ?? 0, text: definition.key.length === 1 ? definition.key : definition.text ?? '',
+    };
+    const shifted = definition.shiftKey && { ...description, key: definition.shiftKey, text: definition.shiftKey, keyCode: definition.shiftKeyCode ?? description.keyCode };
+    keys.set(code, { ...description, shifted });
+    for (const alias of keyAliases[code] ?? []) keys.set(alias, description);
+    if (description.location) continue;
+    if (description.key.length === 1) keys.set(description.key, description);
+    if (shifted) keys.set(shifted.key, shifted);
+  }
+  const describeKey = name => {
+    let description = keys.get(resolveModifier(name));
+    if (!description) throw new Error(`Unknown key: "${name}"; keyboard.type and insertText enter other characters`);
+    if (held.modifiers.has('Shift') && description.shifted) description = description.shifted;
+    // A modifier other than Shift makes a shortcut, which types no text.
+    return held.modifiers.size > (held.modifiers.has('Shift') ? 1 : 0) ? { ...description, text: '' } : description;
+  };
+  const keyInit = (description, extra) => ({
+    key: description.key, code: description.code, keyCode: description.keyCode, which: description.keyCode,
+    location: description.location, bubbles: true, cancelable: true, composed: true, view: window, ...modifierFlags(), ...extra,
+  });
   const insertText = (target, text) => {
     if (document.execCommand('insertText', false, text)) return;
     if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) throw new Error('Text insertion failed');
@@ -122,9 +260,7 @@ globalThis.createBrowserClient = function(injected) {
       form.requestSubmit();
     }
   };
-  // Key names follow Playwright's keyboard.press.
-  const namedKeys = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space']);
-  const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space']);
+  const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
   // Caret keys in editable fields: the direction, then the granularity alone, with Alt or Control,
   // and with Meta. Shift extends the selection; Home and End stay within the line.
   const caretMoves = {
@@ -139,104 +275,112 @@ globalThis.createBrowserClient = function(injected) {
   // steps: 40 CSS pixels for an arrow, 87.5% of the visible size for a page.
   const scrollByKey = (target, key, flags) => {
     const vertical = key !== 'ArrowLeft' && key !== 'ArrowRight';
-    const isPage = element => !element || element === document.body || element === document.documentElement;
-    let scroller = target;
-    for (; !isPage(scroller); scroller = parentOf(scroller)) {
-      const style = getComputedStyle(scroller);
-      if (/auto|scroll|overlay/.test(vertical ? style.overflowY : style.overflowX) &&
-          (vertical ? scroller.scrollHeight > scroller.clientHeight : scroller.scrollWidth > scroller.clientWidth)) break;
-    }
-    if (isPage(scroller)) scroller = document.scrollingElement ?? document.documentElement;
+    const scroller = scrollerFor(target, vertical);
     const visible = vertical ? Math.min(scroller.clientHeight, innerHeight) : Math.min(scroller.clientWidth, innerWidth);
     const toEdge = key === 'Home' || key === 'End' || flags.metaKey && key.startsWith('Arrow');
     const distance = toEdge ? (vertical ? scroller.scrollHeight : scroller.scrollWidth) :
       key.startsWith('Arrow') && !flags.altKey ? 40 : Math.max(visible * 0.875, 40);
-    const backward = ['ArrowUp', 'ArrowLeft', 'Home', 'PageUp'].includes(key) || key === 'Space' && flags.shiftKey;
+    const backward = ['ArrowUp', 'ArrowLeft', 'Home', 'PageUp'].includes(key) || key === ' ' && flags.shiftKey;
     scroller.scrollBy({ [vertical ? 'top' : 'left']: backward ? -distance : distance, behavior: 'instant' });
   };
-  // keyCode and which for listeners written before key and code, on a US layout.
-  const legacyKeyCodes = {
-    Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
-    ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
-    ')': 48, '!': 49, '@': 50, '#': 51, '$': 52, '%': 53, '^': 54, '&': 55, '*': 56, '(': 57,
-    ';': 186, ':': 186, '=': 187, '+': 187, ',': 188, '<': 188, '-': 189, '_': 189, '.': 190, '>': 190,
-    '/': 191, '?': 191, '`': 192, '~': 192, '[': 219, '{': 219, '\\': 220, '|': 220, ']': 221, '}': 221,
-    "'": 222, '"': 222,
-  };
-  const legacyKeyCode = value => /^[a-z0-9]$/i.test(value) ? value.toUpperCase().charCodeAt(0) : legacyKeyCodes[value] ?? 0;
-  // Sends a key's events, then performs the default the page did not prevent. A default this
-  // client cannot perform is an error, so a successful press means the edit or move happened.
-  const pressKey = (target, combination) => {
-    const key = combination === '+' || combination.endsWith('++') ? '+' : combination.split('+').pop();
-    const flags = modifierFlags(combination.slice(0, combination.length - key.length).split('+').filter(Boolean));
-    if (!namedKeys.has(key) && [...key].length !== 1) throw new Error(`Unsupported key ${key}`);
-    const character = key === 'Space' ? ' ' : namedKeys.has(key) ? undefined : key;
-    const value = character ?? key;
-    const code = character === ' ' ? 'Space' : /^[a-z]$/i.test(value) ? 'Key' + value.toUpperCase() : /^[0-9]$/.test(value) ? 'Digit' + value : character === undefined ? key : '';
-    const keyCode = legacyKeyCode(value);
-    const init = { key: value, code, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true, view: window, ...flags };
-    // keypress carries the character's code instead.
-    const charCode = key === 'Enter' ? 13 : character?.codePointAt(0) ?? 0;
-    const pressInit = { ...init, keyCode: charCode, which: charCode, charCode };
+  // Space activates a button as it comes up.
+  let spaceActivation;
+  // Sends a key's keydown, then performs the default the page did not prevent. Returns why a
+  // default this client cannot perform did not happen, so a press can fail after the page saw it.
+  const performKeyDown = (target, description, repeat) => {
+    const { key, code, text } = description;
+    const flags = modifierFlags();
     const primary = flags.ctrlKey || flags.metaKey;
     // Control and Meta both take the editing shortcuts, so scripts written for any platform work.
-    const shortcut = primary && !flags.altKey && /^[a-z]$/i.test(key) ? key.toLowerCase() : undefined;
+    const shortcut = primary && !flags.altKey && /^Key[A-Z]$/.test(code) ? code[3].toLowerCase() : undefined;
     const editable = isEditable(target);
-    let activate = false;
-    let unsupported;
-    if (target.dispatchEvent(new KeyboardEvent('keydown', init))) {
-      if (shortcut === 'a') {
-        document.execCommand('selectAll');
-      } else if (shortcut === 'z' || shortcut === 'y') {
-        // WebKit keeps edits in the host's undo manager, which can be empty or absent.
-        const command = shortcut === 'y' || flags.shiftKey ? 'redo' : 'undo';
-        if (!document.execCommand(command)) unsupported = `WebKit had no edit to ${command}`;
-      } else if (shortcut && 'cxv'.includes(shortcut)) {
-        unsupported = 'this client has no clipboard; read text with innerText or inputValue and enter it with fill or insertText';
-      } else if (shortcut && 'biu'.includes(shortcut) && target.isContentEditable) {
-        document.execCommand({ b: 'bold', i: 'italic', u: 'underline' }[shortcut]);
-      } else if (target instanceof HTMLSelectElement && (scrollKeys.has(key) || character === ' ') ||
-          target instanceof HTMLInputElement && target.type === 'radio' && key.startsWith('Arrow')) {
-        unsupported = 'keys do not change select elements or radio groups here; use selectOption or check';
-      } else if (character !== undefined || key === 'Enter') {
-        if (flags.altKey && !primary && editable && character !== undefined) {
-          unsupported = 'Alt does not compose characters here; type the character itself';
-        } else if (!primary && !flags.altKey && target.dispatchEvent(new KeyboardEvent('keypress', pressInit))) {
-          if (key === 'Enter') pressEnter(target, flags.shiftKey);
-          else if (editable) insertText(target, character);
-          else if (character === ' ' && (target instanceof HTMLButtonElement || target instanceof HTMLInputElement && ['button', 'submit', 'reset', 'checkbox', 'radio'].includes(target.type))) activate = true;
-          else if (character === ' ') scrollByKey(target, 'Space', flags);
-        }
-      } else if (target instanceof HTMLInputElement && (target.type === 'number' ? key === 'ArrowUp' || key === 'ArrowDown' : target.type === 'range' && key.startsWith('Arrow'))) {
-        const before = target.value;
-        if (key === 'ArrowUp' || key === 'ArrowRight') target.stepUp();
-        else target.stepDown();
-        if (target.value !== before) {
-          target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          target.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-      } else if (editable && caretMoves[key]) {
-        const [direction, ...granularities] = caretMoves[key];
-        getSelection().modify(flags.shiftKey ? 'extend' : 'move', direction, granularities[flags.metaKey ? 2 : flags.altKey || flags.ctrlKey ? 1 : 0]);
-      } else if (scrollKeys.has(key)) {
-        scrollByKey(target, key, flags);
-      } else if ((key === 'Backspace' || key === 'Delete') && editable) {
-        const backward = key === 'Backspace';
-        // With nothing selected, Alt or Control deletes a word and Meta the rest of the line.
-        const collapsed = 'selectionStart' in target ? target.selectionStart === target.selectionEnd : getSelection().isCollapsed;
-        if ((flags.altKey || primary) && collapsed) getSelection().modify('extend', backward ? 'backward' : 'forward', flags.metaKey ? 'lineboundary' : 'word');
-        document.execCommand(backward ? 'delete' : 'forwardDelete');
-      } else if (key === 'Tab' && !primary && !flags.altKey) {
-        moveFocus(target, flags.shiftKey ? -1 : 1);
+    if (!target.dispatchEvent(new KeyboardEvent('keydown', keyInit(description, { repeat })))) return;
+    if (shortcut === 'a') {
+      document.execCommand('selectAll');
+    } else if (shortcut === 'z' || shortcut === 'y') {
+      // WebKit keeps edits in the host's undo manager, which can be empty or absent.
+      const command = shortcut === 'y' || flags.shiftKey ? 'redo' : 'undo';
+      if (!document.execCommand(command)) return `WebKit had no edit to ${command}`;
+    } else if (shortcut && 'cxv'.includes(shortcut)) {
+      return 'this client has no clipboard; read text with innerText or inputValue and enter it with fill or insertText';
+    } else if (shortcut && 'biu'.includes(shortcut) && target.isContentEditable) {
+      document.execCommand({ b: 'bold', i: 'italic', u: 'underline' }[shortcut]);
+    } else if (target instanceof HTMLSelectElement && (scrollKeys.has(key) || key === ' ') ||
+        target instanceof HTMLInputElement && target.type === 'radio' && key.startsWith('Arrow')) {
+      return 'keys do not change select elements or radio groups here; use selectOption or check';
+    } else if (flags.altKey && !primary && editable && key.length === 1) {
+      return 'Alt does not compose characters here; type the character itself';
+    } else if (text) {
+      // keypress carries the character's code instead.
+      const charCode = key === 'Enter' ? 13 : text.codePointAt(0);
+      if (target.dispatchEvent(new KeyboardEvent('keypress', keyInit(description, { repeat, keyCode: charCode, which: charCode, charCode })))) {
+        if (key === 'Enter') pressEnter(target, flags.shiftKey);
+        else if (editable) insertText(target, text);
+        else if (text === ' ' && (target instanceof HTMLButtonElement || target instanceof HTMLInputElement && ['button', 'submit', 'reset', 'checkbox', 'radio'].includes(target.type))) spaceActivation = { code, target };
+        else if (text === ' ') scrollByKey(target, ' ', flags);
       }
+    } else if (target instanceof HTMLInputElement && (target.type === 'number' ? key === 'ArrowUp' || key === 'ArrowDown' : target.type === 'range' && key.startsWith('Arrow'))) {
+      const before = target.value;
+      if (key === 'ArrowUp' || key === 'ArrowRight') target.stepUp();
+      else target.stepDown();
+      if (target.value !== before) {
+        target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    } else if (editable && caretMoves[key]) {
+      const [direction, ...granularities] = caretMoves[key];
+      getSelection().modify(flags.shiftKey ? 'extend' : 'move', direction, granularities[flags.metaKey ? 2 : flags.altKey || flags.ctrlKey ? 1 : 0]);
+    } else if (scrollKeys.has(key)) {
+      scrollByKey(target, key, flags);
+    } else if ((key === 'Backspace' || key === 'Delete') && editable) {
+      const backward = key === 'Backspace';
+      // With nothing selected, Alt or Control deletes a word and Meta the rest of the line.
+      const collapsed = 'selectionStart' in target ? target.selectionStart === target.selectionEnd : getSelection().isCollapsed;
+      if ((flags.altKey || primary) && collapsed) getSelection().modify('extend', backward ? 'backward' : 'forward', flags.metaKey ? 'lineboundary' : 'word');
+      document.execCommand(backward ? 'delete' : 'forwardDelete');
+    } else if (key === 'Tab' && !primary && !flags.altKey) {
+      moveFocus(target, flags.shiftKey ? -1 : 1);
     }
-    target.dispatchEvent(new KeyboardEvent('keyup', init));
-    if (activate) target.click();
-    if (unsupported) throw new Error(`${combination} reached the page as key events, but ${unsupported}`);
   };
+  // Keys go to the focused element, or to `fallback` (the locator's element) when nothing is.
   const keyTarget = fallback => {
     const active = deepActiveElement();
     return active && active !== document.body ? active : fallback ?? document.body;
+  };
+  // With dispatch false, only what is held changes: an interrupted press lets go of its keys
+  // without sending the page more events.
+  const keyDown = (name, fallback, dispatch = true) => {
+    const description = describeKey(name);
+    const repeat = held.keys.has(description.code);
+    held.keys.add(description.code);
+    if (modifierNames.includes(description.key)) held.modifiers.add(description.key);
+    if (dispatch) return performKeyDown(keyTarget(fallback), description, repeat);
+  };
+  const keyUp = (name, fallback, dispatch = true) => {
+    const description = describeKey(name);
+    if (modifierNames.includes(description.key)) held.modifiers.delete(description.key);
+    held.keys.delete(description.code);
+    const activation = spaceActivation?.code === description.code ? spaceActivation.target : undefined;
+    if (activation) spaceActivation = undefined;
+    if (!dispatch) return;
+    keyTarget(fallback).dispatchEvent(new KeyboardEvent('keyup', keyInit(description)));
+    if (activation?.isConnected) activation.click();
+  };
+  const checkModifiers = names => {
+    const wanted = names.map(resolveModifier);
+    const unknown = wanted.find(name => !modifierNames.includes(name));
+    if (unknown) throw new Error(`Unsupported modifier ${unknown}; use Alt, Control, ControlOrMeta, Meta, or Shift`);
+    return wanted;
+  };
+  // Holds exactly these modifiers, as Playwright's ensureModifiers does, and returns what was held.
+  const setModifiers = (names, dispatch = true) => {
+    const wanted = checkModifiers(names);
+    const previous = [...held.modifiers];
+    for (const name of modifierNames) {
+      if (wanted.includes(name) && !held.modifiers.has(name)) keyDown(name, undefined, dispatch);
+      else if (!wanted.includes(name) && held.modifiers.has(name)) keyUp(name, undefined, dispatch);
+    }
+    return previous;
   };
 
   const makeTab = (request, tabId) => {
@@ -244,6 +388,19 @@ globalThis.createBrowserClient = function(injected) {
       if (request.cancelled) throw new Error('Browser request cancelled');
       if (request.finished) throw new Error('Browser request is no longer active');
       if (Date.now() >= request.deadline) throw new Error('Browser request timed out');
+    };
+    const isActive = () => !request.cancelled && !request.finished;
+    const wait = async ms => { await new Promise(resolve => setTimeout(resolve, ms)); checkRun(); };
+    // Input an action holds only while it runs: a combination's keys, a click's button, a locator
+    // action's modifiers and hit-target interceptor. The action lets go when it ends. If the
+    // request ends first, the request lets go then, without sending events, so a timer it left
+    // running cannot later change what another request holds.
+    const hold = letGo => {
+      const release = dispatch => {
+        if (request.holds.delete(release)) letGo(dispatch);
+      };
+      request.holds.add(release);
+      return release;
     };
     const pause = () => new Promise(resolve => setTimeout(resolve, 40));
     const snapshotOptions = options => ({ mode: 'ai', depth: options?.depth, boxes: options?.boxes ?? false });
@@ -309,6 +466,111 @@ globalThis.createBrowserClient = function(injected) {
       return { ...options, has: options.has?.builder(), hasNot: options.hasNot?.builder() };
     };
 
+    // Presses the keys of a combination such as Control+Shift+T in order and releases them in
+    // reverse, as Playwright's keyboard.press does.
+    const press = async (combination, delay, fallback) => {
+      const tokens = [];
+      let building = '';
+      for (const character of combination) {
+        // A + right after another + is the plus key itself, as in Control++.
+        if (character === '+' && building) { tokens.push(building); building = ''; } else building += character;
+      }
+      tokens.push(building);
+      const pressed = [];
+      const release = hold(dispatch => { while (pressed.length) keyUp(pressed.pop(), fallback, dispatch); });
+      let unsupported;
+      try {
+        for (const token of tokens) {
+          unsupported = keyDown(token, fallback) ?? unsupported;
+          pressed.push(token);
+        }
+        if (delay) await wait(delay);
+      } finally {
+        release(isActive());
+      }
+      if (unsupported) throw new Error(`${combination} reached the page as key events, but ${unsupported}`);
+    };
+    // Presses the keys the layout has and inserts other characters, as Playwright's type does.
+    const type = async (text, delay, fallback) => {
+      for (const character of text) {
+        checkRun();
+        if (keys.has(character)) {
+          await press(character, delay, fallback);
+        } else {
+          if (delay) await wait(delay);
+          insertText(keyTarget(fallback), character);
+        }
+      }
+    };
+    const buttonName = button => {
+      if (!(button in buttonNumbers)) throw new Error(`Unsupported button ${button}; use left, middle, or right`);
+      return button;
+    };
+    // Coordinates are CSS pixels in the viewport, which are also screenshot pixels.
+    const mouse = {
+      move: async (x, y, { steps = 1 } = {}) => {
+        checkRun();
+        const from = { x: pointer.x, y: pointer.y };
+        for (let step = 1; step <= steps; step++) movePointer(from.x + (x - from.x) * step / steps, from.y + (y - from.y) * step / steps);
+      },
+      down: async ({ button = 'left', clickCount = 1 } = {}) => { checkRun(); pressButton(buttonName(button), clickCount); },
+      up: async ({ button = 'left', clickCount = 1 } = {}) => { checkRun(); releaseButton(buttonName(button), clickCount); },
+      click: async (x, y, { button = 'left', clickCount = 1, delay, steps } = {}) => {
+        buttonName(button);
+        await mouse.move(x, y, { steps });
+        for (let count = 1; count <= clickCount; count++) {
+          pressButton(button, count);
+          // A click that does not finish lets go of the button without events.
+          const release = hold(finished => finished ? releaseButton(button, count) : forgetButton(button));
+          if (delay) await wait(delay).catch(error => { release(false); throw error; });
+          release(true);
+          if (delay && count < clickCount) await wait(delay);
+        }
+      },
+      dblclick: (x, y, options = {}) => mouse.click(x, y, { ...options, clickCount: 2 }),
+      wheel: async (deltaX, deltaY) => { checkRun(); turnWheel(deltaX, deltaY); },
+    };
+    const keyboard = {
+      down: async key => {
+        checkRun();
+        const unsupported = keyDown(key);
+        if (unsupported) throw new Error(`${key} reached the page as a keydown, but ${unsupported}`);
+      },
+      up: async key => { checkRun(); keyUp(key); },
+      press: async (key, options = {}) => { checkRun(); await press(key, options.delay); },
+      type: (text, options = {}) => type(text, options.delay),
+      insertText: async text => { checkRun(); insertText(keyTarget(), text); },
+    };
+    // Playwright's stable state: the same box in two animation frames. WebKit runs no animation
+    // frames while it pauses a page, which then reports itself hidden, so those pages skip it.
+    // Resolves 'timeout' when the deadline comes first.
+    const stability = async (element, deadline) => {
+      if (document.visibilityState !== 'visible') return undefined;
+      let timer;
+      const result = await Promise.race([
+        injected.checkElementStates(element, ['stable'], true),
+        new Promise(resolve => { timer = setTimeout(resolve, deadline - Date.now(), 'timeout'); }),
+      ]);
+      clearTimeout(timer);
+      checkRun();
+      return result;
+    };
+    // The middle of the first part of the element in the viewport, or a position in its padding
+    // box, rounded as Playwright rounds them.
+    const clickPoint = (element, position) => {
+      const round = point => ({ x: (point.x * 100 | 0) / 100, y: (point.y * 100 | 0) / 100 });
+      if (position) {
+        const rect = element.getBoundingClientRect();
+        const border = injected.getElementBorderWidth(element);
+        return round({ x: rect.x + border.left + position.x, y: rect.y + border.top + position.y });
+      }
+      for (const rect of element.getClientRects()) {
+        const left = Math.max(rect.left, 0), top = Math.max(rect.top, 0);
+        const right = Math.min(rect.right, innerWidth), bottom = Math.min(rect.bottom, innerHeight);
+        if (right > left && bottom > top && (right - left) * (bottom - top) > 0.99) return round({ x: (left + right) / 2, y: (top + bottom) / 2 });
+      }
+    };
+
     class Locator {
       constructor(builder) { this.builder = builder; }
       matches() { checkRun(); return this.builder().elements ?? []; }
@@ -323,19 +585,58 @@ globalThis.createBrowserClient = function(injected) {
           await pause();
         }
       }
-      // Scrolls the element into view and finds the element a pointer at its center would hit.
-      async pointerTarget(options, states) {
-        const element = await this.element(options, options.force ? [] : states);
-        element.scrollIntoView({ block: 'center', inline: 'center' });
-        const rect = element.getBoundingClientRect();
-        const point = options.position ? { x: rect.x + options.position.x, y: rect.y + options.position.y } : { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-        if (!options.force) {
-          const hit = injected.expectHitTarget(point, element);
-          if (hit !== 'done') throw new Error(`Element is obscured by ${hit.hitTargetDescription}; inspect the page before retrying`);
+      // Playwright's pointer action: wait for the element, scroll it into view, check that the
+      // pointer reaches it, and act through the mouse while Playwright's hit-target interceptor
+      // confirms that each event lands on it. An element that is covered, moving, or out of view
+      // gets another attempt until the timeout, scrolled to a different edge each time.
+      async pointerAction(options, states, kind, perform) {
+        const deadline = Math.min(request.deadline, Date.now() + (options.timeout ?? 5000));
+        const modifiers = options.modifiers && checkModifiers(options.modifiers);
+        const waits = [0, 20, 100, 100, 500];
+        const alignments = [undefined, 'end', 'center', 'start'];
+        // Why the last attempt failed, which the timeout reports.
+        let problem;
+        for (let attempt = 0; ; attempt++) {
+          if (attempt) {
+            const delay = Math.min(waits[Math.min(attempt - 1, waits.length - 1)], deadline - Date.now());
+            if (delay > 0) await wait(delay);
+            if (Date.now() >= deadline) throw new Error(`Locator timed out: ${problem}`);
+          }
+          const element = await this.element({ timeout: deadline - Date.now() }, options.force ? [] : states);
+          const unstable = options.force ? undefined : await stability(element, deadline);
+          if (unstable === 'timeout') throw new Error(`Locator timed out: ${problem ?? 'the element is still moving'}`);
+          if (unstable) {
+            problem = unstable === 'error:notconnected' ? 'the element was detached' : 'the element is still moving';
+            continue;
+          }
+          const alignment = alignments[attempt % alignments.length];
+          if (alignment) element.scrollIntoView({ block: alignment, inline: alignment, behavior: 'instant' });
+          else element.scrollIntoViewIfNeeded(true);
+          const point = clickPoint(element, options.position);
+          if (!point) {
+            problem = 'the element is outside the viewport';
+            continue;
+          }
+          const interceptor = options.force ? undefined : injected.setupHitTargetInterceptor(element, kind, point, false);
+          if (typeof interceptor === 'string') {
+            problem = interceptor === 'error:notconnected' ? 'the element was detached' : `the element is obscured by ${interceptor}; dismiss what covers it or inspect the page`;
+            continue;
+          }
+          let previous, result = 'done';
+          const release = hold(dispatch => {
+            if (previous) setModifiers(previous, dispatch);
+            if (interceptor) result = interceptor.stop();
+          });
+          try {
+            checkRun();
+            if (modifiers) previous = setModifiers(modifiers);
+            await perform(point);
+          } finally {
+            release(isActive());
+          }
+          if (result === 'done') return;
+          problem = `the element is obscured by ${result.hitTargetDescription}; dismiss what covers it or inspect the page`;
         }
-        checkRun();
-        const hit = options.force ? element : elementAt(point) ?? element;
-        return { element, point, hit };
       }
       locator(selector, options) { return new Locator(() => this.builder().locator(selector, resolveOptions(options))); }
       filter(options) { return new Locator(() => this.builder().filter(resolveOptions(options))); }
@@ -375,22 +676,30 @@ globalThis.createBrowserClient = function(injected) {
       }
       async scrollIntoViewIfNeeded(options) { (await this.element(options, ['visible'])).scrollIntoView({ block: 'center', inline: 'center' }); }
       async hover(options = {}) {
-        const { point, hit } = await this.pointerTarget(options, ['visible']);
-        movePointer(hit, point, modifierFlags(options.modifiers));
+        await this.pointerAction(options, ['visible'], 'hover', point => movePointer(point.x, point.y));
       }
       async click(options = {}) {
-        if (options.button && options.button !== 'left') throw new Error('This DOM adapter supports the left button');
-        const { element, point, hit } = await this.pointerTarget(options, ['visible', 'enabled']);
-        const flags = modifierFlags(options.modifiers);
-        movePointer(hit, point, flags);
-        // Cancelling pointerdown suppresses the mouse compatibility events but not the click.
-        const pointerDown = hit.dispatchEvent(new PointerEvent('pointerdown', pointerInit(point, flags, { buttons: 1, pressure: 0.5 })));
-        if (pointerDown && hit.dispatchEvent(new MouseEvent('mousedown', pointerInit(point, flags, { buttons: 1, detail: 1 })))) focusFrom(hit);
-        hit.dispatchEvent(new PointerEvent('pointerup', pointerInit(point, flags)));
-        if (pointerDown) hit.dispatchEvent(new MouseEvent('mouseup', pointerInit(point, flags, { detail: 1 })));
-        // A dispatched click still runs activation: links navigate, labels and checkboxes toggle.
-        const target = hit.isConnected ? hit : element;
-        if (target.isConnected) target.dispatchEvent(new MouseEvent('click', pointerInit(point, flags, { detail: 1 })));
+        await this.pointerAction(options, ['visible', 'enabled'], 'mouse', point => mouse.click(point.x, point.y, options));
+      }
+      dblclick(options = {}) { return this.click({ ...options, clickCount: 2 }); }
+      // Like Playwright's dragTo: press on this element, then move to the target and release.
+      async dragTo(target, options = {}) {
+        // A drag that does not finish lets go of the button without events.
+        const release = hold(() => forgetButton('left'));
+        try {
+          await this.pointerAction({ ...options, position: options.sourcePosition }, ['visible'], 'mouse', point => {
+            // A press from an attempt that the hit-target check stopped.
+            forgetButton('left');
+            movePointer(point.x, point.y);
+            pressButton('left', 1);
+          });
+          await target.pointerAction({ ...options, position: options.targetPosition }, ['visible'], 'drag', async point => {
+            await mouse.move(point.x, point.y, { steps: options.steps });
+            releaseButton('left', 1);
+          });
+        } finally {
+          release();
+        }
       }
       async focus(options) {
         const element = await this.element(options);
@@ -406,16 +715,13 @@ globalThis.createBrowserClient = function(injected) {
         const element = await this.element(options);
         checkRun();
         if (deepActiveElement() !== element) element.focus();
-        pressKey(keyTarget(element), key);
+        await press(key, options.delay, element);
       }
       async pressSequentially(text, options = {}) {
         const element = await this.element(options, ['visible', 'enabled']);
+        checkRun();
         if (deepActiveElement() !== element) element.focus();
-        for (const character of text) {
-          checkRun();
-          pressKey(keyTarget(element), character === '\n' ? 'Enter' : character);
-          if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
-        }
+        await type(text, options.delay, element);
       }
       async fill(value, options = {}) {
         if (typeof value !== 'string') throw new Error('fill expects a string');
@@ -438,6 +744,12 @@ globalThis.createBrowserClient = function(injected) {
           throw new Error('Contenteditable insertion failed');
         }
       }
+      clear(options) { return this.fill('', options); }
+      async selectText(options = {}) {
+        const element = await this.element(options, ['visible']);
+        checkRun();
+        injected.selectText(element);
+      }
       async setChecked(checked, options = {}) {
         const element = await this.element(options, ['visible', 'enabled']);
         if (state(element, checked ? 'checked' : 'unchecked')) return;
@@ -454,6 +766,26 @@ globalThis.createBrowserClient = function(injected) {
         if (!Array.isArray(result)) throw new Error(`Playwright selectOption failed: ${result}`);
         return result;
       }
+      // The host reads the files through the same paths as run --file; Playwright sets them on
+      // the input the way it does for a remote browser. As in Playwright, the files are read
+      // before the input is found, so they go to the input the page has once they arrive.
+      async setInputFiles(files, options = {}) {
+        checkRun();
+        const paths = Array.isArray(files) ? files : [files];
+        if (!paths.every(path => typeof path === 'string')) throw new Error('setInputFiles takes file paths; write other content to a file first');
+        if (!bridge) throw new Error('File upload is unavailable in this host');
+        const payloads = paths.length ? await bridge.postMessage({ files: paths }) : [];
+        const element = injected.retarget(await this.element(options), 'follow-label');
+        if (!(element instanceof HTMLInputElement) || element.type !== 'file') throw new Error('setInputFiles needs an input[type=file] or its label');
+        if (paths.length > 1 && !element.multiple) throw new Error('Non-multiple file input can only accept single file');
+        const error = injected.setInputFiles(element, payloads);
+        if (error) throw new Error(error);
+      }
+      async dispatchEvent(type, eventInit = {}, options) {
+        const element = await this.element(options);
+        checkRun();
+        injected.dispatchEvent(element, type, eventInit);
+      }
     }
     for (const method of ['getByRole', 'getByLabel', 'getByText', 'getByPlaceholder', 'getByTestId', 'getByAltText', 'getByTitle']) {
       Locator.prototype[method] = function(...args) { return new Locator(() => this.builder()[method](...args)); };
@@ -466,17 +798,8 @@ globalThis.createBrowserClient = function(injected) {
       elementInfo: async selector => await playwright.locator(selector).elementInfo(),
       // Runs here, in the client's isolated world: the DOM is shared, page globals are not.
       evaluate: async (fn, arg) => { checkRun(); return await fn(arg); },
-      keyboard: {
-        press: async key => { checkRun(); pressKey(keyTarget(), key); },
-        type: async (text, options = {}) => {
-          for (const character of text) {
-            checkRun();
-            pressKey(keyTarget(), character === '\n' ? 'Enter' : character);
-            if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
-          }
-        },
-        insertText: async text => { checkRun(); insertText(keyTarget(), text); },
-      },
+      mouse,
+      keyboard,
     };
     for (const method of ['getByRole', 'getByLabel', 'getByText', 'getByPlaceholder', 'getByTestId', 'getByAltText', 'getByTitle'])
       playwright[method] = (...args) => new Locator(() => selectors[method](...args));
@@ -546,7 +869,7 @@ globalThis.createBrowserClient = function(injected) {
     },
     run: async (id, timeout, script, tabId) => {
       if (activeRun) throw new Error('Another browser request is active');
-      const request = { id, deadline: Date.now() + timeout, cancelled: false, finished: false, notes: [] };
+      const request = { id, deadline: Date.now() + timeout, cancelled: false, finished: false, notes: [], holds: new Set() };
       // Settles the run on cancellation or timeout even while the script awaits something else.
       const aborted = new Promise((_, reject) => { request.abort = reject; });
       aborted.catch(() => {});
@@ -567,6 +890,7 @@ globalThis.createBrowserClient = function(injected) {
       } finally {
         clearTimeout(timer);
         request.finished = true;
+        for (const release of [...request.holds].reverse()) release(false);
         if (activeRun === request) activeRun = undefined;
       }
     },

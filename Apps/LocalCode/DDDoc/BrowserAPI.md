@@ -132,34 +132,36 @@ flowchart LR
   Capture --> Model[Existing image response path]
 ```
 
-**Imported:** the unmodified browser-side injected runtime from `playwright-core 1.64.0`.
-Its selector engines, role and accessible-name calculations, shadow-root traversal,
-element-state checks, fill/select primitives, hit-target checks, and ARIA snapshot/ref
-generation are used directly. The archive integrity and extracted source hash are recorded
-in [the vendor metadata](../../../Vendors/Playwright/SOURCE.json); the Apache license ships
-with the runtime. [The importer](../../../Vendors/Playwright/import.mjs) reproduces the exact
-source extraction without installing npm dependencies or browser binaries.
+**Imported:** the unmodified browser-side injected runtime from `playwright-core 1.64.0`, and
+the US keyboard layout its `Keyboard` resolves key names with. The runtime's selector
+engines, role and accessible-name calculations, shadow-root traversal, element-state and
+stable checks, fill/select/file primitives, hit-target checks and interceptor, and ARIA
+snapshot/ref generation are used directly. The archive integrity and the hashes of both
+extracted files are recorded in [the vendor metadata](../../../Vendors/Playwright/SOURCE.json);
+the Apache license ships with the runtime. [The importer](../../../Vendors/Playwright/import.mjs)
+reproduces the exact extraction without installing npm dependencies or browser binaries.
 
 **Implemented here:** retained WebKit tabs, command parsing and dispatch, cancellation, a
-Codex-style `tab.playwright` / `tab.dom_cua` client, pointer and keyboard input, PNG capture,
+Codex-style `tab.playwright` / `tab.dom_cua` client, the mouse and keyboard, PNG capture,
 windows opened by pages, console capture, and presentation of the live tab. This imports
 Playwright's browser-side implementation rather than wrapping the complete upstream `Page`
 driver. The method names and option names (`timeout`, `position`, `modifiers`, `force`,
-`state`) follow Playwright so familiar query and interaction code works.
+`button`, `clickCount`, `delay`, `steps`, `state`) follow Playwright so familiar query and
+interaction code works.
 
 | Surface | Available in this slice |
 | --- | --- |
 | Locator construction | `locator`, `getByRole`, `getByLabel`, `getByText`, `getByPlaceholder`, `getByTestId`, `getByAltText`, `getByTitle`; chaining, `filter`, `first`, `last`, `nth`, `and`, `or` |
 | Locator reads | `count`, `all`, `allTextContents`, `innerText`, `textContent`, `getAttribute`, `inputValue`, `isVisible`, `isEnabled`, `boundingBox`, `elementInfo`, `ariaSnapshot` |
-| Locator interaction | `click`, `hover`, `focus`, `blur`, `fill`, `press`, `pressSequentially`, `setChecked`, `check`, `uncheck`, `selectOption`, `scrollIntoViewIfNeeded`, `waitFor` |
-| Page input | `tab.playwright.keyboard.press`, `type`, `insertText` |
+| Locator interaction | `click`, `dblclick`, `hover`, `dragTo`, `focus`, `blur`, `fill`, `clear`, `selectText`, `press`, `pressSequentially`, `setChecked`, `check`, `uncheck`, `selectOption`, `setInputFiles`, `dispatchEvent`, `scrollIntoViewIfNeeded`, `waitFor` |
+| Page input | `tab.playwright.mouse.move`, `down`, `up`, `click`, `dblclick`, `wheel`; `tab.playwright.keyboard.down`, `up`, `press`, `type`, `insertText` |
 | Inspection | `tab.playwright.domSnapshot`, `snapshotJSON`, `elementInfo`, `evaluate` (isolated world); `tab.page.evaluate` (page world); locator `evaluate` / `evaluateAll` |
 | DOM node view | `tab.dom_cua.get_visible_dom({maxChars?})`, `click({node_id})`, `scroll({node_id?,x?,y?})` |
 | Native tab operations | CLI `open`, `goto`, `reload`, `tabs`, `close`, `show`, `screenshot`, `console`, `clear-cache`; JS `tab.id`, `tab.url()`, `tab.title()` |
 
 Reads/actions that require one element reject ambiguous locators. Attached/visible/enabled/
-editable checks wait up to five seconds by default, or `{timeout: ...}`; a command has a
-30-second host limit. Queries are re-resolved at use time. Commands within a session
+editable checks wait up to five seconds by default, or `{timeout: ...}`, and pointer actions
+retry within that time (see Input); a command has a 30-second host limit. Queries are re-resolved at use time. Commands within a session
 serialize, and cancellation or a timeout settles the running script at once and fences its
 later actions, including a script whose client is still being installed and a screenshot that
 has not been saved yet. Dispatched events and arbitrary JavaScript effects cannot be undone. Script
@@ -168,28 +170,74 @@ they apply; command errors go to stderr with a nonzero exit status.
 
 ## Input
 
-WebKit offers no trusted input injection for an app's web view, so input is synthetic. A click
-scrolls the element into view, checks that it receives the pointer at its center, and then
-sends `pointerover`/`mouseover`, enter events to each newly entered ancestor, `pointermove`,
-`pointerdown`, `mousedown`, focus (the nearest focusable ancestor, or a blur), `pointerup`,
-`mouseup`, and `click`. Components that open on `pointerdown` or `mousedown` therefore respond,
-and the dispatched `click` still runs activation: links navigate, labels and checkboxes toggle,
-and buttons submit. Hover sends the same move and enter/leave sequence.
+WebKit offers no trusted input injection for an app's web view, so input is synthetic. It is
+arranged like Playwright's: a mouse and a keyboard keep the pointer's position, the element
+under it, and the buttons and keys held, for the life of the document and across commands, and
+locator actions act through them. Playwright drives a patched WebKit's input protocol at that
+layer; here it dispatches DOM events, so `isTrusted` is false and CSS `:hover` does not apply.
 
-Keys send `keydown`, `keypress`, and `keyup` with Playwright's key names, then perform the
-default the page did not prevent, since untrusted events have none: text insertion through
-the editor, Enter as implicit form submission or activation, Tab focus movement, and Space
-activation. In fields, arrows, Home, and End move the caret through the selection's `modify`
-(Shift extends, Alt or Control moves by word, Meta to the line or document edge), Backspace
-and Delete remove a character, word, or line the same way, and arrows step number and range
-inputs. Control or Meta with A selects all, and with Z, Shift+Z, or Y asks WebKit's undo
-manager, which a web view outside a window lacks. Elsewhere, navigation keys and Space scroll
-the nearest scrollable ancestor or the page. A default the client cannot perform (the
-clipboard, `<select>` and radio keys, Alt character composition) is an error after the page
-receives the events, so a successful press means the edit happened. `fill` selects the current text through Playwright and replaces it through the
-editor, so frameworks receive `beforeinput` and `input` the way typing produces them. Key
-events carry `keyCode` and `which` for a US layout, for listeners written before `key` and
-`code`. CSS `:hover` does not apply to synthetic events.
+`tab.playwright.mouse` takes viewport CSS pixels, which are also screenshot pixels. Each event
+goes to the element under the pointer at that moment, found through open shadow roots, so an
+overlay that a `pointerover` or `pointerdown` handler brings up receives the events after it,
+as in a browser. A move sends `pointerout`/`mouseout`, leave and enter events for the ancestors
+it leaves and enters, `pointerover`/`mouseover`, and `pointermove`/`mousemove`. A press sends
+`pointerdown`, `mousedown` with the click count, focus (the nearest focusable ancestor, or a
+blur), and for the right button `contextmenu`, which Apple platforms send as it goes down. A
+release sends `pointerup` and `mouseup`, then `click` (and `dblclick` at a count of two) or
+`auxclick` to the nearest element that both the press and the release were over. Cancelling
+`pointerdown` suppresses the mouse events but not the click, and the dispatched `click` still
+runs activation: links navigate, labels and checkboxes toggle, and buttons submit. Events carry
+the buttons and modifier keys held. `wheel` sends a `wheel` event and, unless the page cancels
+it, scrolls the nearest scroller along each axis.
+
+A press on a draggable element that then moves starts an HTML drag: `dragstart` with a new
+`DataTransfer`, then `drag`, `dragenter`, `dragleave`, and `dragover` as the pointer moves in
+place of pointer and mouse events, and on release `drop` (when the last `dragover` was
+cancelled) and `dragend`. A press elsewhere drags with `pointermove` events that carry the
+button, which libraries built on pointer events follow. `dragTo` takes either path.
+
+A locator's `click`, `dblclick`, `hover`, and `dragTo` follow Playwright's pointer action. They
+wait for the element to be visible (and enabled, to click) and stable, scroll it into view if
+needed, and take the middle of its first box in the viewport, or `position` in its padding box.
+They check that the element receives that point, hold the `modifiers`, and act through the
+mouse while Playwright's hit-target interceptor checks that each event lands on the element and
+blocks the rest if one does not. An element that is covered, moving, or outside the viewport
+gets another attempt after 0, 20, 100, 100, and then 500 ms, scrolled to its end, center, and
+start in turn, until the timeout. Stable means the same box in two animation frames; while
+WebKit pauses the page (see Hosting and lifecycle), it reports itself hidden and runs no
+frames, so the check is skipped.
+
+Keys take Playwright's names through its US layout: named keys such as `Enter`, `F5`, and
+`Shift`, codes such as `KeyA` and `Digit1`, and the characters the layout types. Shift picks
+a code's shifted character, so `Shift+KeyA` types `A`, while `Shift+a` types `a`, as in
+Playwright. `press('Control+Shift+T')` presses the keys in order and releases them in reverse,
+and `keyboard.down` holds a key, a modifier included, for later keys and clicks until `up`.
+`type` and `pressSequentially` press the keys the layout has and insert other characters as
+text. Key events, including those of modifier keys, carry the layout's `key`, `code`,
+`location`, and its `keyCode` and `which` for listeners written before `key` and `code`.
+
+A keydown the page did not prevent performs its default, since untrusted events have none:
+text insertion through the editor, Enter as implicit form submission or activation, Tab focus
+movement, and Space activation as the key comes up. In fields, arrows, Home, and End move the
+caret through the selection's `modify` (Shift extends, Alt or Control moves by word, Meta to
+the line or document edge), Backspace and Delete remove a character, word, or line the same
+way, and arrows step number and range inputs. Control or Meta with A selects all, and with Z,
+Shift+Z, or Y asks WebKit's undo manager, which a web view outside a window lacks. These follow
+Mac conventions where Mac and other platforms agree and take the others' where they differ
+(Control works like Meta; Home and End go to the line's edge), so scripts written for any
+platform work. Elsewhere, navigation keys and Space scroll the nearest scrollable ancestor or
+the page. A default the client cannot perform (the clipboard, `<select>` and radio keys, Alt
+character composition) is an error after the page receives the events, so a successful press
+means the edit happened. `fill` selects the current text through Playwright and replaces it
+through the editor, so frameworks receive `beforeinput` and `input` the way typing produces
+them.
+
+`setInputFiles` takes paths, which the host resolves as `run --file` does and reads off the main
+thread. As Playwright does for a remote browser, the files reach the page as base64 before the
+input is found, and are set on it with `input` and `change` events. There is no size limit. The
+contents are copied several times on the way (a base64 string in the app, the message, and the
+file in the web process), so a large video costs that much memory while it is set. WebKit's own
+file panel delegate, which would let WebKit read the file itself, needs iOS 18.4.
 
 ## Windows, dialogs, and crashes
 
@@ -259,11 +307,12 @@ WebKit isolated content world: it sees and can mutate the shared DOM, while page
 globals are in a different world. `tab.playwright.evaluate` is arbitrary JavaScript within
 this world; `tab.page.evaluate` reaches the page's globals with JSON-like values only.
 
-Synthetic input works on the fixture's controlled input, pointer-down menu, hover card, and
-keyboard form, but it is not Playwright's trusted mouse/keyboard pipeline and does not
-guarantee compatibility with every web application. Drag and drop, iframe locators, file
-upload, saving downloads, network interception, and saved login profiles are not implemented
-in this slice.
+Synthetic input works on the fixture's controlled input, pointer-down menu, hover card,
+keyboard form, drags, and file input, but it is not Playwright's trusted mouse/keyboard
+pipeline and does not guarantee compatibility with every web application. Selecting text by
+dragging, input methods, the clipboard, and pages that check `isTrusted` are out of its reach.
+Iframe locators and coordinates inside frames, saving downloads, network interception, and
+saved login profiles are not implemented in this slice.
 
 These are implementation boundaries for the experiment, not conclusions about the final
 browser tool surface or backend choice. The earlier [BrowserUseHandoff](BrowserUseHandoff.md)
@@ -282,7 +331,10 @@ The native fixture harness exercises request parsing, destination resolution, an
 and browser client on a real WKWebView: accessible-name queries, hidden and duplicate elements,
 controlled form state, the `timeout` option, shadow DOM, snapshots and refs, output budgets,
 pointer-down menus, hover, keyboard input and implicit submission, caret and selection keys,
-scrolling keys, rejected key defaults, legacy key codes, focus, page-world
+scrolling keys, rejected key defaults, legacy key codes, focus, the mouse at coordinates with
+held keys, other buttons, and click counts, the wheel, a click that waits out a covering element
+and one the interceptor stops when the pointer brings up a cover, key names through the layout,
+HTML and pointer drags, file upload, page-world
 evaluation, console and dialogs, windows opened and closed by pages, tab selection, a click that
 loads a page, download links and `goto` to a download, navigation during a script, a killed web content process, document replacement, `reload`, a
 cacheable script that a later page takes from the cache and that `reload --from-origin` and
@@ -291,7 +343,9 @@ client installation, a cancelled screenshot, a cancelled navigation with a comma
 behind it, inspection, and PNG output. It also invokes the actual `web-browse-cli` shell entry through `BashTool`, consumes
 output through waits, and checks stored image digests, combined snapshot/image responses,
 file-plus-inline byte equality, repeated polls, and text-only model behavior. Full-page
-verification checks a colored marker below the initial viewport.
+verification checks a colored marker below the initial viewport. The harness's web views have no
+window, so their pages report themselves hidden and run no animation frames; the stable check
+runs only in the app.
 
 The app build validates the shell callback and UIKit integration separately. The iOS hosting
 behavior (visibility, animation frames, keyboard focus, both capture paths, windows, and the
