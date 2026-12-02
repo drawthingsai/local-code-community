@@ -601,6 +601,14 @@ final class ChatWorkflow: Workflow {
     modelIdleTimer?.unloadIfIdle()
   }
 
+  func sceneDidEnterBackground() {
+    Inkling2MiniTextGenerator.BackgroundPause.enterBackground()
+  }
+
+  func sceneWillEnterForeground() {
+    Inkling2MiniTextGenerator.BackgroundPause.enterForeground()
+  }
+
   func applicationWillTerminate() {
     for controller in cliMediaGenerationControllers.values { controller.cancel() }
     for controller in cliDownloadControllers.values { controller.cancel() }
@@ -613,6 +621,9 @@ final class ChatWorkflow: Workflow {
         hibernationGroup.leave()
       }
     }
+    // A turn paused in the background would otherwise wait for the foreground, and its hibernation
+    // with it.
+    Inkling2MiniTextGenerator.BackgroundPause.terminate()
     hibernationGroup.wait()
     stopProjectSecurityScopedResourceAccess()
     // Projects left to their cloud turns finish their writes too.

@@ -10,6 +10,8 @@ protocol Workflow: AnyObject {
   func applicationWillTerminate()
   func applicationDidReceiveMemoryWarning()
   func sceneDidBecomeActive()
+  func sceneDidEnterBackground()
+  func sceneWillEnterForeground()
   func handle(url: URL) -> Bool
   func handle(notificationResponse: UNNotificationResponse)
   func notificationPresentationOptions(for notification: UNNotification)
@@ -20,6 +22,8 @@ extension Workflow {
   func applicationWillTerminate() {}
   func applicationDidReceiveMemoryWarning() {}
   func sceneDidBecomeActive() {}
+  func sceneDidEnterBackground() {}
+  func sceneWillEnterForeground() {}
   func handle(url: URL) -> Bool { false }
   func handle(notificationResponse: UNNotificationResponse) {}
   func notificationPresentationOptions(for notification: UNNotification)
@@ -203,6 +207,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   func sceneDidBecomeActive(_ scene: UIScene) {
     workflow?.sceneDidBecomeActive()
+  }
+
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    workflow?.sceneDidEnterBackground()
+  }
+
+  func sceneWillEnterForeground(_ scene: UIScene) {
+    workflow?.sceneWillEnterForeground()
   }
 
   #if targetEnvironment(macCatalyst)
