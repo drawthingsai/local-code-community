@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="460" viewBox="0 0 760 460" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' role="img" aria-labelledby="title desc">
+<title id="title">KL divergence on Wiki10k vs. size, Inkling 2 Mini</title>
+<desc id="desc">KL divergence on Wiki10k, on a log scale, against the size of each checkpoint's text weights without the vision encoder. Lower is better.</desc>
+<rect x="0.5" y="0.5" width="759" height="459" rx="12" fill="#fcfcfb" stroke="rgba(11,11,11,0.10)"/>
+<text x="72" y="34" font-size="16" font-weight="600" fill="#0b0b0b">KL divergence on Wiki10k vs. size, Inkling 2 Mini</text>
+<line x1="72.0" y1="60" x2="92.0" y2="60" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="82.0" cy="60.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="100.0" y="64.5" font-size="13" fill="#52514e">Local Code (2-bit S, 4-bit S)</text>
+<line x1="318.3" y1="60" x2="338.3" y2="60" stroke="#eb6834" stroke-width="2" stroke-linecap="round"/>
+<circle cx="328.3" cy="60.0" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="346.3" y="64.5" font-size="13" fill="#52514e">Unsloth GGUF</text>
+<line x1="450.7" y1="60" x2="470.7" y2="60" stroke="#1baf7a" stroke-width="2" stroke-linecap="round"/>
+<polygon points="460.7,54.0 466.7,60.0 460.7,66.0 454.7,60.0" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2" stroke-linejoin="round"/>
+<text x="478.7" y="64.5" font-size="13" fill="#52514e">Atomic Chat GGUF</text>
+<rect x="614.9" y="55.0" width="10" height="10" rx="1.5" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<text x="637.9" y="64.5" font-size="13" fill="#52514e">oMLX</text>
+<line x1="72" y1="369.6" x2="732" y2="369.6" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="373.6" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.002</text>
+<line x1="72" y1="322.3" x2="732" y2="322.3" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="326.3" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.005</text>
+<line x1="72" y1="286.5" x2="732" y2="286.5" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="290.5" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.01</text>
+<line x1="72" y1="250.7" x2="732" y2="250.7" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="254.7" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.02</text>
+<line x1="72" y1="203.4" x2="732" y2="203.4" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="207.4" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.05</text>
+<line x1="72" y1="167.6" x2="732" y2="167.6" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="171.6" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.1</text>
+<line x1="72" y1="131.8" x2="732" y2="131.8" stroke="#e1e0d9" stroke-width="1"/>
+<text x="62" y="135.8" font-size="12" text-anchor="end" fill="#898781" style="font-variant-numeric: tabular-nums">0.2</text>
+<line x1="72" y1="396" x2="732" y2="396" stroke="#c3c2b7" stroke-width="1"/>
+<text x="72.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">6</text>
+<text x="182.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">8</text>
+<text x="292.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">10</text>
+<text x="402.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">12</text>
+<text x="512.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">14</text>
+<text x="622.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">16</text>
+<text x="732.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">18</text>
+<text x="402.0" y="442" font-size="12" text-anchor="middle" fill="#52514e">Size of text weights, without the vision encoder (GB)</text>
+<text transform="translate(20 246.0) rotate(-90)" font-size="12" text-anchor="middle" fill="#52514e">KL divergence (log scale, lower is better)</text>
+<polyline points="286.2,230.8 617.3,261.1" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="491.1,268.9 654.9,351.0" fill="none" stroke="#eb6834" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="119.8,117.9 475.1,249.8 650.3,298.7" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="286.2" cy="230.8" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="617.3" cy="261.1" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="491.1" cy="268.9" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="654.9" cy="351.0" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<polygon points="119.8,111.9 125.8,117.9 119.8,123.9 113.8,117.9" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="475.1,243.8 481.1,249.8 475.1,255.8 469.1,249.8" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="650.3,292.7 656.3,298.7 650.3,304.7 644.3,298.7" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2" stroke-linejoin="round"/>
+<rect x="593.6" y="318.2" width="10" height="10" rx="1.5" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<text x="275.2" y="235.3" text-anchor="end" font-size="12" fill="#52514e">2-bit S</text>
+<text x="628.3" y="265.6" text-anchor="start" font-size="12" fill="#52514e">4-bit S</text>
+<text x="480.1" y="276.9" text-anchor="end" font-size="12" fill="#52514e">UD-Q3_K_XL</text>
+<text x="643.9" y="355.5" text-anchor="end" font-size="12" fill="#52514e">UD-Q4_K_M</text>
+<text x="119.8" y="104.9" text-anchor="middle" font-size="12" fill="#52514e">AD-IQ1_S</text>
+<text x="481.1" y="239.8" text-anchor="start" font-size="12" fill="#52514e">AD-IQ3_S</text>
+<text x="662.3" y="303.2" text-anchor="start" font-size="12" fill="#52514e">AD-Q4_K</text>
+<text x="587.6" y="331.2" text-anchor="end" font-size="12" fill="#52514e">oQ4e</text>
+</svg>
