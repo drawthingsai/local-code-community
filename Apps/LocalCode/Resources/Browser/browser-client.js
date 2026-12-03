@@ -9,6 +9,11 @@ globalThis.createBrowserClient = function(injected, keyboardLayout) {
   // Observations go into a model's context, so they stop at this many characters unless asked otherwise.
   const defaultMaxChars = 20000;
   let activeRun;
+  // Opens the panel of the file input that a setInputFiles is choosing files for, while it waits
+  // for the host, and returns whether it opened one.
+  let fileChooser;
+  // setInputFiles calls take turns, since the host answers one file panel at a time.
+  let fileChoice = Promise.resolve();
 
   const clip = (text, limit) => text.length > limit ? text.slice(0, limit) + '…' : text;
   const collapse = text => text.replace(/\s+/g, ' ').trim();
@@ -571,6 +576,70 @@ globalThis.createBrowserClient = function(injected, keyboardLayout) {
       }
     };
 
+    // setInputFiles. The host takes the paths that run --file takes. Where WebKit lets it, the
+    // client opens the input's file panel with showPicker and the host answers it, so WebKit reads
+    // the files as the page needs them. Otherwise, and for an input that opens no panel (such as a
+    // disabled one), the host sends their contents, which Playwright sets on the input as it does
+    // for a remote browser.
+    const chooseFiles = async (locator, files, options) => {
+      checkRun();
+      const paths = Array.isArray(files) ? files : [files];
+      if (!paths.every(path => typeof path === 'string')) throw new Error('setInputFiles takes file paths; write other content to a file first');
+      if (!bridge) throw new Error('File upload is unavailable in this host');
+      const deadline = Math.min(request.deadline, Date.now() + (options.timeout ?? 5000));
+      const checkInput = element => {
+        const input = injected.retarget(element, 'follow-label');
+        if (!(input instanceof HTMLInputElement) || input.type !== 'file') throw new Error('setInputFiles needs an input[type=file] or its label');
+        if (paths.length > 1 && !input.multiple) throw new Error('Non-multiple file input can only accept single file');
+        return input;
+      };
+      const fileInput = async () => checkInput(await locator.element({ ...options, timeout: deadline - Date.now() }));
+      await fileInput();
+      let payloads = [];
+      if (paths.length) {
+        let chosen;
+        fileChooser = () => {
+          const elements = locator.matches();
+          let input;
+          try {
+            input = elements.length === 1 && checkInput(elements[0]);
+          } catch {
+            return false;
+          }
+          // showPicker opens the panel without a click, which the page could act on; upstream
+          // setInputFiles sends no click either. It throws for an input that opens no panel, such
+          // as a disabled one.
+          if (!input || typeof input.showPicker !== 'function') return false;
+          const before = input.files;
+          try {
+            input.showPicker();
+          } catch {
+            return false;
+          }
+          chosen = { input, before };
+          return true;
+        };
+        try {
+          payloads = await bridge.postMessage({ files: paths });
+        } finally {
+          fileChooser = undefined;
+        }
+        if (payloads.chosen) {
+          // WebKit gives the input a new file list in a task of its own, even for the files it
+          // already had, and sends input and change if they differ. Waiting for that list works
+          // even when a page stops those events or clears the input inside them.
+          while (chosen.input.files === chosen.before) {
+            if (Date.now() >= deadline) throw new Error('Locator timed out: WebKit did not set the files on the input');
+            await wait(0);
+          }
+          checkRun();
+          return;
+        }
+      }
+      const error = injected.setInputFiles(await fileInput(), payloads);
+      if (error) throw new Error(error);
+    };
+
     class Locator {
       constructor(builder) { this.builder = builder; }
       matches() { checkRun(); return this.builder().elements ?? []; }
@@ -766,20 +835,10 @@ globalThis.createBrowserClient = function(injected, keyboardLayout) {
         if (!Array.isArray(result)) throw new Error(`Playwright selectOption failed: ${result}`);
         return result;
       }
-      // The host reads the files through the same paths as run --file; Playwright sets them on
-      // the input the way it does for a remote browser. As in Playwright, the files are read
-      // before the input is found, so they go to the input the page has once they arrive.
-      async setInputFiles(files, options = {}) {
-        checkRun();
-        const paths = Array.isArray(files) ? files : [files];
-        if (!paths.every(path => typeof path === 'string')) throw new Error('setInputFiles takes file paths; write other content to a file first');
-        if (!bridge) throw new Error('File upload is unavailable in this host');
-        const payloads = paths.length ? await bridge.postMessage({ files: paths }) : [];
-        const element = injected.retarget(await this.element(options), 'follow-label');
-        if (!(element instanceof HTMLInputElement) || element.type !== 'file') throw new Error('setInputFiles needs an input[type=file] or its label');
-        if (paths.length > 1 && !element.multiple) throw new Error('Non-multiple file input can only accept single file');
-        const error = injected.setInputFiles(element, payloads);
-        if (error) throw new Error(error);
+      setInputFiles(files, options = {}) {
+        const turn = fileChoice.then(() => chooseFiles(this, files, options));
+        fileChoice = turn.catch(() => {});
+        return turn;
       }
       async dispatchEvent(type, eventInit = {}, options) {
         const element = await this.element(options);
@@ -861,6 +920,7 @@ globalThis.createBrowserClient = function(injected, keyboardLayout) {
     return tab;
   };
   return {
+    openFilePanel: () => fileChooser?.(),
     cancel: id => {
       if (activeRun?.id !== id) return;
       activeRun.cancelled = true;

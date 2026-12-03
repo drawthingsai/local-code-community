@@ -137,4 +137,5 @@ Input is synthetic, so some pages need another route:
 | A menu that opens on hover stays closed | CSS `:hover` never matches scripted pointers. Click its trigger, or read the item's `href` and `goto` it. |
 | The snapshot shows `iframe [ref=…]` with nothing inside | Locators do not enter frames. Read the frame's `src` and `open` it. |
 | A file input | `setInputFiles('path/in/project.pdf')` on the input or its label; pass an array for several files. |
+| A button that should open a file picker does nothing; `console` shows `file chooser (dismissed)` | Pickers in hidden tabs are dismissed. Call `setInputFiles` on the page's file input (`locator('input[type=file]')`). If the user should pick the file, `show` the tab, then click the control again. |
 | A control that ignores scripted clicks, typing, or `dragTo` | `show` the tab and ask the user to do that step. |

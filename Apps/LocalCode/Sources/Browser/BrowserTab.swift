@@ -89,7 +89,15 @@ struct BrowserScripts {
   /// frames. Script focus would then take the keyboard from the chat, so the web view becomes
   /// first responder only while the person has the tab open. Pages still receive focus events.
   final class BrowserWebView: WKWebView {
-    var isPresented = false
+    var isPresented = false {
+      didSet {
+        // WebKit reads which methods its UI delegate has when the delegate is set, and the
+        // tab's responder answers file panels only while the page is hidden.
+        guard isPresented != oldValue else { return }
+        let delegate = uiDelegate
+        uiDelegate = delegate
+      }
+    }
 
     override var canBecomeFirstResponder: Bool {
       isPresented && super.canBecomeFirstResponder
@@ -148,6 +156,26 @@ final class BrowserTab {
   // A main-frame response the tab declined to show, which WebKit then reports as an
   // interrupted load.
   private var declinedDownload: BrowserError?
+  // The files a script's setInputFiles chose, while the client opens the file input's panel.
+  private var pendingFileURLs: [URL]? {
+    didSet {
+      // WebKit reads which methods a delegate has when it is set, and a shown tab's responder
+      // has the file panel's only while files wait.
+      guard (oldValue == nil) != (pendingFileURLs == nil) else { return }
+      webView.uiDelegate = responder
+    }
+  }
+  // The person has the tab open.
+  private var isShown: Bool {
+    #if canImport(UIKit)
+      webView.isPresented
+    #else
+      false
+    #endif
+  }
+  // The tab answers a setInputFiles's file panel, and any panel while the page is hidden, where
+  // nobody would see WebKit's picker. A shown tab leaves the rest to WebKit's picker.
+  private var answersFilePanels: Bool { pendingFileURLs != nil || !isShown }
   // A link with a target opens its window only after an asynchronous policy check, which can
   // finish after the script that clicked it. Commands wait for those windows before reporting.
   private var requestedWindows = 0
@@ -430,12 +458,43 @@ final class BrowserTab {
     }
   }
 
+  /// Gives `urls` to the file input that the running script's setInputFiles found, through the
+  /// input's own file panel: the client opens the panel from this evaluation, which carries the
+  /// user activation `showPicker` needs, and the responder answers the panel with the files.
+  /// WebKit then reads the files as the page needs them and sets them in a task of its own, which
+  /// the client waits for. `completion` tells whether the input's panel took the files; an input
+  /// that opens no panel, such as a disabled one, is left as it was.
+  @available(iOS 18.4, *)
+  func chooseFiles(_ urls: [URL], completion: @escaping (Result<Bool, Error>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard pendingFileURLs == nil else {
+      completion(.failure(BrowserError.unavailable("Another file choice is in progress.")))
+      return
+    }
+    pendingFileURLs = urls
+    webView.callAsyncJavaScript(
+      "return globalThis.__browserClient?.openFilePanel() ?? false;", arguments: [:], in: nil,
+      in: Self.world
+    ) { [self] result in
+      // WebKit asks for the files before the evaluation returns, so later panels, such as one
+      // the user opens in a shown tab, get WebKit's own picker.
+      let taken = pendingFileURLs == nil
+      pendingFileURLs = nil
+      switch result {
+      case .success(let opened as Bool): completion(.success(opened && taken))
+      case .success: completion(.success(false))
+      case .failure(let error): completion(.failure(Self.scriptError(error, url: webView.url)))
+      }
+    }
+  }
+
   /// Abandons the navigation and script in progress without calling their completions; the
   /// owner reports the command's outcome. A dispatched DOM event cannot be undone.
   func cancel() {
     precondition(Thread.isMainThread)
     let script = activeScript
     activeScript = nil
+    pendingFileURLs = nil
     navigationCompletion = nil
     requestedNavigation = nil
     pageNavigation = nil
@@ -543,6 +602,7 @@ final class BrowserTab {
   private func finishScript(_ id: String, _ result: Result<String, Error>) {
     guard let activeScript, activeScript.id == id else { return }
     self.activeScript = nil
+    pendingFileURLs = nil
     activeScript.completion(result)
   }
 
@@ -625,6 +685,45 @@ final class BrowserTab {
 
   private final class ObjCResponder: NSObject, WKNavigationDelegate, WKUIDelegate {
     weak var tab: BrowserTab?
+
+    override func responds(to selector: Selector!) -> Bool {
+      if selector
+        == NSSelectorFromString(
+          "webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:")
+      {
+        return tab?.answersFilePanels == true
+      }
+      return super.responds(to: selector)
+    }
+
+    @available(iOS 18.4, *)
+    func webView(
+      _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+      initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
+    ) {
+      guard let tab else {
+        completionHandler(nil)
+        return
+      }
+      // The files go to a main-frame panel, which the client's showPicker opens.
+      if frame.isMainFrame, let urls = tab.pendingFileURLs {
+        tab.pendingFileURLs = nil
+        completionHandler(urls)
+        return
+      }
+      // A subframe panel in a shown tab while files wait gets none.
+      guard !tab.isShown else {
+        completionHandler(nil)
+        return
+      }
+      // Like a dialog, a file panel a hidden page opens is recorded for console and dismissed.
+      tab.appendConsoleMessage([
+        "level": "dialog",
+        "text":
+          "file chooser (dismissed): the page asked for files while its tab was hidden. To give it files, call setInputFiles with their paths on the file input or its label. To let the user choose, run show, then click the control again; the picker opens in front of the user.",
+      ])
+      completionHandler(nil)
+    }
 
     func webView(
       _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -740,6 +839,7 @@ final class BrowserTab {
       let script = tab.activeScript
       let navigation = tab.navigationCompletion
       tab.activeScript = nil
+      tab.pendingFileURLs = nil
       tab.navigationCompletion = nil
       tab.requestedNavigation = nil
       tab.pageNavigation = nil

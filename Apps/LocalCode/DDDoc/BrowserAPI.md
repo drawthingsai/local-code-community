@@ -232,12 +232,31 @@ means the edit happened. `fill` selects the current text through Playwright and 
 through the editor, so frameworks receive `beforeinput` and `input` the way typing produces
 them.
 
-`setInputFiles` takes paths, which the host resolves as `run --file` does and reads off the main
-thread. As Playwright does for a remote browser, the files reach the page as base64 before the
-input is found, and are set on it with `input` and `change` events. There is no size limit. The
-contents are copied several times on the way (a base64 string in the app, the message, and the
-file in the web process), so a large video costs that much memory while it is set. WebKit's own
-file panel delegate, which would let WebKit read the file itself, needs iOS 18.4.
+`setInputFiles` takes paths, which the host resolves as `run --file` does. On iOS 18.4 and later
+(macOS 15.4 for the Mac app), the client opens the input's file panel with `showPicker()` from an
+evaluation of the host's own, which carries the user activation it needs, and the host answers
+the main frame's panel with the files, as a person choosing them would. `showPicker()` sends no
+click, so a page's click handlers cannot act on it; upstream `setInputFiles` sends none either.
+WebKit reads the files as the page needs them, so size costs nothing. In a task of its own, it
+gives the input a new `FileList`, even for the files the input already had, and sends trusted
+`input` and `change` events if they differ. The client waits for `input.files` to become a new
+list rather than waiting on those events, so a page that stops them or clears the input after
+reading it still completes. The client finds the input again when it opens the panel, and its
+`setInputFiles` calls take turns, since the host answers one panel at a time.
+
+WebKit reads which methods a UI delegate has when it is set, so the tab sets its responder again
+whenever it is shown or hidden, and around the panel. The responder has the panel's method while
+files wait, which is only until the host's evaluation returns, or while the tab is hidden, where
+it dismisses other panels (see Windows, dialogs, and crashes). Outside that call, a person who taps
+a file input in a shown tab gets WebKit's own picker.
+
+On earlier systems, and for an input that opens no panel, such as a disabled one, the host reads
+the files off the main thread and they reach the page as base64, which Playwright sets on the
+input as it does for a remote browser, with untrusted events. There is no size limit there
+either, but the contents are copied several times on the way (a base64 string in the app, the
+message, and the file in the web process), so a large video costs that much memory while it is
+set. Either way, the input is found again once the host has the files, so they go to the input
+the page has then.
 
 ## Windows, dialogs, and crashes
 
@@ -246,7 +265,12 @@ user gesture. The window becomes a selected tab in the same session, using the c
 WebKit supplies so the opener relationship survives (sign-in windows post back to it). The
 command that clicked waits for the window and lists it under `openedTabs`. `window.close()`
 removes the tab and selects its opener. Dialogs are dismissed (`confirm` answers false) and
-recorded for `console`.
+recorded for `console`. So is a file picker that a hidden tab's page opens, on iOS 18.4 and later
+(macOS 15.4 for the Mac app), where it would otherwise appear in front of the user from a page
+they cannot see: the input gets a `cancel` event, and the `console` entry says to give the page
+files with `setInputFiles`, or to `show` the tab and click the control again so the user
+chooses in WebKit's own picker. Earlier systems have no way to answer the picker, so it still
+appears there.
 
 A main-frame navigation the page starts, from a click or its own script, holds the command
 from WebKit's policy check until the page loads or fails, so the next command sees the new

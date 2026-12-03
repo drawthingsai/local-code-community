@@ -15,6 +15,13 @@ struct BrowserAPITests {
     let fixture = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath()
     let output = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    // Two files with one name and different contents.
+    let sameName = ["one", "two"].map { output.appendingPathComponent($0 + "/same.txt") }
+    for (url, text) in zip(sameName, ["1", "twenty-one bytes long"]) {
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(text.utf8).write(to: url)
+    }
     try checkRequests(fixture: fixture)
     print("Verified request parsing and destination resolution.")
     let session = BrowserSession(scripts: scripts, dataStore: .nonPersistent())
@@ -409,7 +416,7 @@ struct BrowserAPITests {
         "dragTo drops HTML drags, drags pointers, and setInputFiles uploads project files",
         {
           run(
-            "async tab => { await tab.page.evaluate(() => { const area = document.createElement('div'); area.id = 'drag-area'; area.innerHTML = '<div id=\"card\" draggable=\"true\">Card</div><div id=\"lane\" style=\"height: 60px\">Lane</div><div id=\"handle\">Handle</div><input type=\"file\" aria-label=\"Upload\">'; document.body.prepend(area); const lane = area.querySelector('#lane'); area.querySelector('#card').addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', 'card-1'); const box = e.target.getBoundingClientRect(); window.dragStartOnCard = e.clientY >= box.top && e.clientY <= box.bottom; }); lane.addEventListener('dragover', e => e.preventDefault()); lane.addEventListener('drop', e => { lane.dataset.dropped = e.dataTransfer.getData('text/plain'); }); window.pressedMoves = 0; document.addEventListener('pointermove', e => { if (e.buttons === 1) pressedMoves++; }); }); const pw = tab.playwright; await pw.locator('#card').dragTo(pw.locator('#lane')); await pw.locator('#handle').dragTo(pw.locator('#lane'), {steps: 4}); const upload = pw.getByLabel('Upload'); await upload.setInputFiles(\(literal(fixture.path))); let forbidden; try { await upload.setInputFiles('/forbidden/a.txt'); } catch (e) { forbidden = e.message; } return await tab.page.evaluate(() => { const file = document.querySelector('#drag-area input').files[0]; const result = {dropped: document.querySelector('#lane').dataset.dropped, dragStartOnCard, pressedMoves, file: [file.name, file.type, file.size > 1000]}; document.querySelector('#drag-area').remove(); return result; }).then(result => ({...result, forbidden})); }"
+            "async tab => { await tab.page.evaluate(() => { const area = document.createElement('div'); area.id = 'drag-area'; area.innerHTML = '<div id=\"card\" draggable=\"true\">Card</div><div id=\"lane\" style=\"height: 60px\">Lane</div><div id=\"handle\">Handle</div><input type=\"file\" aria-label=\"Upload\"><input type=\"file\" aria-label=\"Locked\" disabled>'; window.uploadEvents = []; for (const input of area.querySelectorAll('input')) input.addEventListener('change', e => uploadEvents.push(e.target.ariaLabel + ' ' + e.isTrusted)); document.body.prepend(area); const lane = area.querySelector('#lane'); area.querySelector('#card').addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', 'card-1'); const box = e.target.getBoundingClientRect(); window.dragStartOnCard = e.clientY >= box.top && e.clientY <= box.bottom; }); lane.addEventListener('dragover', e => e.preventDefault()); lane.addEventListener('drop', e => { lane.dataset.dropped = e.dataTransfer.getData('text/plain'); }); window.pressedMoves = 0; document.addEventListener('pointermove', e => { if (e.buttons === 1) pressedMoves++; }); }); const pw = tab.playwright; await pw.locator('#card').dragTo(pw.locator('#lane')); await pw.locator('#handle').dragTo(pw.locator('#lane'), {steps: 4}); const upload = pw.getByLabel('Upload'); await upload.setInputFiles(\(literal(fixture.path))); await upload.setInputFiles(\(literal(fixture.path))); await pw.getByLabel('Locked').setInputFiles(\(literal(fixture.path))); let forbidden; try { await upload.setInputFiles('/forbidden/a.txt'); } catch (e) { forbidden = e.message; } return await tab.page.evaluate(() => { const file = document.querySelector('#drag-area input').files[0]; const result = {dropped: document.querySelector('#lane').dataset.dropped, dragStartOnCard, pressedMoves, file: [file.name, file.type, file.size > 1000], locked: document.querySelector('#drag-area input[disabled]').files.length, uploadEvents}; document.querySelector('#drag-area').remove(); return result; }).then(result => ({...result, forbidden})); }"
           )
         },
         { value in
@@ -418,6 +425,11 @@ struct BrowserAPITests {
             result["dropped"] as? String == "card-1" && result["pressedMoves"] as? Int == 4
               && result["dragStartOnCard"] as? Bool == true)
           try expect(result["file"] as? [AnyHashable] == ["fixture.html", "text/html", true])
+          // The input's own panel sends trusted events, and none when it chooses the files the
+          // input has; a disabled input opens no panel, so Playwright sets the files' contents.
+          try expect(
+            result["locked"] as? Int == 1
+              && result["uploadEvents"] as? [String] == ["Upload true", "Locked false"])
           try expect(
             (result["forbidden"] as? String)?.contains("outside the permitted directories") == true)
         }
@@ -489,6 +501,37 @@ struct BrowserAPITests {
         }
       ),
       (
+        "setInputFiles finishes on the page's live input, whatever the page does with its events",
+        {
+          run(
+            "async tab => { const pw = tab.playwright; const area = document.createElement('div'); area.id = 'choice-area'; area.innerHTML = ['clearing', 'replacing', 'stopping', 'after', 'redirect', 'decoy', 'first', 'second'].map(id => '<input type=file id=' + id + '>').join(''); document.body.prepend(area); const log = []; area.addEventListener('change', e => { const input = e.target; log.push(input.id + ' ' + input.files.length + ' ' + input.files[0]?.size); if (input.id === 'clearing') input.value = ''; if (input.id === 'after') input.replaceWith(input.cloneNode()); }); const stop = e => { if (e.target.id !== 'stopping') return; log.push('stopped ' + e.type + ' ' + e.target.files.length); if (e.type === 'change') e.target.value = ''; e.stopImmediatePropagation(); }; window.addEventListener('input', stop, true); window.addEventListener('change', stop, true); let clicks = 0; area.querySelector('#redirect').addEventListener('click', () => { clicks++; area.querySelector('#decoy').click(); }); const one = \(literal(sameName[0].path)), two = \(literal(sameName[1].path)); await pw.locator('#clearing').setInputFiles(one); const cleared = area.querySelector('#clearing').files.length; await pw.locator('#clearing').setInputFiles(two); await pw.locator('#replacing').setInputFiles(one); await pw.locator('#replacing').setInputFiles(two); const replaced = area.querySelector('#replacing').files[0].size; const started = Date.now(); await pw.locator('#stopping').setInputFiles(one, {timeout: 1000}); const stoppedIn = Date.now() - started; const stoppedCleared = area.querySelector('#stopping').files.length; await pw.locator('#after').setInputFiles(one); await pw.locator('#redirect').setInputFiles(two); await Promise.all([pw.locator('#first').setInputFiles(one), pw.locator('#second').setInputFiles(two)]); window.removeEventListener('input', stop, true); window.removeEventListener('change', stop, true); const result = {log, cleared, replaced, fast: stoppedIn < 900, stoppedCleared, clicks, decoy: area.querySelector('#decoy').files.length, first: area.querySelector('#first').files.length, second: area.querySelector('#second').files[0]?.size}; area.remove(); return result; }"
+          )
+        },
+        { value in
+          let result = try scriptResult(value) as! [String: Any]
+          try expect(
+            result["log"] as? [String] == [
+              "clearing 1 1", "clearing 1 21", "replacing 1 1", "replacing 1 21", "stopped input 1",
+              "stopped change 1", "after 1 1", "redirect 1 21", "first 1 1", "second 1 21",
+            ])
+          try expect(result["cleared"] as? Int == 0 && result["replaced"] as? Int == 21)
+          try expect(result["fast"] as? Bool == true && result["stoppedCleared"] as? Int == 0)
+          try expect(result["clicks"] as? Int == 0 && result["decoy"] as? Int == 0)
+          try expect(result["first"] as? Int == 1 && result["second"] as? Int == 21)
+        }
+      ),
+      (
+        "a hidden tab dismisses a file panel the page opens",
+        {
+          run(
+            "async tab => { const input = Object.assign(document.createElement('input'), {type: 'file', id: 'picker'}); document.body.prepend(input); const cancelled = new Promise(resolve => input.addEventListener('cancel', resolve, {once: true})); await tab.playwright.locator('#picker').click(); await cancelled; input.remove(); return input.files.length; }"
+          )
+        },
+        { value in
+          try expect(try scriptResult(value) as? Int == 0)
+        }
+      ),
+      (
         "console output, errors, and dialogs", { ["console", "--clear"] },
         { value in
           let messages = try object(value)["messages"] as! [[String: Any]]
@@ -500,6 +543,12 @@ struct BrowserAPITests {
             messages.contains {
               $0["level"] as? String == "dialog"
                 && $0["text"] as? String == "confirm (dismissed): Delete everything?"
+            })
+          try expect(
+            messages.contains {
+              $0["level"] as? String == "dialog"
+                && ($0["text"] as? String)?.hasPrefix("file chooser (dismissed):") == true
+                && ($0["text"] as? String)?.contains("setInputFiles") == true
             })
         }
       ),
