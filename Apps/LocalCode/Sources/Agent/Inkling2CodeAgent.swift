@@ -994,9 +994,12 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
                 state.memoryContext = (state.memoryContext ?? MemoryContext()).replacing(memory)
               }
             }
+            // The results fit before the hard stop, so the summary after it keeps its room.
             (userTokens, userEmbedSpans) = Self.toolResultTokens(
-              for: toolCalls, responses: toolExecution.responses, tokenizer: safeTokenizer,
-              environment: environment)
+              for: toolCalls, responses: toolExecution.responses,
+              tokenBudget: Self.maximumTokenLengthToStop - systemTokens.count
+                - prefixTokens.count,
+              tokenizer: safeTokenizer, environment: environment)
             isToolResultTurn = true
             state.toolExecution = nil
             state.thisGeneration = nil
@@ -1120,12 +1123,21 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
               if decision == .abort {
                 stoppedByUser = true
               }
-              // A summary that fills the context has run away. Growing the caches for more can
-              // exceed the memory a streaming device has.
+              // A summary that fills the caches has run away; the reserve below their end is its
+              // room.
               if compactionState == .handoffSummary, !didPause, !stoppedByUser,
-                contextTokens.count + tokens.count >= Self.maximumContextLength
+                contextTokens.count + tokens.count >= Generator.maximumContextLength
               {
                 didFillContext = true
+                return .abort
+              }
+              // The bridge turn's tool calls don't run, and past the hard stop it would leave the
+              // next summary no room. The message queued behind it counts, as it follows the turn.
+              if compactionState == .bridge, !didPause, !stoppedByUser,
+                contextTokens.count + tokens.count
+                  + (tokensToContinueAfterContextCheckpointCompaction?.count ?? 0)
+                  >= Self.maximumTokenLengthToStop
+              {
                 return .abort
               }
               return DeepSeekGenerationContinuationState(decision)
@@ -1156,6 +1168,15 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
             }
             if decision == .abort {
               stoppedByUser = true
+              return .abort
+            }
+            // Compaction waits for a tool call to finish, but one that writes a long file can run
+            // to the end of the caches. Past the hard stop the turn compacts mid-call, and the
+            // continuation says the call did not run.
+            if !isCompactionDisabled,
+              contextTokens.count + generated.count >= Self.maximumTokenLengthToStop
+            {
+              shouldTriggerCompaction = true
               return .abort
             }
             guard !isCompactionDisabled,
@@ -1264,7 +1285,7 @@ public final class Inkling2CodeAgent<Generator: Inkling2TextGenerator>: CodeAgen
               // Run it again with another seed, unless that can't help: a greedy summary without
               // thinking repeats itself, and a full context has no room for one.
               if thinkingBudget > 0 || !deterministic,
-                Self.maximumContextLength - generation.baseContextTokens.count
+                Generator.maximumContextLength - generation.baseContextTokens.count
                   >= Self.minimumGenerationReserve / 2
               {
                 state.seed &+= 1
@@ -1453,9 +1474,14 @@ extension Inkling2CodeAgent {
   /// Each part of a result is a tool message named after the call, as the chat template renders a
   /// tool message's content parts. Adjacent text parts join into one message, which keeps where
   /// one result ends readable when parsing the log.
+  ///
+  /// The results fit in `tokenBudget` tokens, the room before the hard stop: one that doesn't fit
+  /// goes in as a preview, or as a note when that doesn't fit either. Every call keeps a message, so
+  /// past the budget each note takes a few dozen tokens of the summary's reserve, and the next turn
+  /// compacts at once.
   static func toolResultTokens(
-    for toolCalls: [ToolCall], responses: [Int32: ToolResponse], tokenizer: TiktokenTokenizer,
-    environment: any CodeAgentEnvironment
+    for toolCalls: [ToolCall], responses: [Int32: ToolResponse], tokenBudget: Int,
+    tokenizer: TiktokenTokenizer, environment: any CodeAgentEnvironment
   ) -> (tokens: [Int32], embedSpans: [EmbedSpan]) {
     var result = [Int32]()
     var embedSpans = [EmbedSpan]()
@@ -1463,6 +1489,7 @@ extension Inkling2CodeAgent {
       let response = responses[toolCall.id] ?? ToolResponse(text: "")
       let header = tokenizer.tokenize(text: toolCall.request.function, addSpecialTokens: false).0
       let resultStart = result.count
+      let embedSpanStart = embedSpans.count
       var textTokens: [Int32]? = nil
       func appendText() {
         guard let tokens = textTokens else { return }
@@ -1505,6 +1532,54 @@ extension Inkling2CodeAgent {
       // A result with nothing to show is still a message, so each call has one.
       if result.count == resultStart {
         result += message(toolMessageToken, header: header, [])
+      }
+      if result.count > tokenBudget {
+        let original = Array(result[resultStart...])
+        let hasImages = embedSpans.count > embedSpanStart
+        result.removeSubrange(resultStart...)
+        embedSpans.removeSubrange(embedSpanStart...)
+        // The call ran, and running it again could repeat what it did, such as an append.
+        let note = "The call ran, but its result doesn't fit in the context."
+        let noteMessage = message(
+          toolMessageToken, header: header,
+          tokenizer.tokenize(text: note, addSpecialTokens: false).0)
+        if !hasImages, original.count <= noteMessage.count {
+          // A result no longer than the note, such as an empty one, stays as it is.
+          result += original
+        } else {
+          let text = response.content.compactMap {
+            if case .text(let text) = $0 { return text } else { return nil }
+          }.joined()
+          // A read's preview says how to read less instead; anything else keeps its text in a
+          // file, for the preview and for the note.
+          let isRead = toolCall.request.function == ToolsRegistry.Tool.read.rawValue
+          let savedPath = text.isEmpty || isRead ? nil : environment.saveToolResponse(text)
+          // A preview holds text alone, and says the whole result is saved, so one with images
+          // gets the note. Without room for an empty message, no preview fits.
+          var previewTokens: [Int32]? = nil
+          if !hasImages, !text.isEmpty, result.count + header.count + 3 < tokenBudget {
+            let bodyTokens = tokenizer.tokenize(text: text, addSpecialTokens: false).0
+            previewTokens =
+              isRead
+              ? previewedReadResponseTokens(
+                bodyTokens, request: toolCall.request, tokenizer: tokenizer)
+              : compactedToolResponseTokens(
+                bodyTokens, tokenizer: tokenizer, saveToolResponse: { _ in savedPath })
+          }
+          if let previewTokens,
+            result.count + header.count + previewTokens.count + 3 <= tokenBudget
+          {
+            result += message(toolMessageToken, header: header, previewTokens)
+          } else if let savedPath {
+            result += message(
+              toolMessageToken, header: header,
+              tokenizer.tokenize(
+                text: note + " Its text is saved at \(savedPath).", addSpecialTokens: false
+              ).0)
+          } else {
+            result += noteMessage
+          }
+        }
       }
     }
     return (result, embedSpans)

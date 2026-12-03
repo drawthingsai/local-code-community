@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import NNC
 import ProjectHistoryManager
+import Tokenizer
 import XCTest
 
 @testable import LocalCodeCLI
@@ -43,6 +46,50 @@ final class Inkling2AgentTests: XCTestCase {
 
   private func tokens(_ fixture: [String: Any], _ key: String) -> [Int32] {
     (fixture[key] as! [Int]).map(Int32.init)
+  }
+
+  func testLongToolCallStopsShortOfTheCachesAndCompacts() throws {
+    typealias Agent = Inkling2CodeAgent<ScriptedInkling2Generator>
+    let unsafe = Inkling2SmallTextGenerator.unsafeTokenizer
+    func tokens(_ text: String) -> [Int32] {
+      unsafe.tokenize(text: text, addSpecialTokens: false).0
+    }
+    func reply(_ text: String) -> [Int32] {
+      tokens(
+        "<|message_model|><|content_text|>\(text)<|end_message|><|content_model_end_sampling|>")
+    }
+    // A write whose content runs past the end of the caches, as one that writes a whole page can.
+    var write = tokens(
+      #"<|message_model|>write<|content_invoke_tool_json|>{"name":"write","args":{"path":"index.html","content":""#
+    )
+    let filler = tokens(#"<div class=\"page\">"#)
+    while write.count < 80_000 { write += filler }
+    let script = ScriptedInkling2Generator.Script(replies: [
+      write, reply("Summary."), reply("Continuing."), reply("Done."),
+    ])
+    let agent = Agent(
+      textGenerator: ScriptedInkling2Generator(script: script), graph: DynamicGraph(),
+      streamContext: StreamContext(.GPU(0)), unsafeTokenizer: unsafe,
+      safeTokenizer: Inkling2SmallTextGenerator.safeTokenizer, systemPromptTemplate: template)
+    let result = agent.ask(
+      "Make the landing page.", isMemoryEnabled: false, threadId: 1,
+      environment: ProjectEnvironment(projectPath: directory.path)
+    ) { _, _ in .continue }
+
+    XCTAssertEqual(Agent.maximumTokenLengthToStop, 64 * 1_024 - 8_192)
+    // The write, the summary, the bridge turn, and the turn that continues.
+    XCTAssertEqual(script.reachedContextLengths.count, 4)
+    let stop = script.reachedContextLengths.first ?? 0
+    XCTAssertGreaterThanOrEqual(stop, Agent.maximumTokenLengthToStop)
+    XCTAssertLessThan(
+      stop, Agent.maximumTokenLengthToStop + ScriptedInkling2Generator.stepTokenCount)
+    XCTAssertLessThanOrEqual(
+      script.reachedContextLengths.max() ?? 0, ScriptedInkling2Generator.maximumContextLength)
+    XCTAssertTrue(result.compacted)
+    XCTAssertTrue(result.toolCallHistory.isEmpty)
+    XCTAssertEqual(result.output.trimmingCharacters(in: .whitespacesAndNewlines), "Done.")
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent("index.html").path))
   }
 
   private func suspension(threadId: Int64) throws -> [String: Any] {
@@ -443,12 +490,142 @@ final class Inkling2AgentTests: XCTestCase {
       ToolCall(id: 1, request: .init(function: "datetime", parameters: [:])),
     ]
     let (tokens, spans) = Inkling2SmallCodeAgent.toolResultTokens(
-      for: calls, responses: [0: ToolResponse([.text("a"), .text("b")])], tokenizer: safe,
-      environment: ProjectEnvironment(projectPath: directory.path))
+      for: calls, responses: [0: ToolResponse([.text("a"), .text("b")])], tokenBudget: .max,
+      tokenizer: safe, environment: ProjectEnvironment(projectPath: directory.path))
     XCTAssertTrue(spans.isEmpty)
     XCTAssertEqual(
       Inkling2SmallTextGenerator.unsafeTokenizer.decode(tokens),
       "<|message_tool|>bash<|content_text|>ab<|end_message|><|message_tool|>datetime<|content_text|><|end_message|>"
     )
+  }
+
+  func testToolResultsPastTheBudgetBecomePreviewsThenNotes() throws {
+    let calls = [
+      ToolCall(id: 0, request: .init(function: "bash", parameters: [:])),
+      ToolCall(id: 1, request: .init(function: "bash", parameters: [:])),
+    ]
+    let output = (1...500).map {
+      "line \($0): a paper laptop unfolds from an open book beside a folder and a printout"
+    }.joined(separator: "\n")
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    // Room for one preview, which takes about 1,100 tokens, and not for a second.
+    let (tokens, spans) = Inkling2SmallCodeAgent.toolResultTokens(
+      for: calls, responses: [0: ToolResponse(text: output), 1: ToolResponse(text: output)],
+      tokenBudget: 1_500, tokenizer: Inkling2SmallTextGenerator.safeTokenizer,
+      environment: environment)
+    XCTAssertTrue(spans.isEmpty)
+    XCTAssertLessThanOrEqual(tokens.count, 1_500)
+    let text = Inkling2SmallTextGenerator.unsafeTokenizer.decode(tokens)
+    XCTAssertEqual(text.components(separatedBy: "<|message_tool|>bash<|content_text|>").count, 3)
+    XCTAssertEqual(text.components(separatedBy: "Full tool response saved at").count, 2)
+    // The note keeps where the result is, and doesn't ask for a call that already ran.
+    let path = try XCTUnwrap(environment.saveToolResponse(output))
+    XCTAssertTrue(
+      text.hasSuffix(
+        "<|message_tool|>bash<|content_text|>The call ran, but its result doesn't fit in the context. Its text is saved at \(path).<|end_message|>"
+      ))
+  }
+
+  func testToolResultsPastTheBudgetKeepShortOnesAndDropImages() throws {
+    let tokenizer = Inkling2SmallTextGenerator.safeTokenizer
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let png = NSMutableData()
+    let destination = try XCTUnwrap(
+      CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+    XCTAssertTrue(CGImageDestinationFinalize(destination))
+    let digest = try EmbedsFileStore(projectPath: directory.path).insert(data: png as Data)
+    // With no room left, a result shorter than the note keeps its output, and an image's result
+    // is the note: a preview would drop the image and say the whole result is saved.
+    let (tokens, spans) = Inkling2SmallCodeAgent.toolResultTokens(
+      for: [
+        ToolCall(id: 0, request: .init(function: "bash", parameters: [:])),
+        ToolCall(id: 1, request: .init(function: "view", parameters: [:])),
+      ],
+      responses: [
+        0: ToolResponse(text: "OK"),
+        1: ToolResponse([.text("Image from a.png:"), .imageDigest(digest)]),
+      ],
+      tokenBudget: 0, tokenizer: tokenizer, environment: environment)
+    XCTAssertTrue(spans.isEmpty)
+    let path = try XCTUnwrap(environment.saveToolResponse("Image from a.png:"))
+    XCTAssertEqual(
+      Inkling2SmallTextGenerator.unsafeTokenizer.decode(tokens),
+      "<|message_tool|>bash<|content_text|>OK<|end_message|><|message_tool|>view<|content_text|>The call ran, but its result doesn't fit in the context. Its text is saved at \(path).<|end_message|>"
+    )
+  }
+}
+
+/// Plays one scripted reply a decode, with caches that only count tokens, as Inkling 2 Mini's are
+/// sized where its experts stream.
+private struct ScriptedInkling2Generator: Inkling2TextGenerator {
+  struct KVCache: Inkling2KVCache {
+    var tokenLength = 0
+    var isEmpty: Bool { tokenLength == 0 }
+    func snapshot() -> Self { self }
+  }
+  typealias ContextCache = Inkling2SmallContextCache
+
+  /// Shared with the test, which reads how long the context of each decode that generated got.
+  final class Script {
+    var replies: [[Int32]]
+    var reachedContextLengths = [Int]()
+    init(replies: [[Int32]]) { self.replies = replies }
+  }
+
+  /// Tokens a step hands back, as a drafted verify hands back several.
+  static let stepTokenCount = 8
+  static var contextWindowLength: Int { 64 * 1_024 }
+  static var maximumContextLength: Int { 64 * 1_024 }
+  static var estimatedKVCacheSize: UInt64 { 0 }
+  static func imageTokenCount(filePath: String) -> Int? { nil }
+
+  let script: Script
+  var residentWeightsSize: UInt64 { 0 }
+  var safeTokenizer: TiktokenTokenizer { Inkling2SmallTextGenerator.safeTokenizer }
+  var filePath: String { "/missing/scripted.ckpt" }
+  var chunkedPrefillMaxLength: Int { 4_096 }
+  var checkpointStride: Int { 4_096 }
+  var statistics: DeepSeekGenerationStatistics { DeepSeekGenerationStatistics() }
+  var lastInteractionStatistics: DeepSeekGenerationStatistics { DeepSeekGenerationStatistics() }
+  func unload() {}
+
+  mutating func decode(
+    graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
+    thinkingBudget: Int, deterministic: Bool, kvCache: inout KVCache,
+    contextTokens: [Int32], contextCache: ContextCache,
+    embedSpans: [EmbedSpan], projectPath: String?,
+    continuationHandler: (Int, Int, [Int32], DeepSeekGenerationStatistics) ->
+      DeepSeekGenerationContinuationState
+  ) -> [Int32] {
+    let tokenLength = tokens.shape[0]
+    guard continuationHandler(0, tokenLength, [], statistics) == .continue,
+      kvCache.tokenLength == tokenOffset, tokenOffset + tokenLength <= Self.maximumContextLength
+    else { return [] }
+    kvCache.tokenLength += tokenLength
+    // The terminal tokens of a cut-off turn are only evaluated: their handler stops here.
+    guard continuationHandler(tokenLength, tokenLength, [], statistics) == .continue else {
+      return []
+    }
+    let reply = script.replies.isEmpty ? [] : script.replies.removeFirst()
+    var generated = [Int32]()
+    for token in reply {
+      guard kvCache.tokenLength < Self.maximumContextLength else { break }
+      generated.append(token)
+      kvCache.tokenLength += 1
+      if token == 200_006 { break }
+      guard generated.count.isMultiple(of: Self.stepTokenCount) else { continue }
+      guard
+        continuationHandler(kvCache.tokenLength, kvCache.tokenLength, generated, statistics)
+          == .continue
+      else { break }
+    }
+    script.reachedContextLengths.append(kvCache.tokenLength)
+    return generated
   }
 }

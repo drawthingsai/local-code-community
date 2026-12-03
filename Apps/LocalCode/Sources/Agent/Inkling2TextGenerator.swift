@@ -16,6 +16,8 @@ public protocol Inkling2TextGenerator: TextGenerator {
 
   /// The longest context the agent keeps before it compacts.
   static var contextWindowLength: Int { get }
+  /// The longest context a decode reaches: the caches never grow past it.
+  static var maximumContextLength: Int { get }
   var chunkedPrefillMaxLength: Int { get }
   var checkpointStride: Int { get }
   var statistics: DeepSeekGenerationStatistics { get }

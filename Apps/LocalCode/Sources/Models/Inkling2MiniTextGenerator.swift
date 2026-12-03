@@ -79,7 +79,6 @@ public struct Inkling2MiniTextGenerator {
   private static let thinkingContentToken: Int32 = 200_008
   // <|content_model_end_sampling|> ends the model's turn.
   private static let eosTokenIds = Set<Int32>([200_006, 199_999])
-  private static let maximumContextLength = 1_024 * 1_024
   private static let recentStatisticsLimit = 3
   /// Inkling 2 Mini shares Inkling 2 Mini's tokenizer and special tokens.
   public static var unsafeTokenizer: TiktokenTokenizer {
@@ -312,6 +311,12 @@ extension Inkling2MiniTextGenerator {
   public static var contextWindowLength: Int {
     isWeightsStreamingPreferred ? 64 * 1_024 : 256 * 1_024
   }
+
+  /// 64K with less than 24 GiB of memory, so the caches stay in the memory left for them; 256K
+  /// otherwise, where 8 full-attention layer applications and the drafter's global layer keep
+  /// 36 KiB a token, 9 GiB in all.
+  public static let maximumContextLength =
+    ProcessInfo.processInfo.physicalMemory < 24 * 1_024 * 1_024 * 1_024 ? 64 * 1_024 : 256 * 1_024
 
   // Decode pool slots per layer, fitted for 2-bit S (inkling_2_mini_i2x.ckpt) to fill 3 GiB with its
   // 1.29 GiB of resident weights, allocated to read the fewest bytes per decoded token (211 MiB) on

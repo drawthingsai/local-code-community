@@ -186,7 +186,9 @@ public struct Inkling2SmallTextGenerator {
   private static let thinkingContentToken: Int32 = 200_008
   // <|content_model_end_sampling|> ends the model's turn.
   private static let eosTokenIds = Set<Int32>([200_006, 199_999])
-  private static let maximumContextLength = 1_024 * 1_024
+  /// The model takes 1M tokens, but at 512K the caches already hold 18 GiB: 32 KiB a token for the
+  /// 8 full-attention layers and 4 KiB for the drafter's global layer.
+  public static let maximumContextLength = 512 * 1_024
   private static let recentStatisticsLimit = 3
   private static let specialTokens: [String: Int32] = {
     var tokens: [String: Int32] = [
