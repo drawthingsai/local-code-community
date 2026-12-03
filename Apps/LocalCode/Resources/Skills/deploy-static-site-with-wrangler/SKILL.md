@@ -45,15 +45,37 @@ specific to the bundled Node.js runtime:
 | Deployment CLI | `wrangler@4.118.0` |
 | Wrangler's expected dependency | `esbuild@0.28.1` |
 | Runtime-compatible Wasm provider | `esbuild-wasm@0.28.1`, materialized at `node_modules/esbuild` |
+| Local runtime stand-in | `workerd@0.0.0-standin`, bundled with this skill and set as an npm override |
 
-Install the pinned CLI and Wasm provider together. The npm alias places the
-provider at the `esbuild` path Wrangler already expects:
+Wrangler and Miniflare load the `workerd` package when they start. Its loader
+throws `Unsupported platform` on platforms without a workerd build, including
+iOS (`ios arm64 LE`), even though static deployment with `--no-bundle` never
+runs workerd. This skill bundles a stand-in package,
+`assets/workerd-0.0.0-standin.tgz`, whose module only reports its version.
+
+Copy the stand-in into the project, make it a dependency, override every
+`workerd` with it, and install the pinned CLI and Wasm provider together. The
+npm alias places the provider at the `esbuild` path Wrangler already expects:
 
 ```sh
+test -f workerd-0.0.0-standin.tgz ||
+  cp "$APP_BUNDLE/Skills/deploy-static-site-with-wrangler/assets/workerd-0.0.0-standin.tgz" .
+test -f package.json || echo '{}' > package.json
+npm pkg set devDependencies.workerd=file:./workerd-0.0.0-standin.tgz \
+  'overrides.workerd=$workerd'
 npm install --save-dev \
   wrangler@4.118.0 \
   esbuild@npm:esbuild-wasm@0.28.1
 ```
+
+Keep `$workerd` in single quotes: it is npm's reference to the project's own
+`workerd` dependency, not a shell variable. Do not point the override at the
+file directly: npm then resolves the path from each dependent package's folder
+and fails with `ENOENT` on later installs. Point the dependency at the copy in
+the project, never at the app bundle: the bundle's path changes when the app
+updates, and the project must still install elsewhere. Leave the copy in the
+project. The override also applies when Wrangler is already installed: the
+install replaces the real `workerd` with the stand-in.
 
 Do not use `wrangler@latest` or a one-off command such as
 `npm exec --yes wrangler@latest`. Those forms can select an unvalidated graph
@@ -66,7 +88,8 @@ a different version. Static artifact deployment does not require a local
 workerd runtime. If npm cannot resolve this exact graph, report a package-compatibility
 error in the current environment instead of changing the web project.
 
-Keep any resulting `package.json` and lockfile changes visible to the user.
+Keep the resulting `package.json`, lockfile, and stand-in tarball visible to
+the user.
 
 ## Invoke Wrangler through its JavaScript entrypoint
 
@@ -162,9 +185,17 @@ successfully.
 - If a command fails with `ENOTSUP` and says a direct JavaScript entry path
   must be the first argument, it used Wrangler's bin wrapper. Run the real CLI
   module directly as shown above.
+- If Wrangler fails at startup with `Unsupported platform` from
+  `workerd/lib/main.js`, the stand-in is missing. Run the setup block above
+  again.
 - If Wrangler reports `spawn node ENOENT` or that the esbuild service is no
   longer running, verify that the static deployment command includes
   `--no-bundle`.
+- If Wrangler fails with `spawn ENOTSUP` from esbuild's
+  `startSyncServiceWorker`, Wrangler was printing a warning or error that the
+  runtime could not format, and the original message is lost. This is not a
+  bundling problem. Check the causes above, such as active Cloudflare
+  credentials, and report the failure instead of patching packages.
 - If the dry run reads project files or thousands of unexpected files, stop
   and prepare a clean `public`, `dist`, `build`, or `out` directory containing
   only the intended static artifacts.
