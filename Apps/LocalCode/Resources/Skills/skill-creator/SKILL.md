@@ -53,7 +53,7 @@ Use `scripts/` for repeated or deterministic code, `references/` for schemas and
 
 ## Progressive disclosure
 
-Skills load in three stages: metadata, `SKILL.md`, then linked resources as needed. Keep `SKILL.md` below the 8,000-byte direct-injection limit. Move variant detail into one-level-deep references.
+Skills load in three stages: metadata, `SKILL.md`, then linked resources as needed. An explicit mention injects the whole `SKILL.md`, so keep it to what every use needs and move variant detail into one-level-deep references.
 
 ## Skill creation process
 
@@ -85,7 +85,7 @@ For each required tool or script, give its skill-relative path, exact invocation
 
 ### 5. Validate the skill
 
-Validate manually with the available file tools: read changed files back and check frontmatter, name/path agreement, byte size, links, placeholders, runtime compatibility, scope, and absence of provider metadata. The bundled `/app_bundle/Skills/skill-creator/scripts/validate_skill.py` path is readable by file tools but not executable from Bash in the current environment. Do not try to run, locate, copy, or reimplement it; do not search for PyYAML, create a YAML shim, or install dependencies. Report the manual checks and fix every issue found.
+Validate manually with the available file tools: read changed files back and check frontmatter, name/path agreement, links, placeholders, runtime compatibility, scope, and absence of provider metadata. The bundled `/app_bundle/Skills/skill-creator/scripts/validate_skill.py` path is readable by file tools but not executable from Bash in the current environment. Do not try to run, locate, copy, or reimplement it; do not search for PyYAML, create a YAML shim, or install dependencies. Report the manual checks and fix every issue found.
 
 ### 6. Iterate and forward-test
 

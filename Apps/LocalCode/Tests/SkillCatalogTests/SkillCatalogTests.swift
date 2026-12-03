@@ -158,17 +158,10 @@ struct SkillCatalogTests {
       #expect(entry.scope == .builtIn)
       #expect(entry.modelPath == entry.fileURL.path)
       #expect(!entry.description.isEmpty)
-      let byteCount = try Data(contentsOf: entry.fileURL).count
       #expect(entry.fileURL.deletingLastPathComponent().lastPathComponent == name)
       let instructions = try String(contentsOf: entry.fileURL, encoding: .utf8)
       let request = "Use $\(name) for this task."
-      if byteCount <= SkillCatalog.injectedSkillByteLimit {
-        #expect(catalog.prompt(for: request).contains(instructions))
-      } else {
-        #expect(catalog.prompt(for: request).contains(entry.modelPath))
-        #expect(catalog.prompt(for: request).contains("Read the complete file"))
-        #expect(!catalog.prompt(for: request).contains(instructions))
-      }
+      #expect(catalog.prompt(for: request).contains(instructions))
       #expect(catalog.prompt(for: request).hasSuffix(request))
       #expect(
         !catalog.warnings.contains {
@@ -257,7 +250,6 @@ struct SkillCatalogTests {
     #expect(entry.modelPath == "/app_bundle/Skills/\(name)/SKILL.md")
     #expect(!entry.description.isEmpty)
     let source = try String(contentsOf: entry.fileURL, encoding: .utf8)
-    #expect(source.utf8.count <= SkillCatalog.injectedSkillByteLimit)
     for mention in ["Use $\(name)", "Use [$\(name)](\(entry.modelPath))"] {
       let prompt = catalog.prompt(for: mention)
       #expect(prompt.contains(source))
@@ -454,7 +446,7 @@ struct SkillCatalogTests {
         """)
   }
 
-  @Test func injectsSmallSkillsAndUsesLocatorForLargeOrMissingSkills() throws {
+  @Test func injectsSkillsOfAnySizeAndUsesLocatorForMissingSkills() throws {
     let fixture = try Fixture()
     let smallURL = fixture.rootURL.appendingPathComponent("small/SKILL.md")
     let largeURL = fixture.rootURL.appendingPathComponent("large/SKILL.md")
@@ -478,7 +470,7 @@ struct SkillCatalogTests {
     let prompt = catalog.prompt(for: "Use $small, $large, and $missing")
 
     #expect(prompt.contains("ordinary skill text"))
-    #expect(prompt.contains("larger than the host injection limit"))
+    #expect(prompt.contains(String(repeating: "x", count: 9_000)))
     #expect(prompt.contains("could not be loaded by the host"))
     #expect(prompt.hasSuffix("Use $small, $large, and $missing"))
   }

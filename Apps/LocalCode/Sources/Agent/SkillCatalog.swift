@@ -51,7 +51,6 @@ struct SkillCatalogWarning: Equatable, Sendable {
 public struct SkillCatalog: Equatable, Sendable {
   static let instructionsPlaceholder = "{{SKILLS_INSTRUCTIONS}}"
   static let metadataCharacterBudget = 8_000
-  static let injectedSkillByteLimit = 8_000
   static let maxScanDepth = 6
   static let maxDirectoriesPerRoot = 2_000
   static let maxEntriesPerRoot = 20_000
@@ -218,26 +217,14 @@ public struct SkillCatalog: Equatable, Sendable {
     return selected
   }
 
-  func prompt(
-    for userPrompt: String,
-    injectedSkillByteLimit: Int = SkillCatalog.injectedSkillByteLimit
-  ) -> String {
+  func prompt(for userPrompt: String) -> String {
     let selected = explicitlyMentionedSkills(in: userPrompt)
     guard !selected.isEmpty else { return userPrompt }
     let blocks = selected.map { entry -> String in
-      let contents = try? String(contentsOf: entry.fileURL, encoding: .utf8)
-      let body: String
-      if let contents, contents.utf8.count <= max(0, injectedSkillByteLimit) {
-        body = contents
-      } else if contents == nil {
-        body =
-          "The skill could not be loaded by the host. Read the complete file at the path above "
-          + "with the read tool before acting."
-      } else {
-        body =
-          "This skill is larger than the host injection limit. Read the complete file at the "
-          + "path above with the read tool before acting; do not rely on a partial read."
-      }
+      let body =
+        (try? String(contentsOf: entry.fileURL, encoding: .utf8))
+        ?? "The skill could not be loaded by the host. Read the complete file at the path above "
+        + "with the read tool before acting."
       return """
         <skill>
         <name>\(Self.xmlEscaped(entry.name))</name>

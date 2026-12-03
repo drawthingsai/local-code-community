@@ -3,7 +3,7 @@ import Testing
 
 @Suite("Answers charts built-in skill")
 struct AnswersChartsSkillTests {
-  @Test func discoversPackagedSkillWithinInjectionLimits() throws {
+  @Test func discoversAndInjectsPackagedSkill() throws {
     let fixture = try Fixture()
     let sourceURL = try Self.skillSourceURL()
     let skillsURL = fixture.rootURL.appendingPathComponent("Skills", isDirectory: true)
@@ -22,7 +22,6 @@ struct AnswersChartsSkillTests {
     #expect(!entry.description.isEmpty)
     #expect(entry.name.count <= 64)
     #expect(entry.description.count <= 1_024)
-    #expect(try Data(contentsOf: entry.fileURL).count <= SkillCatalog.injectedSkillByteLimit)
 
     let instructions = try String(contentsOf: entry.fileURL, encoding: .utf8)
     let request = "Use $answers-charts to plot the supplied data."

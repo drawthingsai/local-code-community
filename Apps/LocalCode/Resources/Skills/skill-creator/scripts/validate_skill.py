@@ -114,11 +114,6 @@ def main() -> int:
         if len(description) > 1024:
             errors.append("Description exceeds the 1,024-character limit.")
 
-    if skill_file.is_file() and skill_file.stat().st_size > 8000:
-        warnings.append(
-            "SKILL.md exceeds the 8,000-byte direct-injection limit; loading it requires a file read."
-        )
-
     metadata_file = skill_dir / "agents" / "openai.yaml"
     if metadata_file.exists():
         errors.append("agents/openai.yaml is not part of the supported skill format.")
