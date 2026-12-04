@@ -2,6 +2,7 @@ load("@build_bazel_rules_apple//apple:ios.bzl", "ios_application", "ios_framewor
 load("@build_bazel_rules_apple//apple:macos.bzl", "macos_command_line_application")
 load("@build_bazel_rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_binary", "swift_library", "swift_test")
+load("@dflat//:dflat.bzl", "dflatc")
 load("@rules_xcodeproj//xcodeproj:defs.bzl", "top_level_target", "xcodeproj")
 
 # local-code-community leaves out the team's provisioning profiles. Without one, simulator builds
@@ -16,9 +17,11 @@ exports_files([
     "Sources/Agent/SystemPrompt.swift",
     "Sources/Agent/TextGenerator.swift",
     "Sources/Models/ContextCache.swift",
+    "Sources/Models/ContextCacheEvictionManager.swift",
     "Sources/Models/DeepSeek4ContextCache.swift",
     "Sources/Models/DeepSeek4TextGenerator.swift",
     "Sources/Models/DeepSeek4_1ContextCache.swift",
+    "Sources/Models/DeepSeek4_1ContextCacheEvictionManager.swift",
     "Sources/Models/DeepSeek4_1TextGenerator.swift",
     "Sources/Models/DeepSeek4_1EngramCache.swift",
     "Sources/Models/DeepSeek4_1Image.swift",
@@ -31,6 +34,12 @@ exports_files([
     "Sources/Models/Inkling2SmallImage.swift",
     "Sources/Models/Inkling2SmallTextGenerator.swift",
 ])
+
+dflatc(
+    name = "context_cache_schema",
+    srcs = ["Sources/Models/context_cache.fbs"],
+    visibility = ["//visibility:public"],
+)
 
 xcodeproj(
     name = "xcodeproj",
@@ -782,17 +791,48 @@ swift_test(
 )
 
 swift_test(
+    name = "DeepSeek4_1ContextCacheEvictionTests",
+    srcs = [
+        "Sources/Agent/DeepSeekTextGenerator.swift",
+        "Sources/Agent/TextGenerator.swift",
+        "Sources/Models/ContextCache.swift",
+        "Sources/Models/ContextCacheEvictionManager.swift",
+        "Sources/Models/DeepSeek4ContextCache.swift",
+        "Sources/Models/DeepSeek4TextGenerator.swift",
+        "Sources/Models/DeepSeek4_1ContextCache.swift",
+        "Sources/Models/DeepSeek4_1ContextCacheEvictionManager.swift",
+        "Sources/Models/DeepSeek4_1EngramCache.swift",
+        "Sources/Models/DeepSeek4_1Image.swift",
+        "Sources/Models/DeepSeek4_1TextGenerator.swift",
+        ":context_cache_schema",
+    ] + glob(["Tests/DeepSeek4_1ContextCacheEvictionTests/**/*.swift"]),
+    deps = [
+        "//Libraries/BinaryResources",
+        "//Libraries/DataModels",
+        "//Libraries/ProjectHistoryManager",
+        "//Libraries/SwiftDiffusion",
+        "//Libraries/SwiftLLM",
+        "//Libraries/Tokenizer",
+        "@dflat//:SQLiteDflat",
+        "@s4nnc//nnc",
+    ],
+)
+
+swift_test(
     name = "DeepSeek4_1ResidentMappingTests",
     srcs = [
         "Sources/Agent/DeepSeekTextGenerator.swift",
         "Sources/Agent/TextGenerator.swift",
         "Sources/Models/ContextCache.swift",
+        "Sources/Models/ContextCacheEvictionManager.swift",
         "Sources/Models/DeepSeek4ContextCache.swift",
         "Sources/Models/DeepSeek4TextGenerator.swift",
         "Sources/Models/DeepSeek4_1ContextCache.swift",
+        "Sources/Models/DeepSeek4_1ContextCacheEvictionManager.swift",
         "Sources/Models/DeepSeek4_1EngramCache.swift",
         "Sources/Models/DeepSeek4_1Image.swift",
         "Sources/Models/DeepSeek4_1TextGenerator.swift",
+        ":context_cache_schema",
     ] + glob(["Tests/DeepSeek4_1ResidentMappingTests/**/*.swift"]),
     deps = [
         "//Libraries/BinaryResources",
@@ -801,6 +841,7 @@ swift_test(
         "//Libraries/SwiftDiffusion",
         "//Libraries/SwiftLLM",
         "//Libraries/Tokenizer",
+        "@dflat//:SQLiteDflat",
         "@s4nnc//nnc",
     ],
 )
@@ -836,7 +877,7 @@ swift_library(
     name = "LocalCodeLib",
     srcs = glob(
         ["Sources/**/*.swift"],
-    ),
+    ) + [":context_cache_schema"],
     defines = select({
         ":direct_distribution": ["DIRECT_DISTRIBUTION"],
         "//conditions:default": [],
@@ -1030,9 +1071,11 @@ swift_library(
         "Sources/ModelSpeed/Qwen3_5Speedometer.swift",
         "Sources/ModelSpeed/Speedometer.swift",
         "Sources/Models/ContextCache.swift",
+        "Sources/Models/ContextCacheEvictionManager.swift",
         "Sources/Models/DeepSeek4ContextCache.swift",
         "Sources/Models/DeepSeek4TextGenerator.swift",
         "Sources/Models/DeepSeek4_1ContextCache.swift",
+        "Sources/Models/DeepSeek4_1ContextCacheEvictionManager.swift",
         "Sources/Models/DeepSeek4_1EngramCache.swift",
         "Sources/Models/DeepSeek4_1Image.swift",
         "Sources/Models/DeepSeek4_1TextGenerator.swift",
@@ -1053,6 +1096,7 @@ swift_library(
         "Sources/RemoteAPI/RemoteToolSchema.swift",
         "Sources/RemoteAPI/RemoteToolsBridge.swift",
         "Sources/Resources.swift",
+        ":context_cache_schema",
     ],
     module_name = "LocalCodeCLI",
     visibility = ["//Apps/LocalCode:__subpackages__"],
@@ -1088,6 +1132,7 @@ swift_library(
         "//Vendors/ios_system",
         "@SwiftArgumentParser//:ArgumentParser",
         "@Yams",
+        "@dflat//:SQLiteDflat",
         "@s4nnc//nnc",
         "@swift-atomics//:SwiftAtomics",
     ],
@@ -1480,9 +1525,11 @@ swift_binary(
         "Sources/Agent/ViewTool.swift",
         "Sources/LocalPathResolver.swift",
         "Sources/Models/ContextCache.swift",
+        "Sources/Models/ContextCacheEvictionManager.swift",
         "Sources/Models/DeepSeek4ContextCache.swift",
         "Sources/Models/DeepSeek4TextGenerator.swift",
         "Sources/Models/DeepSeek4_1ContextCache.swift",
+        "Sources/Models/DeepSeek4_1ContextCacheEvictionManager.swift",
         "Sources/Models/DeepSeek4_1EngramCache.swift",
         "Sources/Models/DeepSeek4_1Image.swift",
         "Sources/Models/DeepSeek4_1TextGenerator.swift",
@@ -1512,6 +1559,7 @@ swift_binary(
         "Sources/Serve/ServeMetrics.swift",
         "Sources/Serve/StreamingHTTPServer.swift",
         "Sources/Serve/WireProtocol.swift",
+        ":context_cache_schema",
     ],
     visibility = ["//visibility:public"],
     deps = [

@@ -1,0 +1,18 @@
+// One root of a project's context cache: the tensors a cache writes under `key`.
+table ContextCacheEntry {
+  // The prefix of the root's tensor keys, as the cache writes them: <hash> for Qwen 3.5,
+  // <hash>/glm5_3, <hash>/inkling2_mini, <hash>/deepseek4, <hash>/deepseek4_1/full, and so on.
+  key: string (primary);
+  // The root this one extends, in the same namespace, or empty for the first.
+  parent_key: string;
+  // The KV later roots need. It goes only with the whole root.
+  segment_bytes: long;
+  // The state a restore resumes from at this root, or 0 if none was written or it was thinned.
+  snapshot_bytes: long;
+  // The newest save or restore whose path ran through this root.
+  last_access: long;
+  // The newest restore that resumed from this root's snapshot, or 0 if none.
+  last_restore: long;
+}
+
+root_type ContextCacheEntry;

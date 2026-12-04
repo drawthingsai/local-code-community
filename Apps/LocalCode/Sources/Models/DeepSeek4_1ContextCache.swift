@@ -61,12 +61,14 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
       tokens.count > Self.checkpointStorageStride
     else { return 0 }
     let mode = boundedReplay ? "boundedReplay" : "full"
+    var evictionManager: DeepSeek4_1ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: .readOnly) { store -> Int in
       let lastSegmentEnd =
         (min(tokens.count - 1, maximumRestoredTokenLength) / Self.checkpointStorageStride)
         * Self.checkpointStorageStride
       var restoredTokenLength = 0
       var segmentHasher = hasher
+      var sliceKeys = [String]()
       for segmentEnd in stride(
         from: Self.checkpointStorageStride, through: lastSegmentEnd,
         by: Self.checkpointStorageStride)
@@ -74,6 +76,7 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
         let segmentHash: String = segmentHasher.hash(
           tokens: tokens, to: segmentEnd, embeddingSpans: embeddingSpans)
         let key = "\(segmentHash)/deepseek4_1/\(mode)"
+        sliceKeys.append(key)
         var states = [LayerState](repeating: LayerState(), count: configuration.layers)
         var complete = true
         // Global/index slices are mandatory and contiguous, independently of local snapshots.
@@ -180,12 +183,23 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
         hasher = segmentHasher
       }
       guard restoredTokenLength > 0 else { return 0 }
+      // Model Speed reads a store of its own and records nothing in it.
+      if !isReadOnly {
+        let manager = DeepSeek4_1ContextCacheEvictionManager(
+          storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+        manager.restore(
+          store: store,
+          context: DeepSeek4_1ContextCacheEvictionManager.Context(
+            keys: Array(sliceKeys.prefix(restoredTokenLength / Self.checkpointStorageStride))))
+        evictionManager = manager
+      }
       kvCache.tokenLength = restoredTokenLength
       kvCache.history = Self.history(
         tokens: tokens, to: restoredTokenLength,
         embeddingSpans: embeddingSpans, count: configuration.engram.maxNgramSize - 1)
       return restoredTokenLength
     }
+    evictionManager?.joined()
     switch result {
     case .success(let restoredLength):
       restoredTokenLength = restoredLength
@@ -210,6 +224,14 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
     var nextHasher = hasher
     let firstStorageEnd = nextHasher.hashedTokenCount + Self.checkpointStorageStride
     let mode = boundedReplay ? "boundedReplay" : "full"
+    // The slice the last save or restore ended at, which this save extends.
+    var context = DeepSeek4_1ContextCacheEvictionManager.Context()
+    if nextHasher.hashedTokenCount > 0 {
+      let hash: String = nextHasher.hash(
+        tokens: tokens, to: nextHasher.hashedTokenCount, embeddingSpans: embeddingSpans)
+      context.parentKey = "\(hash)/deepseek4_1/\(mode)"
+    }
+    var evictionManager: DeepSeek4_1ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: []) { store in
       let existing = Set(store.keys)
       store.withTransaction {
@@ -220,6 +242,7 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
           let hash: String = nextHasher.hash(
             tokens: tokens, to: end, embeddingSpans: embeddingSpans)
           let key = "\(hash)/deepseek4_1/\(mode)"
+          context.keys.append(key)
           for layerIndex in configuration.kvSourceLayers {
             let layer = kvCache.layers[layerIndex]
             let ratio = configuration.compressionRatios[layerIndex]
@@ -281,7 +304,12 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
           store.write("\(key)/dspark/targets", tensor: targets.rawValue)
         }
       }
+      let manager = DeepSeek4_1ContextCacheEvictionManager(
+        storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+      manager.save(store: store, context: context)
+      evictionManager = manager
     }
+    evictionManager?.joined()
     if case .success = result { hasher = nextHasher }
   }
 }

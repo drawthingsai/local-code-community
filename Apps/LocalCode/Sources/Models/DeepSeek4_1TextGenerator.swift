@@ -164,7 +164,7 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
     }
   }
 
-  private static let maximumContextLength = 1_024 * 1_024
+  static let maximumContextLength = 1_024 * 1_024
   private static let cachePageSize = 512
   // Positions of RoPE a decode table covers. On the CPU, 64K positions of the three tables take
   // about 0.1s.
