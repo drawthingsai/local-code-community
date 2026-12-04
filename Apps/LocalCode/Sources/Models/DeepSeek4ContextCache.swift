@@ -93,6 +93,7 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
       configuration.compressionRatios.allSatisfy {
         Self.checkpointStorageStride.isMultiple(of: $0)
       })
+    var evictionManager: DeepSeek4ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: .readOnly) { store -> Int in
       guard tokens.count > Self.checkpointStorageStride else { return 0 }
       let lastSegmentEnd =
@@ -101,11 +102,13 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
       var restoredTokenLength = 0
       var restoredHasher = hasher
       var segmentHasher = hasher
+      var sliceKeys = [String]()
       for segmentEnd in stride(
         from: Self.checkpointStorageStride, through: lastSegmentEnd,
         by: Self.checkpointStorageStride)
       {
         let segmentHash: String = segmentHasher.hash(tokens: tokens, to: segmentEnd)
+        sliceKeys.append("\(segmentHash)/deepseek4")
         let segmentStart = segmentEnd - Self.checkpointStorageStride
         // Compressed and indexer segments are mandatory and contiguous, independently of snapshots.
         var layerSegments = [LayerSegment]()
@@ -219,6 +222,16 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
         restoredHasher = segmentHasher
       }
       guard restoredTokenLength > 0 else { return 0 }
+      // Model Speed reads a store of its own and records nothing in it.
+      if !isReadOnly {
+        let manager = DeepSeek4ContextCacheEvictionManager(
+          storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+        manager.restore(
+          store: store,
+          context: DeepSeek4ContextCacheEvictionManager.Context(
+            keys: Array(sliceKeys.prefix(restoredTokenLength / Self.checkpointStorageStride))))
+        evictionManager = manager
+      }
       kvCache.tokenLength = restoredTokenLength
       kvCache.rawTokenLength = min(restoredTokenLength, configuration.rawWindow)
       kvCache.compressorInputLengths = Dictionary(
@@ -231,6 +244,7 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
       hasher = restoredHasher
       return restoredTokenLength
     }
+    evictionManager?.joined()
     switch result {
     case .success(let restoredLength):
       restoredTokenLength = restoredLength
@@ -262,6 +276,13 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
     graph.joined()
     var nextHasher = hasher
     let firstStorageEnd = nextHasher.hashedTokenCount + Self.checkpointStorageStride
+    // The slice the last save or restore ended at, which this save extends.
+    var context = DeepSeek4ContextCacheEvictionManager.Context()
+    if nextHasher.hashedTokenCount > 0 {
+      let hash: String = nextHasher.hash(tokens: tokens, to: nextHasher.hashedTokenCount)
+      context.parentKey = "\(hash)/deepseek4"
+    }
+    var evictionManager: DeepSeek4ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: []) { store in
       // A continuation's hasher starts from the first segment, so segments already stored are
       // skipped.
@@ -272,6 +293,7 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
           from: firstStorageEnd, through: checkpointLength, by: Self.checkpointStorageStride)
         {
           let hash: String = nextHasher.hash(tokens: tokens, to: end)
+          context.keys.append("\(hash)/deepseek4")
           let segmentStart = end - Self.checkpointStorageStride
           for layerIndex in 0..<configuration.layers {
             let compressionRatio: Int
@@ -347,7 +369,12 @@ public final class DeepSeek4ContextCache: DeepSeekContextCache {
           }
         }
       }
+      let manager = DeepSeek4ContextCacheEvictionManager(
+        storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+      manager.save(store: store, context: context)
+      evictionManager = manager
     }
+    evictionManager?.joined()
     if case .success = result { hasher = nextHasher }
   }
 }

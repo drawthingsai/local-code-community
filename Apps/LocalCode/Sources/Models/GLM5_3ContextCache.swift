@@ -85,16 +85,19 @@ public final class GLM5_3ContextCache: ContextCache {
     let attentionLayers = (0..<configuration.layers).filter {
       !configuration.isLinearAttentionLayer($0)
     }
+    var evictionManager: GLM5_3ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: .readOnly) { store -> Int in
       // At least one token stays to prefill, for the logits of the next.
       let lastSegmentEnd =
         (min(tokens.count - 1, maximumRestoredTokenLength) / stride) * stride
       var segmentHasher = hasher
       var snapshot: (end: Int, key: String, hasher: ContextCachePrefixHasher)?
+      var sliceKeys = [String]()
       for segmentEnd in Swift.stride(from: stride, through: lastSegmentEnd, by: stride) {
         let hash: String = segmentHasher.hash(
           tokens: tokens, to: segmentEnd, embeddingSpans: embeddingSpans)
         let key = "\(hash)/glm5_3"
+        sliceKeys.append(key)
         var slices = [
           (latent: Tensor<Float16>, indexer: Tensor<Float16>, pooled: Tensor<Float16>)
         ]()
@@ -189,10 +192,21 @@ public final class GLM5_3ContextCache: ContextCache {
           kvCache.draftHistoryStart = Int(Tensor<Int32>(historyStart)[0])
         }
       }
+      // Model Speed reads a store of its own and records nothing in it.
+      if !isReadOnly {
+        let manager = GLM5_3ContextCacheEvictionManager(
+          storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+        manager.restore(
+          store: store,
+          context: GLM5_3ContextCacheEvictionManager.Context(
+            keys: Array(sliceKeys.prefix(snapshot.end / stride))))
+        evictionManager = manager
+      }
       kvCache.tokenLength = snapshot.end
       hasher = snapshot.hasher
       return snapshot.end
     }
+    evictionManager?.joined()
     switch result {
     case .success(let restoredLength):
       restoredTokenLength = restoredLength
@@ -222,6 +236,14 @@ public final class GLM5_3ContextCache: ContextCache {
     graph.joined()
     var nextHasher = hasher
     let firstSliceEnd = nextHasher.hashedTokenCount + stride
+    // The slice the last save or restore ended at, which this save extends.
+    var context = GLM5_3ContextCacheEvictionManager.Context()
+    if nextHasher.hashedTokenCount > 0 {
+      let hash: String = nextHasher.hash(
+        tokens: tokens, to: nextHasher.hashedTokenCount, embeddingSpans: embeddingSpans)
+      context.parentKey = "\(hash)/glm5_3"
+    }
+    var evictionManager: GLM5_3ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: []) { store in
       let existing = Set(store.keys)
       store.withTransaction {
@@ -229,6 +251,7 @@ public final class GLM5_3ContextCache: ContextCache {
           let hash: String = nextHasher.hash(
             tokens: tokens, to: end, embeddingSpans: embeddingSpans)
           let key = "\(hash)/glm5_3"
+          context.keys.append(key)
           let start = end - stride
           for (layerIndex, layer) in kvCache.layers.enumerated() {
             guard let latent = layer.latent, let indexer = layer.indexer,
@@ -303,7 +326,12 @@ public final class GLM5_3ContextCache: ContextCache {
         store.write(
           "\(key)/snapshot", tensor: Tensor<Int32>([Int32(checkpointLength)], .CPU, .C(1)))
       }
+      let manager = GLM5_3ContextCacheEvictionManager(
+        storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+      manager.save(store: store, context: context)
+      evictionManager = manager
     }
+    evictionManager?.joined()
     if case .success = result { hasher = nextHasher }
   }
 }

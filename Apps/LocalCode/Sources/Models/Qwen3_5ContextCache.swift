@@ -76,12 +76,12 @@ public final class Qwen3_5ContextCache: ContextCache {
     restoredTokenLength = 0
     guard let storePath = storePath else { return 0 }
     guard FileManager.default.fileExists(atPath: storePath) else { return 0 }
+    var evictionManager: Qwen3_5ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: .readOnly) { store -> Int in
       guard tokens.count > checkpointStride else { return 0 }
       let lastCheckpointLength =
         (min(tokens.count - 1, maximumRestoredTokenLength) / checkpointStride) * checkpointStride
-      var restoredTokenLength = 0
-      var checkpointHash: String?
+      var segments = [(end: Int, hash: String, hasher: ContextCachePrefixHasher)]()
       var restoredHasher = hasher
       for segmentEnd in stride(
         from: checkpointStride, through: lastCheckpointLength, by: checkpointStride)
@@ -169,88 +169,107 @@ public final class Qwen3_5ContextCache: ContextCache {
             0..<configuration.attentionHeadDim
           ] = draftValueGPU
         }
-        restoredTokenLength = segmentEnd
-        checkpointHash = segmentHash
+        segments.append((segmentEnd, segmentHash, segmentHasher))
         restoredHasher = segmentHasher
       }
-      guard restoredTokenLength > 0, let checkpointHash = checkpointHash else { return 0 }
-      let restoredRopeDelta: Int
-      if let stored = store.read("\(checkpointHash)/rope_delta", kind: .CPU),
-        stored.dataType == .Int32, Array(stored.shape) == [1]
-      {
-        restoredRopeDelta = Int(Tensor<Int32>(stored)[0])
-      } else if embeddingSpans.contains(where: { $0.start < restoredTokenLength }) {
-        return 0
-      } else {
-        // Legacy text-only checkpoints have no rotary offset.
-        restoredRopeDelta = 0
-      }
-      var linearStates = [
-        (
-          cacheCursor: Int, convState: Tensor<FloatType>, recurrentState: Tensor<Float>
-        )
-      ]()
-      var cacheCursor = 0
-      for layerIndex in 0..<configuration.layers {
-        if configuration.isLinearAttentionLayer(layerIndex) {
-          let convShape = [
-            1, configuration.linearConvKernel - 1, 1, configuration.linearConvDim,
-          ]
-          let recurrentShape = [
-            1, configuration.linearNumValueHeads, configuration.linearValueHeadDim,
-            configuration.linearKeyHeadDim,
-          ]
-          guard
-            let convStored = store.read("\(checkpointHash)/linear/\(layerIndex)/conv", kind: .CPU),
-            Array(convStored.shape) == convShape,
-            let recurrentStored = store.read(
-              "\(checkpointHash)/linear/\(layerIndex)/recurrent", kind: .CPU),
-            Array(recurrentStored.shape) == recurrentShape
-          else {
-            return 0
+      // A slice whose checkpoint was evicted keeps its KV, so the restore resumes at the latest
+      // slice that has one.
+      for (restoredTokenLength, checkpointHash, restoredHasher) in segments.reversed() {
+        let restoredRopeDelta: Int
+        if let stored = store.read("\(checkpointHash)/rope_delta", kind: .CPU),
+          stored.dataType == .Int32, Array(stored.shape) == [1]
+        {
+          restoredRopeDelta = Int(Tensor<Int32>(stored)[0])
+        } else if embeddingSpans.contains(where: { $0.start < restoredTokenLength }) {
+          continue
+        } else {
+          // Legacy text-only checkpoints have no rotary offset.
+          restoredRopeDelta = 0
+        }
+        var linearStates = [
+          (
+            cacheCursor: Int, convState: Tensor<FloatType>, recurrentState: Tensor<Float>
+          )
+        ]()
+        var notFound = false
+        var cacheCursor = 0
+        for layerIndex in 0..<configuration.layers {
+          if configuration.isLinearAttentionLayer(layerIndex) {
+            let convShape = [
+              1, configuration.linearConvKernel - 1, 1, configuration.linearConvDim,
+            ]
+            let recurrentShape = [
+              1, configuration.linearNumValueHeads, configuration.linearValueHeadDim,
+              configuration.linearKeyHeadDim,
+            ]
+            guard
+              let convStored = store.read(
+                "\(checkpointHash)/linear/\(layerIndex)/conv", kind: .CPU),
+              Array(convStored.shape) == convShape,
+              let recurrentStored = store.read(
+                "\(checkpointHash)/linear/\(layerIndex)/recurrent", kind: .CPU),
+              Array(recurrentStored.shape) == recurrentShape
+            else {
+              notFound = true
+              break
+            }
+            linearStates.append(
+              (
+                cacheCursor: cacheCursor, convState: Tensor<FloatType>(from: convStored),
+                recurrentState: Tensor<Float>(from: recurrentStored)
+              ))
           }
-          linearStates.append(
-            (
-              cacheCursor: cacheCursor, convState: Tensor<FloatType>(from: convStored),
-              recurrentState: Tensor<Float>(from: recurrentStored)
-            ))
+          cacheCursor += 2
         }
-        cacheCursor += 2
-      }
-      let draftLastHidden: Tensor<BFloat16>?
-      if isMTPEnabled {
-        let lastHiddenShape = [1, configuration.hiddenSize]
-        guard
-          let lastHiddenStored = store.read("\(checkpointHash)/draft/last_hidden", kind: .CPU),
-          Array(lastHiddenStored.shape) == lastHiddenShape
-        else {
-          return 0
+        if notFound { continue }
+        let draftLastHidden: Tensor<BFloat16>?
+        if isMTPEnabled {
+          let lastHiddenShape = [1, configuration.hiddenSize]
+          guard
+            let lastHiddenStored = store.read("\(checkpointHash)/draft/last_hidden", kind: .CPU),
+            Array(lastHiddenStored.shape) == lastHiddenShape
+          else {
+            continue
+          }
+          draftLastHidden = Tensor<BFloat16>(from: lastHiddenStored)
+        } else {
+          draftLastHidden = nil
         }
-        draftLastHidden = Tensor<BFloat16>(from: lastHiddenStored)
-      } else {
-        draftLastHidden = nil
+        for linearState in linearStates {
+          var convStateCache = kvCache[linearState.cacheCursor].as(of: FloatType.self)
+          var recurrentStateCache = kvCache[linearState.cacheCursor + 1].as(of: Float.self)
+          convStateCache[
+            0..<1, 0..<configuration.linearConvKernel - 1, 0..<1,
+            0..<configuration.linearConvDim
+          ] = graph.variable(linearState.convState.toGPU(0))
+          recurrentStateCache[
+            0..<1, 0..<configuration.linearNumValueHeads, 0..<configuration.linearValueHeadDim,
+            0..<configuration.linearKeyHeadDim
+          ] = graph.variable(linearState.recurrentState.toGPU(0))
+        }
+        if let draftLastHidden = draftLastHidden {
+          var lastHiddenCache = draftCache[2].as(of: BFloat16.self)
+          lastHiddenCache[0..<1, 0..<configuration.hiddenSize] = graph.variable(
+            draftLastHidden.toGPU(0))
+        }
+        // Model Speed reads a store of its own and records nothing in it.
+        if !isReadOnly {
+          let manager = Qwen3_5ContextCacheEvictionManager(
+            storePath: storePath, configuration: configuration, checkpointStride: checkpointStride,
+            isMTPEnabled: isMTPEnabled)
+          manager.restore(
+            store: store,
+            context: Qwen3_5ContextCacheEvictionManager.Context(
+              keys: segments.prefix(restoredTokenLength / checkpointStride).map(\.hash)))
+          evictionManager = manager
+        }
+        ropeDelta = restoredRopeDelta
+        hasher = restoredHasher
+        return restoredTokenLength
       }
-      for linearState in linearStates {
-        var convStateCache = kvCache[linearState.cacheCursor].as(of: FloatType.self)
-        var recurrentStateCache = kvCache[linearState.cacheCursor + 1].as(of: Float.self)
-        convStateCache[
-          0..<1, 0..<configuration.linearConvKernel - 1, 0..<1,
-          0..<configuration.linearConvDim
-        ] = graph.variable(linearState.convState.toGPU(0))
-        recurrentStateCache[
-          0..<1, 0..<configuration.linearNumValueHeads, 0..<configuration.linearValueHeadDim,
-          0..<configuration.linearKeyHeadDim
-        ] = graph.variable(linearState.recurrentState.toGPU(0))
-      }
-      if let draftLastHidden = draftLastHidden {
-        var lastHiddenCache = draftCache[2].as(of: BFloat16.self)
-        lastHiddenCache[0..<1, 0..<configuration.hiddenSize] = graph.variable(
-          draftLastHidden.toGPU(0))
-      }
-      ropeDelta = restoredRopeDelta
-      hasher = restoredHasher
-      return restoredTokenLength
+      return 0
     }
+    evictionManager?.joined()
     switch result {
     case .success(let restoredLength):
       restoredTokenLength = restoredLength
@@ -275,8 +294,15 @@ public final class Qwen3_5ContextCache: ContextCache {
     else {
       return
     }
+    // The slice the last save or restore ended at, which this save extends.
+    var parentKey = ""
+    if hasher.hashedTokenCount > 0 {
+      parentKey = hasher.hash(
+        tokens: tokens, to: hasher.hashedTokenCount, embeddingSpans: embeddingSpans)
+    }
     let checkpointHash: String = hasher.hash(
       tokens: tokens, to: checkpointLength, embeddingSpans: embeddingSpans)
+    var evictionManager: Qwen3_5ContextCacheEvictionManager? = nil
     _ = graph.openStore(storePath, flags: []) { store in
       store.withTransaction {
         store.write(
@@ -287,7 +313,16 @@ public final class Qwen3_5ContextCache: ContextCache {
           draftCache: draftCache, linearOverrides: linearOverrides,
           draftLastHiddenOverride: draftLastHiddenOverride)
       }
+      let manager = Qwen3_5ContextCacheEvictionManager(
+        storePath: storePath, configuration: configuration, checkpointStride: checkpointStride,
+        isMTPEnabled: isMTPEnabled)
+      manager.save(
+        store: store,
+        context: Qwen3_5ContextCacheEvictionManager.Context(
+          parentKey: parentKey, keys: [checkpointHash]))
+      evictionManager = manager
     }
+    evictionManager?.joined()
   }
 
   private func write(

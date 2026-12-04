@@ -85,15 +85,18 @@ public final class Inkling2SmallContextCache: ContextCache {
       tokens.count > stride, kvCache.layers.count == configuration.layers,
       let fullLayer = fullLayers.first, kvCache.layers[fullLayer].keys.shape[1] >= tokens.count
     else { return 0 }
+    var evictionManager: Inkling2SmallContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: .readOnly) { store -> Int in
       // At least one token stays to prefill, for the logits of the next.
       let lastSegmentEnd = min(tokens.count - 1, maximumRestoredTokenLength) / stride * stride
       var segmentHasher = hasher
       var snapshot: (end: Int, key: String, hasher: ContextCachePrefixHasher)?
+      var sliceKeys = [String]()
       for segmentEnd in Swift.stride(from: stride, through: lastSegmentEnd, by: stride) {
         let hash: String = segmentHasher.hash(
           tokens: tokens, to: segmentEnd, embeddingSpans: embeddingSpans)
         let key = "\(hash)/inkling2_small"
+        sliceKeys.append(key)
         var slices = [(keys: Tensor<Float16>, values: Tensor<Float16>)]()
         for layer in fullLayers {
           guard let keys = store.read("\(key)/keys/\(layer)", kind: .CPU),
@@ -167,12 +170,23 @@ public final class Inkling2SmallContextCache: ContextCache {
           }
         }
       }
+      // Model Speed reads a store of its own and records nothing in it.
+      if !isReadOnly {
+        let manager = Inkling2SmallContextCacheEvictionManager(
+          storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+        manager.restore(
+          store: store,
+          context: Inkling2SmallContextCacheEvictionManager.Context(
+            keys: Array(sliceKeys.prefix(snapshot.end / stride))))
+        evictionManager = manager
+      }
       kvCache.tokenLength = snapshot.end
       kvCache.slidingTokenLength = window
       kvCache.convolutionOffset = 0
       hasher = snapshot.hasher
       return snapshot.end
     }
+    evictionManager?.joined()
     switch result {
     case .success(let restoredLength):
       restoredTokenLength = restoredLength
@@ -202,6 +216,14 @@ public final class Inkling2SmallContextCache: ContextCache {
     graph.joined()
     var nextHasher = hasher
     let firstSliceEnd = nextHasher.hashedTokenCount + stride
+    // The slice the last save or restore ended at, which this save extends.
+    var context = Inkling2SmallContextCacheEvictionManager.Context()
+    if nextHasher.hashedTokenCount > 0 {
+      let hash: String = nextHasher.hash(
+        tokens: tokens, to: nextHasher.hashedTokenCount, embeddingSpans: embeddingSpans)
+      context.parentKey = "\(hash)/inkling2_small"
+    }
+    var evictionManager: Inkling2SmallContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: []) { store in
       let existing = Set(store.keys)
       store.withTransaction {
@@ -209,6 +231,7 @@ public final class Inkling2SmallContextCache: ContextCache {
           let hash: String = nextHasher.hash(
             tokens: tokens, to: end, embeddingSpans: embeddingSpans)
           let key = "\(hash)/inkling2_small"
+          context.keys.append(key)
           for (layerIndex, layer) in kvCache.layers.enumerated()
           where configuration.isFullAttentionLayer(layerIndex) {
             for (name, cache) in [("keys", layer.keys), ("values", layer.values)] {
@@ -261,7 +284,12 @@ public final class Inkling2SmallContextCache: ContextCache {
         store.write(
           "\(key)/snapshot", tensor: Tensor<Int32>([Int32(checkpointLength)], .CPU, .C(1)))
       }
+      let manager = Inkling2SmallContextCacheEvictionManager(
+        storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+      manager.save(store: store, context: context)
+      evictionManager = manager
     }
+    evictionManager?.joined()
     if case .success = result { hasher = nextHasher }
   }
 }

@@ -1,6 +1,8 @@
+import Dflat
 import Foundation
 import LLM
 import NNC
+import SQLiteDflat
 import XCTest
 
 final class GLM5_3ContextCacheTests: XCTestCase {
@@ -200,5 +202,118 @@ final class GLM5_3ContextCacheTests: XCTestCase {
     cache.removeSuspension(threadId: 1)
     XCTAssertNil(cache.loadSuspension(threadId: 1))
     XCTAssertEqual(cache.loadSuspension(threadId: 2), Data([3]))
+  }
+
+  // X runs to 16,384 tokens with checkpoints at 8,192 and 16,384. Y shares X's first 8,192 tokens,
+  // resumes from X's first checkpoint and saves to 16,384. With X's first slice standing in for a
+  // full cache, Y's save evicts all it can: X's tail goes whole, and X's first checkpoint loses
+  // its KDA states but keeps what Y's slices extend.
+  func testEvictionRemovesAndThinsTheSlicesTheCacheWrote() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storePath = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
+    let graph = DynamicGraph()
+    let x = (0..<16_385).map(Int32.init)
+    let y = Array(x.prefix(8_192)) + (8_192..<16_385).map { Int32($0 + 100_000) }
+    let contextCache = GLM5_3ContextCache(projectPath: directory.path, checkpointStride: 8_192)
+    var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    for length in [8_192, 16_384] {
+      contextCache.save(
+        graph: graph, tokens: x, checkpointLength: length, configuration: configuration,
+        kvCache: makeCache(graph, length: length, value: 1), hasher: &hasher)
+    }
+    let xKeys = sliceKeys(x, count: 4)
+    var entries = entries(storePath)
+    XCTAssertEqual(xKeys.map { entries[$0]?.parentKey ?? "missing" }, [""] + xKeys.dropLast())
+    // A slice records the bytes the cache wrote for it.
+    let x1 = try XCTUnwrap(entries[xKeys[0]])
+    let x2 = try XCTUnwrap(entries[xKeys[1]])
+    XCTAssertEqual(x1.snapshotBytes, 0)
+    XCTAssertEqual(tensorBytes(storePath, xKeys[0]), Int(x1.segmentBytes))
+    // These caches have no drafter, whose state a checkpoint counts at its largest.
+    XCTAssertGreaterThan(tensorBytes(storePath, xKeys[1]), Int(x2.segmentBytes))
+    XCTAssertLessThan(tensorBytes(storePath, xKeys[1]), Int(x2.segmentBytes + x2.snapshotBytes))
+
+    var restored = makeCache(graph, length: 0, value: -5)
+    var restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    XCTAssertEqual(
+      contextCache.restore(
+        graph: graph, tokens: y, configuration: configuration, kvCache: &restored,
+        hasher: &restoredHasher), 8_192)
+    overfill(storePath, key: xKeys[0])
+    contextCache.save(
+      graph: graph, tokens: y, checkpointLength: 16_384, configuration: configuration,
+      kvCache: makeCache(graph, length: 16_384, value: 2), hasher: &restoredHasher)
+
+    let yKeys = sliceKeys(y, count: 4)
+    entries = self.entries(storePath)
+    XCTAssertEqual(Set(entries.keys), Set(yKeys))
+    XCTAssertEqual(entries[yKeys[2]]?.parentKey, xKeys[1])
+    XCTAssertEqual(entries[xKeys[1]]?.snapshotBytes, 0)
+    XCTAssertEqual(tensorBytes(storePath, xKeys[1]), Int(x2.segmentBytes))
+    XCTAssertEqual(tensorBytes(storePath, xKeys[2]), 0)
+    XCTAssertEqual(tensorBytes(storePath, xKeys[3]), 0)
+    // X has no checkpoint left, and Y resumes from its own.
+    for (tokens, expected) in [(x, 0), (y, 16_384)] {
+      restored = makeCache(graph, length: 0, value: -5)
+      restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+      XCTAssertEqual(
+        contextCache.restore(
+          graph: graph, tokens: tokens, configuration: configuration, kvCache: &restored,
+          hasher: &restoredHasher), expected)
+    }
+  }
+
+  /// The keys of the first `count` slices of `tokens`, as the cache names them.
+  private func sliceKeys(_ tokens: [Int32], count: Int) -> [String] {
+    var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    return (1...count).map {
+      let hash: String = hasher.hash(tokens: tokens, to: $0 * 4_096)
+      return "\(hash)/glm5_3"
+    }
+  }
+
+  private func entries(_ storePath: String) -> [String: ContextCacheEntry] {
+    let workspace = SQLiteWorkspace(
+      filePath: storePath, fileProtectionLevel: .noProtection, writeConcurrency: .serial)
+    defer { workspace.shutdown(flags: [], completion: nil) }
+    return Dictionary(
+      workspace.fetch(for: ContextCacheEntry.self).all().map { ($0.key, $0) },
+      uniquingKeysWith: { $1 })
+  }
+
+  /// Makes `key` stand in for a cache far over its budget, so the next save evicts all it can.
+  private func overfill(_ storePath: String, key: String) {
+    let workspace = SQLiteWorkspace(
+      filePath: storePath, fileProtectionLevel: .noProtection, writeConcurrency: .serial)
+    workspace.performChanges([ContextCacheEntry.self]) { transactionContext in
+      guard
+        let entry = workspace.fetch(for: ContextCacheEntry.self).where(
+          ContextCacheEntry.key == key
+        ).first, let request = ContextCacheEntryChangeRequest.changeRequest(entry)
+      else { return }
+      request.segmentBytes = 1 << 50
+      transactionContext.try(submit: request)
+    }
+    workspace.shutdown(flags: .truncate, completion: nil)
+  }
+
+  /// The bytes of the tensors stored under `key`.
+  private func tensorBytes(_ storePath: String, _ key: String) -> Int {
+    let result = DynamicGraph().openStore(storePath, flags: .readOnly) { store in
+      store.keys.filter { $0.hasPrefix("\(key)/") }.reduce(0) { bytes, tensorKey in
+        guard let tensor = store.read(tensorKey, kind: .CPU) else { return bytes }
+        let size: Int
+        switch tensor.dataType {
+        case .Float64, .Int64: size = 8
+        case .Float32, .Int32: size = 4
+        case .Float16, .BFloat16: size = 2
+        case .UInt8: size = 1
+        }
+        return bytes + tensor.shape.reduce(1, *) * size
+      }
+    }
+    guard case .success(let bytes) = result else { return 0 }
+    return bytes
   }
 }

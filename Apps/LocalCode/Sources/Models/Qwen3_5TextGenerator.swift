@@ -55,7 +55,7 @@ public struct Qwen3_5TextGenerator {
   private static let imagePad: Int32 = 248_056
   private static let eosTokenIds = Set<Int32>([248_046, 248_044])
   private static let recentStatisticsLimit = 3
-  private static let maximumContextLength = 256 * 1_024
+  static let maximumContextLength = 256 * 1_024
   private static let specialTokens: [String: Int32] = [
     "<|endoftext|>": 248_044,
     "<|im_start|>": 248_045,

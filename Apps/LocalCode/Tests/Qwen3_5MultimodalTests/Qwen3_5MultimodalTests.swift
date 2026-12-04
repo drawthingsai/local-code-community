@@ -941,7 +941,8 @@ final class Qwen3_5MultimodalTests: XCTestCase {
           graph: graph, tokens: tokens, configuration: configuration,
           isMTPEnabled: true, kvCache: &caches, draftCache: &draft, hasher: &missHasher,
           ropeDelta: &delta, embeddingSpans: different), 0)
-      // A legacy checkpoint is usable for text only. Images require their matching scalar.
+      // A legacy checkpoint is usable for text only. Images require their matching scalar, so the
+      // restore resumes at the checkpoint before.
       var keyHasher = ContextCachePrefixHasher(modelFilePath: "test.ckpt")
       let hash: String = keyHasher.hash(tokens: tokens, to: 8, embeddingSpans: spans)
       graph.openStore(try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))) {
@@ -952,7 +953,8 @@ final class Qwen3_5MultimodalTests: XCTestCase {
         cache.restore(
           graph: graph, tokens: tokens, configuration: configuration,
           isMTPEnabled: true, kvCache: &caches, draftCache: &draft, hasher: &legacyHasher,
-          ropeDelta: &delta, embeddingSpans: spans), 0)
+          ropeDelta: &delta, embeddingSpans: spans), 4)
+      XCTAssertEqual(delta, 0)
     }
   }
 }

@@ -116,7 +116,7 @@ public struct DeepSeek4TextGenerator: DeepSeekTextGenerator {
 
   private static let endThinkToken: Int32 = 128_822
   private static let eosTokenIds = Set<Int32>([1])
-  private static let maximumContextLength = 1_024 * 1_024
+  static let maximumContextLength = 1_024 * 1_024
   private static let cachePageSize = 512
   private static let rawCacheCapacity = cachePageSize + 128
   private static let compressorInputCacheCapacity = rawCacheCapacity
