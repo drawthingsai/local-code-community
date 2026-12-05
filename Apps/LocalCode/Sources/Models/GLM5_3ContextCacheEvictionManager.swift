@@ -4,7 +4,7 @@ import LLM
 import NNC
 import SQLiteDflat
 
-/// Keeps GLM 5.3's part of a project's context cache to one full context.
+/// Keeps GLM 5.3's part of a project's context cache within 512K tokens.
 ///
 /// A `ContextCacheEntry` records each slice, `<hash>/glm5_3`, with the slice it extends. Every
 /// slice has the latent, indexer and pooled rows the slices after it need, and a checkpoint slice
@@ -62,10 +62,10 @@ struct GLM5_3ContextCacheEvictionManager: ContextCacheEvictionManager {
       + 2 * MemoryLayout<Int32>.size
   }
 
-  /// One full context: a slice every `checkpointStorageStride` tokens up to the generator's
-  /// ceiling, and a checkpoint every `checkpointStride`.
+  /// A slice every `checkpointStorageStride` tokens and a checkpoint every `checkpointStride` up
+  /// to 512K tokens.
   private var limit: Int {
-    let length = GLM5_3TextGenerator.maximumContextLength
+    let length = 512 * 1_024
     return length / GLM5_3ContextCache.checkpointStorageStride * sliceBytes
       + length / checkpointStride * checkpointBytes
   }

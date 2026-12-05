@@ -4,7 +4,7 @@ import LLM
 import NNC
 import SQLiteDflat
 
-/// Keeps Inkling 2 Mini's part of a project's context cache to one full context.
+/// Keeps Inkling 2 Mini's part of a project's context cache within its token budget.
 ///
 /// A `ContextCacheEntry` records each slice, `<hash>/inkling2_mini`, with the slice it extends.
 /// Every slice has the full-attention keys and values the slices after it need, and a checkpoint
@@ -55,10 +55,10 @@ struct Inkling2MiniContextCacheEvictionManager: ContextCacheEvictionManager {
       + MemoryLayout<Int32>.size
   }
 
-  /// One full context: a slice every `checkpointStorageStride` tokens up to the generator's
-  /// ceiling, and a checkpoint every `checkpointStride`.
+  /// A slice every `checkpointStorageStride` tokens and a checkpoint every `checkpointStride` up
+  /// to the generator's ceiling, at least 128K tokens.
   private var limit: Int {
-    let length = Inkling2MiniTextGenerator.maximumContextLength
+    let length = max(128 * 1_024, Inkling2MiniTextGenerator.maximumContextLength)
     return length / Inkling2MiniContextCache.checkpointStorageStride * sliceBytes
       + length / checkpointStride * checkpointBytes
   }
