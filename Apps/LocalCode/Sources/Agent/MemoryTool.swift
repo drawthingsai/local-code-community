@@ -41,41 +41,44 @@ public struct MemoryTool {
     return "**\(title)**: `\(target.fileName)`"
   }
 
-  /// The response carries the target's entries it shows, so the agent can track what the
-  /// conversation has seen.
+  /// The response carries the target's synthesized entries it shows, so the agent can track what
+  /// the conversation has seen.
   public func invoke(completion: @escaping (ToolResponse) -> Void) {
     let target = request.parameters["target"].flatMap { ProjectMemory.Target(rawValue: $0.value) }
-    func snapshot(_ entries: [String], previousEntries: [String]? = nil) -> MemorySnapshot? {
-      guard let target, let text = MemoryContext.text(entries: entries, target: target) else {
-        return nil
-      }
-      return MemorySnapshot(
-        target: target.rawValue, text: text,
-        previousText: previousEntries.map { $0.joined(separator: "\n§\n") }.map {
-          $0.isEmpty ? "(empty)" : $0
-        })
-    }
     do {
       let parameters = request.parameters
-      guard Set(parameters.keys).isSubset(of: ["target", "action", "content", "old_text"]),
+      let nonDetailBytes = parameters.reduce(0) { sum, pair in
+        pair.key == "detail" ? sum : sum + pair.value.value.utf8.count
+      }
+      guard Set(parameters.keys).isSubset(of: ["target", "action", "text", "detail", "old_text"]),
         parameters.values.allSatisfy(\.string),
-        parameters.values.reduce(0, { $0 + $1.value.utf8.count }) <= ProjectMemory.maximumBytes,
+        nonDetailBytes <= ProjectMemory.maximumBytes,
         let target
       else {
         throw ProjectMemory.Error.invalidArguments(
-          "Supply target=user or memory, with string arguments only (64 KiB maximum).")
+          "Supply target=user or memory, with string arguments only (64 KiB maximum for non-detail arguments)."
+        )
       }
       let action = parameters["action"]?.value
-      let content: String?
-      if let value = parameters["content"]?.value {
+      let text: String?
+      if let value = parameters["text"]?.value {
         let entries = try ProjectMemory.parse(Data(value.utf8))
         guard entries.count == 1 else {
           throw ProjectMemory.Error.invalidArguments(
-            "content must be one non-empty entry without a § separator line.")
+            "text must be one non-empty entry without a § separator line.")
         }
-        content = entries[0]
+        text = entries[0]
       } else {
-        content = nil
+        text = nil
+      }
+      let hasDetailParameter = parameters["detail"] != nil
+      let detail: String?
+      if let rawDetail = parameters["detail"]?.value,
+        !rawDetail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
+        detail = rawDetail
+      } else {
+        detail = nil
       }
       let oldText = parameters["old_text"]?.value
       if let oldText, oldText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -83,40 +86,55 @@ public struct MemoryTool {
       }
       switch action {
       case nil:
-        guard content == nil, oldText == nil else {
+        guard text == nil, !hasDetailParameter, oldText == nil else {
           throw ProjectMemory.Error.invalidArguments(
-            "A read accepts only target; omit action, content, and old_text.")
+            "A read accepts only target; omit action, text, detail, and old_text.")
         }
         let file = try ProjectMemory.fileURL(projectPath: projectPath, target: target)
         let data = try ProjectMemory.read(file)
         let entries = try ProjectMemory.parse(data ?? Data())
+        let topics = try ProjectMemory.listTopics(projectPath: projectPath, target: target)
+        let header =
+          data == nil && topics.isEmpty
+          ? "\(target.relativePath) does not exist; no entries."
+          : "Read \(target.relativePath)."
+        let snapshot = MemoryContext.text(entries: entries, topics: topics, target: target).map {
+          MemorySnapshot(target: target.rawValue, text: $0)
+        }
         completion(
           ToolResponse(
             text:
-              "\(data == nil ? "\(target.relativePath) does not exist; no entries." : "Read \(target.relativePath).")\n\(ProjectMemory.contents(entries, target: target))",
-            memory: snapshot(entries)))
-      case "append" where content != nil && oldText == nil,
-        "replace" where content != nil && oldText != nil,
-        "remove" where content == nil && oldText != nil:
-        let (response, entries, previousEntries) = try ProjectMemory.update(
-          projectPath: projectPath, target: target, action: action!, content: content,
+              "\(header)\n\(ProjectMemory.contents(entries, topics: topics, target: target, isRead: true))",
+            memory: snapshot))
+      case "append" where text != nil && oldText == nil,
+        "replace" where text != nil && oldText != nil,
+        "remove" where text == nil && !hasDetailParameter && oldText != nil:
+        let (response, snapshotText, previousSnapshotText) = try ProjectMemory.update(
+          projectPath: projectPath, target: target, action: action!, text: text, detail: detail,
           oldText: oldText)
-        completion(
-          ToolResponse(text: response, memory: snapshot(entries, previousEntries: previousEntries)))
+        let snapshot = snapshotText.map {
+          MemorySnapshot(target: target.rawValue, text: $0, previousText: previousSnapshotText)
+        }
+        completion(ToolResponse(text: response, memory: snapshot))
       default:
         throw ProjectMemory.Error.invalidArguments(
-          "Omit action to read; append needs content, replace needs old_text and the complete replacement entry in content, and remove needs old_text."
+          "Omit action to read; append needs text (and optional detail for a topic file), replace needs old_text and text (and optional detail), and remove needs old_text."
         )
       }
     } catch {
       var response = "Error: \(error.localizedDescription)\nNo changes were written by this call."
       var memory: MemorySnapshot? = nil
-      if let target,
-        let file = try? ProjectMemory.fileURL(projectPath: projectPath, target: target),
-        let data = try? ProjectMemory.read(file), let entries = try? ProjectMemory.parse(data)
-      {
-        response += "\n\n" + ProjectMemory.contents(entries, target: target)
-        memory = snapshot(entries)
+      if let target {
+        do {
+          let file = try ProjectMemory.fileURL(projectPath: projectPath, target: target)
+          let data = try ProjectMemory.read(file)
+          let entries = try ProjectMemory.parse(data ?? Data())
+          let topics = try ProjectMemory.listTopics(projectPath: projectPath, target: target)
+          response += "\n\n" + ProjectMemory.contents(entries, topics: topics, target: target)
+          memory = MemoryContext.text(entries: entries, topics: topics, target: target).map {
+            MemorySnapshot(target: target.rawValue, text: $0)
+          }
+        } catch {}
       }
       completion(ToolResponse(text: response, memory: memory))
     }

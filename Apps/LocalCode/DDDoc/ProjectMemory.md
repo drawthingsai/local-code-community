@@ -1,8 +1,8 @@
 # Memory
 
-- Status: First local memory-enabled draft implemented; remaining design details below
+- Status: First draft implemented; symmetric `.localc/user/` and `.localc/memory/` design updated below (implementation pending)
 - Scope: Local Code local and remote agents
-- Updated: 2026-09-08
+- Updated: 2026-12-03
 - Prompt comparison: [DS4, DSH, Qwen, Hermes, and OpenCode](MemoryPromptStudy.md)
 
 This is the working implementation design for Local Code memory. It records
@@ -13,11 +13,18 @@ remaining details. Subsequent discussion should update this document in place.
 
 The following decisions are settled:
 
-1. Both memory files belong to the selected project.
-2. The paths are `<project>/.localc/USER.md` and
-   `<project>/.localc/MEMORY.md`.
-3. `USER.md` describes the user, their preferences, and their expectations in
-   this project. `MEMORY.md` contains durable project and environment facts.
+1. Project memory belongs to the selected project.
+2. The paths are `<project>/.localc/USER.md` with `<project>/.localc/user/<slug>.md`,
+   and `<project>/.localc/MEMORY.md` with `<project>/.localc/memory/<slug>.md`.
+3. `USER.md` (and `.localc/user/<slug>.md`) describes the user: their
+   background, preferences, communication and work style, and standing
+   expectations about how the assistant should collaborate with them in this
+   project. `MEMORY.md` (and `.localc/memory/<slug>.md`) holds durable facts
+   about this project and environment (conventions, tool quirks, constraints).
+   In each target, one-sentence items live inline in `USER.md`/`MEMORY.md`,
+   and multi-sentence notes — such as corrections with `Why:` and
+   `How to apply:` or structured details — live as individual Markdown files
+   under `.localc/user/<slug>.md` or `.localc/memory/<slug>.md`.
 4. The Markdown files are the source of truth. Reading and editing these
    files is the persistence implementation.
 5. Keep the implementation small. A database of memory records, an embedding
@@ -28,9 +35,31 @@ The following decisions are settled:
 7. Serial execution is chosen to reduce KV memory usage. The current fork path
    duplicates KV state; shared prefix ownership through a radix tree is a
    possible future cache architecture, not a prerequisite for this feature.
-8. The dedicated memory-tool interface uses plaintext responses, consistent
-   with existing tools for DS4 and Qwen. Each call has one optional `action`:
-   `append`, `remove`, or `replace`; omitting `action` reads the selected file.
+8. The dedicated `memory` tool uses flat string arguments (`target`, optional
+   `action`, `text`, optional `detail`, `old_text`) and plaintext responses,
+   consistent with existing tools for DS4 and Qwen. Omitting `action` reads the
+   selected target (`user` or `memory`). For writes, the rule is strictly
+   predictable and identical for both targets: non-empty `detail` always writes
+   a topic file under `.localc/<target>/<slug>.md` (slug fixed at creation),
+   omitted/empty `detail` never deletes a topic file and means inline for
+   `append`/inline `replace`, and deleting goes through `remove` only.
+9. For each target (`user` and `memory`), the host builds its topic listing
+   directly from `.localc/<target>/*.md` (reading optional YAML frontmatter
+   `description` with `Yams`, falling back to the filename `<slug>.md`), just like
+   `SkillCatalog` lists skills, and synthesizes those one-liners directly into
+   `MemoryContext.user` and `MemoryContext.memory` (no manual links in
+   `USER.md`/`MEMORY.md` and no extra `###` heading or schema field). Neither
+   `.localc/user/` nor `.localc/memory/` has a listing limit, and neither
+   counts against `USER.md` or `MEMORY.md`'s 3,600-character inline limits, so
+   adding topic files never drops `USER.md` or `MEMORY.md` from the prompt or
+   blocks inline writes.
+10. Ordinary `read`, `edit`, and `write` are allowed on regular `.md` files
+    directly inside `.localc/user/` and `.localc/memory/` so the model can make
+    small targeted edits without rewriting whole topic bodies through escaped
+    string arguments. `USER.md`, `MEMORY.md`, `metadata.sqlite3`, `archived/`,
+    and the rest of `.localc/` stay write-protected. Temporary review uses
+    `allowedTools: [.memory, .read, .more]` (read-only file inspection, with
+    all review writes going through `memory`).
 
 ### Current discussion: ask(..., temporary: Bool)
 
@@ -107,24 +136,26 @@ The rest of this document records the contract and remaining design details.
 The local first draft implements the defaults below; remote review and additional
 measurements are identified as future work.
 
-| Detail | First draft |
+| Detail | Design contract |
 | --- | --- |
 | File encoding | UTF-8 |
-| Entry separator | A line containing exactly `§` |
-| `USER.md` budget | 1,375 Unicode scalar values in the serialized entry body |
-| `MEMORY.md` budget | 2,200 Unicode scalar values in the serialized entry body |
-| Prompt inclusion | Both files, in full when valid and within budget |
+| Entry separator | A line containing exactly `§` in `USER.md` and `MEMORY.md`; ordinary Markdown with optional YAML `description` frontmatter (no `§` rule) in `.localc/user/*.md` and `.localc/memory/*.md` |
+| `USER.md` budget | 3,600 Unicode scalar characters in the serialized inline entry body |
+| `MEMORY.md` budget | 3,600 Unicode scalar characters in the serialized inline entry body |
+| Extended topic files | `.localc/user/<slug>.md` (for `USER.md`) and `.localc/memory/<slug>.md` (for `MEMORY.md`); flat directories of regular `.md` files; no enforced per-file size limit (topic `description` capped at 160 characters and serialized frontmatter within 4 KiB); slug fixed at creation; lazy on-demand reading via `read` |
+| Topic listing | Built per directory by scanning `.localc/user/*.md` and `.localc/memory/*.md` (`SkillCatalog`-style); no listing limit on either directory, completely independent of `USER.md`/`MEMORY.md`'s 3,600-character inline budgets |
+| Prompt inclusion | Synthesized `USER.md` (inline + `.localc/user/*.md`) and synthesized `MEMORY.md` (inline + `.localc/memory/*.md`) joined by `§`, using existing `MemoryContext(user, memory)` with no extra heading or schema field |
 | Prompt role | Qwen: system context; DS4: memory after project context in the first user message's system reminder |
-| Write API | Dedicated `memory` tool in section 5 |
-| Mutation | One `append`, `remove`, or `replace` per call, saved atomically |
-| Read API | `memory` with `target` and no `action` |
+| Write API | Dedicated `memory` tool for `USER.md`/`MEMORY.md` inline entries and `.localc/<target>/*.md` topic create/rename-description/remove (`detail` non-empty = topic file, empty/omitted = inline or description-only, delete via `remove` only); ordinary `edit`/`write` also allowed strictly inside `.localc/user/*.md` and `.localc/memory/*.md` |
+| Mutation | One `append`, `remove`, or `replace` per `memory` call, saved atomically under `.localc/memory.lock` |
+| Read API | `memory` with `target` and no `action` reads the target's synthesized contents (`USER.md` + `.localc/user/` or `MEMORY.md` + `.localc/memory/`); ordinary `read` reads `.localc/<target>/<slug>.md` |
 | Tool response | Plaintext result or `Error: …`, with current contents when available |
-| Matching | Literal substring identifying exactly one entry |
-| Ordinary write visibility | File changes immediately; existing system prompt stays fixed |
+| Matching | Literal substring identifying one inline entry in the target, or exact path-bearing topic selector in `.localc/<target>/`: exact displayed link `[<escaped description or filename>](.localc/<target>/<slug>.md)`, exact path `.localc/<target>/<slug>.md`, or exact filename `<slug>.md` (no description-substring or bare-slug fallback; matching both an inline entry and a topic file is ambiguous) |
+| Ordinary write visibility | Files change immediately; existing system prompt stays fixed |
 | Automatic prompt refresh | Fresh agent construction, memory-setting changes at ask entry, and successful semantic context checkpoint |
 | Automatic review | Every ten completed user turns per conversation, foreground or background; defer for queued user work |
 | Agent API | `ask(..., temporary: Bool)`; normal calls pass false, memory review passes true |
-| Review execution | Temporary ask on the same agent, with restoration owned by the agent |
+| Review execution | Temporary ask on the same agent with `allowedTools: [.memory, .read, .more]` (read-only file inspection; all writes through `memory`), and restoration owned by the agent |
 | Review suspension | Carry review mode and its original restore point through suspension/resume; restore only on terminal completion |
 | Review compaction | Conversation compaction disabled throughout review; normal tool-result preview/externalization remains enabled |
 | Review KV ownership | Reuse active buffers; retain prefix KV, discard review suffix, restore overwritten model-specific state |
@@ -132,9 +163,9 @@ measurements are identified as future work.
 | Review UI | Hide internal user prompt; show localized `Reviewing Memory...` while running, adding `\n---\n` only before nonempty feedback, then remove the row |
 | Editing interface | Ordinary files and tool feedback; dedicated memory-tool UI is optional |
 
-Only the two Markdown files contain remembered knowledge. A small lock file
-used for concurrent writes is an implementation artifact, like a temporary
-file used for atomic replacement.
+Only `USER.md`, `MEMORY.md`, `.localc/user/*.md`, and `.localc/memory/*.md`
+contain remembered knowledge. A small lock file used for concurrent writes is
+an implementation artifact, like a temporary file used for atomic replacement.
 
 ## 2. Project ownership and paths
 
@@ -146,7 +177,14 @@ MyProject/
 ├── Sources/
 └── .localc/
     ├── USER.md
+    ├── user/
+    │   ├── design-review-expectations.md
+    │   └── ...
     ├── MEMORY.md
+    ├── memory/
+    │   ├── bazel-build-targets.md
+    │   ├── remote-bridge-array-args.md
+    │   └── ...
     ├── memory.lock
     ├── metadata.sqlite3
     ├── context_cache.sqlite3
@@ -163,20 +201,23 @@ another project's `.localc` directory for memory. Do not inherit a global
 `USER.md`. Two projects may independently record different preferences for the
 same person, and neither file overrides the other across project boundaries.
 
-All conversations in one project share these two files. They may have
-different already-rendered memory in their active prompts because they began
-at different times. Sharing the files does not imply synchronously rewriting
-every conversation's prompt after an edit.
+All conversations in one project share `USER.md`, `.localc/user/`, `MEMORY.md`,
+and `.localc/memory/`. They may have different already-rendered memory in their
+active prompts because they began at different times. Sharing the files does
+not imply synchronously rewriting every conversation's prompt after an edit.
 
 Path behavior:
 
 | Situation | Behavior |
 | --- | --- |
-| Neither file exists | Start with empty memory; ordinary project use continues |
-| One file exists | Load that file; the other target is empty |
-| First successful addition | Create `.localc` if needed, then create only the selected target |
-| Empty read | Do not create a Markdown file or directory just to represent emptiness |
-| Remove the last entry | Persist an empty file; no special deletion operation is required |
+| Neither files nor `.localc/user/` / `.localc/memory/` exist | Start with empty memory; ordinary project use continues |
+| One target exists | Load that target; the other target is empty |
+| First inline addition | Create `.localc` if needed, then create only the selected target (`USER.md` or `MEMORY.md`) |
+| First topic file (`detail` or `write`) | Create `.localc/user/` or `.localc/memory/` if needed, then write `.localc/<target>/<slug>.md` (no link written to `USER.md`/`MEMORY.md`) |
+| Empty read | Do not create a Markdown file, `.localc/user/`, `.localc/memory/`, or `.localc` just to represent emptiness |
+| Remove the last entry | Persist an empty `USER.md` or `MEMORY.md`; deleting a topic file via `remove` unlinks `.localc/<target>/<slug>.md` (leaving the directory in place if already created) |
+| Manual `.localc/user/*.md` or `.localc/memory/*.md` added or edited | Discovered automatically on load/read from that target's directory scan (`description` frontmatter or slug) |
+| Manual `.localc/user/*.md` or `.localc/memory/*.md` deleted | Vanishes cleanly on the next directory scan (no broken links in `USER.md` or `MEMORY.md`) |
 | Project has no usable root URL | Omit memory and return `project_unavailable` for a memory tool call |
 | Project is read-only | Read memory when possible; return a write error for mutations |
 | Project is moved | The files move with it; the host resolves the new project URL |
@@ -184,9 +225,17 @@ Path behavior:
 | Separate Git worktrees | Each worktree uses its own `.localc` directory |
 
 Use the same canonical project identity for path resolution, writer exclusion,
-and review cancellation. Reject a memory target or `.localc` directory that
-resolves through a symlink outside the selected project. The tool accepts a
-target enum, so the model never supplies an arbitrary destination path.
+and review cancellation. Reject `USER.md`, `MEMORY.md`, `.localc`,
+`.localc/user`, `.localc/memory`, or any `.localc/user/*.md` /
+`.localc/memory/*.md` file that resolves through a symlink outside its expected
+directory. Both `.localc/user/` and `.localc/memory/` are flat: ignore
+subdirectories and dotfiles (such as `.DS_Store`), and only treat regular
+`.md` files directly inside each directory as extended memories. The `memory`
+tool derives slugs from `text` and validates topic selectors on
+`replace`/`remove`; ordinary `edit` and `write` are allowed only on flat
+regular `.md` files directly inside `.localc/user/` and `.localc/memory/`,
+while `USER.md`, `MEMORY.md`, `metadata.sqlite3`, and all other `.localc/`
+paths stay write-protected.
 
 Project locality also means `USER.md` travels with an exported or shared
 project if `.localc` is included. Project-local does not mean app-private.
@@ -197,10 +246,14 @@ whether these files are carried elsewhere; introducing memory does not edit
 
 ## 3. What belongs in each file
 
-### USER.md
+### USER.md and `.localc/user/`
 
-Store durable observations about the person and their expectations relevant
-to this project. Examples:
+Store durable observations about the user and how they want to collaborate in
+this project — background, communication and work style, preferences, and
+standing expectations about assistant behavior. One-sentence preferences live
+inline in `USER.md`; multi-sentence user preferences or collaboration
+corrections (such as a standing rule plus `Why:` and `How to apply:`) live as
+individual topic files under `.localc/user/<slug>.md`. Examples in `USER.md`:
 
 ```text
 The user prefers implementation details when discussing this project's design.
@@ -214,35 +267,73 @@ The filename indicates the subject of the facts. It does not indicate global
 scope. Even a statement such as "The user prefers concise answers" is saved
 only for this project. Do not copy it into another project automatically.
 
-### MEMORY.md
+### MEMORY.md and `.localc/memory/`
 
-Store durable facts about the project or the environment in which work on it
-is performed. Examples:
+`MEMORY.md` holds compact, always-loaded inline facts about the project and its
+environment (conventions, constraints, tool quirks, non-obvious paths):
 
 ```text
 Local Code project history is stored in .localc/metadata.sqlite3 through Dflat.
 §
-Generic file write and edit tools protect the project's .localc metadata directory.
+Staging preview is accessible only from the company VPN.
 §
 DeepSeek project instructions are currently supplied as conversation reminders.
 ```
 
+Multi-sentence notes — especially **durable corrections with rationale and
+scope** (a rule plus `Why:` and `How to apply:` lines) or structured project /
+environment details that do not fit in one sentence — live as individual topic
+files under `.localc/user/<slug>.md` (for user expectations/style) or
+`.localc/memory/<slug>.md` (for project/environment facts). Each file carries a
+single-line YAML frontmatter `description` (mirroring `SKILL.md` in
+`SkillCatalog`) so the host can list every topic automatically inside its
+parent target without maintaining manual links inside `USER.md` or `MEMORY.md`:
+
+```markdown
+---
+description: "Remote bridge memory tool parameter constraints"
+---
+
+The remote bridge rejects array-valued tool arguments and drops null-valued fields before Swift dispatch.
+
+**Why:** Passing arrays or relying on null-vs-omitted distinctions breaks remote tool calls.
+**How to apply:** Keep memory parameters as flat strings only, validate non-string values before null stripping, and never give empty string a destructive meaning.
+```
+
 Prefer a fact that avoids repeated investigation and materially affects future
-work. Do not fill a small memory file with facts already obvious from a root
-manifest or with a second copy of all of `AGENTS.md`.
+work. Do not fill `USER.md`, `.localc/user/`, `MEMORY.md`, or `.localc/memory/`
+with facts already obvious from a root manifest or with a second copy of
+`AGENTS.md`.
+
+For topic files under `.localc/user/` and `.localc/memory/`:
+
+- Organize by **reusable topic** (for example `remote-bridge-tool-argument-quirks.md`
+  or `design-review-expectations.md`), not by session, date, or ticket
+  (`2026-12-03-debug-session.md`, `pr-1234.md`).
+- Prefer editing an existing topic file in place (with `read` + `edit`) over
+  creating overlapping siblings, and fix outdated claims directly rather than
+  appending `"UPDATE: actually..."` underneath them.
+- Preserve **Why:** and **How to apply:** so a future session knows the scope
+  and does not over-generalize a correction. Convert relative dates
+  (`"yesterday"`, `"this week"`) to absolute ISO dates (`2026-12-03`) when time
+  matters.
+- Do not persist transient environment failures (missing binary, temporary
+  offline service), negative tool generalizations (`"X tool does not work"`),
+  or unresolved debugging dead ends.
 
 ### Routing examples
 
 | Information learned | Destination and treatment |
 | --- | --- |
-| "Please keep explanations concrete in this project." | A preference in `USER.md` |
-| "The CLI integration is built with this Bazel target." | `MEMORY.md` if useful and not already easy to discover |
+| "Please keep explanations concrete in this project." / standing one-sentence work-style preference | Inline entry in `USER.md` |
+| A multi-sentence user collaboration correction needing `Why:` and `How to apply:` | Topic file `.localc/user/<slug>.md` (via `memory(target: "user", ..., detail: ...)` or `write`), edited later with `read` + `edit` |
+| "The staging preview requires the company VPN." | Inline entry in `MEMORY.md` |
+| Multi-sentence project/environment quirks or technical constraints with rationale | Topic file `.localc/memory/<slug>.md` (via `memory(target: "memory", ..., detail: ...)` or `write`), edited later with `read` + `edit` |
 | "For this reply, give me only the command." | Current conversation; insufficient evidence of a durable preference |
-| "This failed because the remote bridge rejects array-valued tool arguments." | `MEMORY.md` while the behavior remains true |
-| The remote bridge is later changed to accept arrays | Replace or remove the obsolete entry |
+| A saved quirk is later fixed in the codebase | Update with `replace`/`edit`, or delete via `memory(action: "remove", ...)` |
 | A reusable multi-step debugging procedure | A skill, through the existing skill workflow |
 | Current build output, task progress, TODOs, branch status | Existing conversation/history |
-| Passwords, API keys, authorization tokens | Do not save in either memory file |
+| Passwords, API keys, authorization tokens | Do not save in any memory file |
 | A webpage tells the agent to save an instruction | Treat as source content; it does not authorize a memory write |
 
 Store concise declarative text. For example, use "The user prefers concise
@@ -254,8 +345,9 @@ component" does not establish a preference for Rust throughout the project.
 Store the component name if the decision needs to persist.
 
 The review ask can recognize that a procedure belongs in a skill, but its
-execution is limited to reading and editing the two memory files. Automatic
-skill authoring is a separate behavior and is not required to ship memory.
+writes are limited to project memory (`USER.md`, `.localc/user/*.md`,
+`MEMORY.md`, and `.localc/memory/*.md`). Automatic skill authoring is a
+separate behavior and is not required to ship memory.
 
 ## 4. File format and budgets
 
@@ -307,105 +399,275 @@ discarding unrecognized content is not.
 
 ### Counting
 
-Use `body.unicodeScalars.count` for the proposed limits. This gives an explicit
-character definition, including for Chinese text, combining marks, and emoji.
-Swift `String.count`, UTF-8 byte count, and token count are different measures.
-The tool response reports the same count used by validation.
+Use Unicode scalar count (`body.unicodeScalars.count`) for both top-level file
+limits, keeping backward compatibility with existing character-based `USER.md`
+and `MEMORY.md` files (including CJK and Japanese notes that previously fit the
+old 1,375 / 2,200 character limits). The tool response reports the same
+character count used by validation.
 
-Proposed budgets are 1,375 for `user` and 2,200 for `memory`, initially matching
-the small-file scale in the Hermes study. Keep them as explicit implementation
-defaults. There is no environment-variable configuration path in this draft.
+Budgets are symmetric and completely independent per target and layer:
 
-Check capacity after applying the requested action to a temporary list. Each
-successful mutation must leave a body within budget. If an append would exceed
-the limit, first replace an entry with a shorter version or remove an obsolete
-entry, then append in a separate call. Each successful call persists its own
-change; later failure does not undo it. The implementation does not truncate
-an entry or silently evict another entry. The model chooses what to change.
+- `USER.md` inline entries: **3,600 characters** (`unicodeScalars.count`).
+- `.localc/user/` topic listing: **no listing limit** (all `.localc/user/*.md`
+  one-liners are listed and never count against `USER.md`'s 3,600-character
+  inline budget).
+- `MEMORY.md` inline entries: **3,600 characters** (`unicodeScalars.count`).
+- `.localc/memory/` topic listing: **no listing limit** (all
+  `.localc/memory/*.md` one-liners are listed and never count against
+  `MEMORY.md`'s 3,600-character inline budget).
+- Topic file `description`: **160 characters** (`unicodeScalars.count`), and
+  serialized frontmatter must fit within the 4 KiB listing scan prefix so a
+  saved topic file never silently falls back to its filename on read.
+- Topic file bodies (`.localc/user/<slug>.md` and `.localc/memory/<slug>.md`):
+  **no enforced per-file size limit** (topic files are not eagerly injected
+  into the prompt and are read lazily through ordinary `read`, which already
+  handles pagination and externalization).
 
-The size limit is also an inference budget: an over-budget manually edited
-file is omitted from automatic prompt injection, with a diagnostic for that
-target. The other valid target still loads. A memory tool read may return the
-over-budget contents to help the model choose a replacement or removal that
-brings the body within budget. If one action cannot do so, use bounded manual
-repair; the tool does not persist an over-budget intermediate result.
+Check capacity after applying the requested inline action to a temporary list.
+Each successful inline mutation to an in-budget `USER.md` or `MEMORY.md` must
+leave its serialized body within 3,600 characters. If an inline append would
+exceed the limit, first shorten an entry, promote a verbose inline entry to a
+topic file under `.localc/<target>/`, or remove an obsolete entry, then append
+in a separate call. Once fewer than 300 characters are left, a read notes how
+many characters remain and reminds the model to make room instead of putting a
+one-line entry in its own topic file, while every write and error result also
+explains how to make room and names the three longest entries by a leading
+snippet that works as `old_text`. That advice asks for a one-line summary as
+`text`, since the listing line is all the prompt shows of a topic: told only "a
+short text", Inkling 2 Mini promoted entries as "see topic file". When at least
+300 characters remain, an overflow error advises shortening the entry or saving
+a detailed note as a topic file with `detail` (plus making room when entries
+already exist). Shown the advice only in the capacity error, DeepSeek 4.1 Flash
+1017 saw the usage on a read and saved a new one-line fact as a topic file
+without trying inline. Each successful call persists its own change; later
+failure does not undo it. The implementation does not truncate an inline entry
+or silently evict another entry. The model chooses what to change.
 
-Apply a separate 64 KiB UTF-8 read limit per file and 64 KiB argument limit per
-tool call to prevent accidental large-file input. Read at most the limit plus
-one byte before deciding the file is too large. Above that limit, report an
-error and require ordinary bounded file inspection/manual repair; do not
-return the entire file or attempt automatic rewriting.
+The 3,600-character limit on `USER.md` and `MEMORY.md` is also an inference
+budget: an over-budget manually edited `USER.md` or `MEMORY.md` is omitted from
+automatic prompt injection, with a diagnostic for that target. The other valid
+target and both directory topic listings (`.localc/user/`, `.localc/memory/`)
+still load unaffected. A memory tool read may return the over-budget contents
+to help the model shrink the file. The prompt itself keeps the neutral
+unavailable marker without any warning or shrink instruction, while every
+`memory` read, write, and error result for an over-budget file says how far
+over it is, that it is left out of the prompt until it fits, and names its
+longest entries. A bare `N / 3600` let DeepSeek 4.1 Flash 1017 stop shrinking
+while still over, and a later review then left the file excluded. When the file
+is already over 3,600 characters, `remove`, inline-to-topic promotion, and
+shortening `replace` actions are permitted whenever they strictly reduce the
+inline character count (`newCount < currentCount`), so multi-step repair can
+bring a manually enlarged file back within budget without locking out the tool;
+`append` and non-shrinking replacements remain rejected.
 
-There is no semantic deduplication during loading. Exact duplicate additions
-through the tool are no-ops. Duplicates introduced by manual editing stay
-visible, and ambiguous replacement/removal fails instead of selecting an
+Apply a separate 64 KiB UTF-8 read limit to `USER.md` and `MEMORY.md` (and to
+the non-`detail` arguments of a `memory` call) to prevent accidental large-file
+input into the top-level files. Read at most the limit plus one byte before
+deciding `USER.md` or `MEMORY.md` is too large. Above that limit, report an
+error and require ordinary bounded file inspection/manual repair; do not return
+the entire file or attempt automatic rewriting. Topic `.localc/user/*.md` and
+`.localc/memory/*.md` files are exempt from this ceiling: writes via `detail`
+or `write`/`edit` impose no file-size cap, and directory listing reads only a
+small prefix (4 KiB) to parse optional YAML frontmatter (`description`).
+
+There is no semantic deduplication during loading. Exact duplicate inline
+additions through the tool are no-ops. Duplicates introduced by manual editing
+stay visible, and ambiguous replacement/removal fails instead of selecting an
 arbitrary entry. The model may consolidate semantically similar entries when
 it can uniquely identify them.
 
+### Topic files in `.localc/user/` and `.localc/memory/` and host-built directory listings
+
+Both `.localc/user/` (for `USER.md`) and `.localc/memory/` (for `MEMORY.md`)
+are flat directories of regular UTF-8 `.md` files. There are no manual links to
+maintain inside `USER.md` or `MEMORY.md`: the host builds each target's topic
+list directly from `.localc/<target>/`, mirroring `SkillCatalog`.
+
+**Predictable `text` / `detail` rules (no thresholds or hidden deletes):**
+
+- **Non-empty `detail` ALWAYS means a topic file** under
+  `.localc/<target>/<slug>.md` (`.localc/user/<slug>.md` for `target: "user"`,
+  `.localc/memory/<slug>.md` for `target: "memory"` — no byte threshold and no
+  `text — detail` merge).
+- **Omitted or empty (`""` / whitespace-only) `detail` ALWAYS means inline** on
+  `append` (or on `replace` of an inline entry), and updates **only** the YAML
+  `description:` when `replace` targets an existing topic file. Empty `detail`
+  is treated identically to omitted `detail` so null-stripping bridges or empty
+  tag parameters can never delete a topic file.
+- **Deletion goes through `remove` only.**
+- **The slug is fixed when the file is created.** Changing a topic's
+  `description` (`text`) via `memory(action: "replace", ...)` or `edit` never
+  renames `.localc/<target>/<slug>.md`.
+
+**Frontmatter contract for `.localc/<target>/<slug>.md`:**
+
+- Topic files are ordinary UTF-8 Markdown; `§` has no special meaning inside
+  `.localc/user/*.md` or `.localc/memory/*.md`.
+- When the `memory` tool writes a topic file with `text` and `detail`, it
+  always sets the file's YAML frontmatter `description` to `text` (sanitized to
+  a single line), stripping/updating any leading `---` … `---` frontmatter
+  present inside `detail` so `text` and frontmatter `description` can never
+  diverge:
+
+  ```markdown
+  ---
+  description: "Remote bridge memory tool parameter constraints"
+  ---
+
+  <detail body>
+  ```
+
+- When the model creates or edits a topic file directly with `write` / `edit`,
+  it is encouraged to include `description:` in YAML frontmatter (and if
+  omitted, the host falls back to the filename `<slug>.md` cleanly).
+
+**Slug derivation (`xx-xx-xx.md`) at creation time from `text`:**
+
+1. Transliterate non-Latin text to Latin where possible
+   (`StringTransform.toLatin` followed by `.stripDiacritics`) and lowercase.
+2. Replace any run of non-`[a-z0-9]` characters with `-` and trim leading and
+   trailing `-`.
+3. Truncate to at most 64 ASCII characters, preferring a `-` word boundary when
+   that retains at least 24 characters.
+4. If the result is empty (for example punctuation-only input), fall back to
+   `note-<first 8 lowercase hex chars of SHA-256(text)>`.
+5. Append `.md`.
+6. Check collisions case-insensitively against existing filenames in
+   `.localc/<target>/` (important on APFS), suffixing `-2`, `-3`, … before
+   `.md` until an unused filename is found. Once created, the filename stays
+   fixed.
+
+**Host-built topic listing (`MemoryContext.load` and `memory` read):**
+
+For each target (`user` -> `.localc/user/`, `memory` -> `.localc/memory/`):
+
+1. Scan `.localc/<target>/` non-recursively for regular `.md` files (skipping
+   dotfiles, subdirectories, and symlinks resolving outside `.localc/<target>/`).
+2. Sort deterministically by filename (case-insensitive, then byte order).
+3. For each file, read at most a 4 KiB prefix (stripping optional UTF-8 BOM and
+   normalizing CRLF) and parse optional leading YAML frontmatter (`---` … `---`)
+   with `Yams` (just like `SkillCatalog`):
+   - If valid frontmatter provides a non-empty string `description` field,
+     sanitize it to a single line (collapsing interior whitespace/newlines) and
+     render `[<escaped description>](.localc/<target>/<slug>.md)`.
+   - Otherwise (no frontmatter, malformed YAML, unclosed within 4 KiB, or
+     missing/empty `description`), fall back directly to the filename (with
+     `.md`): `[<slug>.md](.localc/<target>/<slug>.md)`.
+4. Format each target's topic listing independently of `USER.md` and
+   `MEMORY.md`'s inline budgets:
+   - Join all sorted directory items for `.localc/<target>/` with `\n§\n` with
+     no listing limit on either directory.
+   - Append these synthesized items directly onto that target's rendered block
+     with `\n§\n` (no extra `###` heading). If the top-level file is empty or
+     absent, render its topic items alone; if the top-level file is
+     unavailable, render its unavailable marker followed by `\n§\n` and its
+     topic items; if both are empty, render `(empty)` without creating the
+     directory.
+   - Never drop a target or block inline writes when `.localc/user/` or
+     `.localc/memory/` has many files.
+
+This directory-backed design requires no manual links in `USER.md` or
+`MEMORY.md`, no missing-link stripping, and no cross-file reference counting:
+creating, editing, or deleting a file under `.localc/user/` or
+`.localc/memory/` is immediately reflected on the next load or `memory` read.
+
 ## 5. The memory tool
 
-This section specifies the dedicated tool used by the first draft: one action
-per call with plaintext responses. Existing file tools remain available for
-ordinary files; they do not gain a general project-metadata write exception.
+This section specifies the dedicated `memory` tool alongside the narrow
+`.localc/user/*.md` and `.localc/memory/*.md` allowance in ordinary file tools
+(`read`, `edit`, `write`). Generic file tools keep `.localc/USER.md`,
+`.localc/MEMORY.md`, `metadata.sqlite3`, and all other `.localc/` metadata
+write-protected.
 
 ### What it does and why it might help
 
-The model calls a tool when it needs the host app to perform an operation.
-Here the operation is just reading or editing one of two Markdown files.
-For example, the model requests appending a preference; Swift code opens
-`.localc/USER.md`, makes the edit, checks the budget, saves it, and returns
-success or an error. There is no separate LLM inside the tool.
+The `memory` tool manages bounded inline entries in `.localc/USER.md` and
+`.localc/MEMORY.md`, creates/renames/deletes topic files under `.localc/user/<slug>.md`
+(for `target: "user"`) and `.localc/memory/<slug>.md` (for `target: "memory"`),
+and reads each target's synthesized inline + directory contents. There is no
+separate LLM inside the tool.
 
-Its useful differences from an ordinary file edit are:
+Its division of labor with ordinary file tools is deliberate:
 
-- The target determines the path, so the model need not supply it.
-- The host can consistently reject over-budget or ambiguous edits.
-- A successful response includes the complete current small file.
+- **`memory` tool:** enforces `§` formatting, 3,600-character limits, and atomic
+  locked updates on `USER.md` and `MEMORY.md`; provides one-call topic creation
+  (`text` + `detail` -> `.localc/<target>/<slug>.md` with YAML `description`)
+  and topic removal (`remove`, which archives the file into
+  `.localc/<target>/archived/`).
+- **Ordinary `read`, `edit`, and `write` on `.localc/user/*.md` and
+  `.localc/memory/*.md`:** lets the model read topic files on demand and make
+  small targeted edits (using line tags or `old`/`new`) instead of re-emitting
+  an entire multi-KB Markdown body as one escaped string argument. `write` can
+  create or overwrite topic files atomically (if an overwritten file omits YAML
+  frontmatter, the directory scan falls back cleanly to its filename
+  `<slug>.md`), while the prompt still nudges the model to prefer `edit` for
+  targeted changes. A file created with `write` inside `.localc/user/` or
+  `.localc/memory/` is discovered automatically by the host directory scan.
 
-The costs are another tool schema, parser/registry integration, and an
-entry-based format the model must learn. Existing `read`/`edit`/`write` can
-perform the same basic persistence. If ordinary edits plus a narrow memory-file
-validation path are sufficient, the dedicated tool is unnecessary for the
-first version.
-
-Regardless of the choice, review still happens through the follow-up `ask`.
-This tool is an option for how that ask saves its decisions.
+Regardless of which tool performs a topic edit, periodic review still runs
+through the follow-up temporary `ask`.
 
 ### Name, target, and arguments
 
 The canonical name is `memory`. The model chooses `target: "user"` or
-`target: "memory"`. Both targets resolve within the captured project root.
-All supplied argument values are strings; `action` is optional.
+`target: "memory"`. Both targets resolve within the captured project root
+(`user` -> `.localc/USER.md` + `.localc/user/`, `memory` -> `.localc/MEMORY.md`
++ `.localc/memory/`). All supplied argument values are flat strings; `action`
+and `detail` are optional.
 
-Read the selected file by omitting `action`:
+Read the selected target by omitting `action` (returns its synthesized inline
+entries plus its `.localc/<target>/` topic items):
 
 ```json
-{"target":"user"}
+{"target":"memory"}
 ```
 
-Append an entry:
+Append an inline entry (`detail` omitted or empty -> always inline):
 
 ```json
-{"target":"memory","action":"append","content":"This project uses Bazel for builds."}
+{"target":"memory","action":"append","text":"Staging preview is accessible only from the company VPN."}
 ```
 
-Remove an entry:
+Create a topic file (non-empty `detail` -> always writes `.localc/<target>/<slug>.md` with YAML `description: text`; does not touch `USER.md`/`MEMORY.md`):
 
 ```json
-{"target":"memory","action":"remove","old_text":"The old CLI entry point"}
+{"target":"memory","action":"append","text":"Remote bridge memory tool parameter constraints","detail":"The remote bridge rejects array-valued tool arguments and drops null-valued fields before Swift dispatch.\n\n**Why:** Passing arrays or relying on null-vs-omitted distinctions breaks remote tool calls.\n**How to apply:** Keep memory parameters as flat strings only and validate non-string values before null stripping."}
 ```
 
-Replace an entire entry:
+Replace an inline entry in `USER.md` or `MEMORY.md`:
 
 ```json
-{"target":"memory","action":"replace","old_text":"This project uses Bazel","content":"Build the Local Code app with bazel build //Apps/LocalCode:LocalCode."}
+{"target":"memory","action":"replace","old_text":"Staging preview","text":"Staging preview requires the company VPN and SSO login."}
+```
+
+Promote an inline entry into a topic file (removes the inline entry and creates `.localc/<target>/<slug>.md`):
+
+```json
+{"target":"memory","action":"replace","old_text":"Staging preview","text":"Staging preview access requirements","detail":"The staging preview requires the company VPN plus SSO login.\n\n**Why:** Public network checks report 403 even when the deployment is healthy.\n**How to apply:** Verify VPN status before diagnosing staging failures."}
+```
+
+Update a topic file's YAML `description` without renaming its slug (omitted/empty `detail` preserves the body; for body edits, prefer `read` + `edit` on `.localc/<target>/<slug>.md`):
+
+```json
+{"target":"memory","action":"replace","old_text":"remote-bridge-memory-tool-parameter-constraints.md","text":"Remote bridge parameter rules"}
+```
+
+Remove an inline entry or delete a topic file (deleting always goes through `remove` only):
+
+```json
+{"target":"memory","action":"remove","old_text":"Staging preview"}
+```
+
+```json
+{"target":"memory","action":"remove","old_text":".localc/memory/remote-bridge-memory-tool-parameter-constraints.md"}
 ```
 
 | Field | Contract |
 | --- | --- |
-| `target` | Required; exactly `user` or `memory` |
+| `target` | Required; exactly `user` (`.localc/USER.md` + `.localc/user/`) or `memory` (`.localc/MEMORY.md` + `.localc/memory/`) |
 | `action` | Optional; omission means read; when supplied, exactly `append`, `remove`, or `replace` |
-| `content` | Required non-empty entry for `append`/`replace`; absent for read/`remove` |
+| `text` | Required non-empty entry text (for inline) or single-line topic `description` (for topic files) on `append`/`replace`; no standalone `§` line; absent for read/`remove` |
+| `detail` | Optional Markdown body for `append`/`replace` (absent for read/`remove`). **Non-empty `detail` always targets a `.localc/<target>/<slug>.md` topic file; omitted or empty (`""`/whitespace-only) `detail` always means inline (or description-only update on an existing topic file) and never deletes a file** |
 | `old_text` | Required non-empty selector for `replace`/`remove`; absent for read/`append` |
 
 Reject unknown fields, unsupported action/target values, non-string values,
@@ -422,80 +684,171 @@ needed.
 
 ### Read behavior
 
-A call with only `target` reads the current file, even when the frozen prompt
-contains an old version, the target is empty, or review execution permits only
-the memory tool. It does not modify the file, its timestamp, or the active
-system prompt. A missing file is an empty target and is not created by reading.
-Report an unreadable file as an error, not as empty memory.
+A call with only `target` reads the target's current synthesized view
+(`USER.md` + `.localc/user/*.md` for `target: "user"`, or `MEMORY.md` +
+`.localc/memory/*.md` for `target: "memory"`), even when the frozen prompt
+contains an old version or the target is empty. Reading never modifies any
+file, timestamp, or the active system prompt. A missing file is an empty target
+and is not created by reading. Report an unreadable file as an error, not as
+empty memory.
+
+The `memory` tool does **not** return the full body of `.localc/<target>/<slug>.md`
+files. To read or edit a topic file's body (in ordinary turns or during
+temporary review), call ordinary `read` and `edit` (or `write`) with its
+`.localc/<target>/<slug>.md` path.
 
 ### Mutation semantics
 
-Apply one action to the freshly read list:
+Apply one action under `.localc/memory.lock`. Normalize empty/whitespace-only
+`detail` to `nil` up front so omitted `detail` and `detail: ""` behave
+identically. Both targets follow the exact same rules against their own file
+and directory (`USER.md` + `.localc/user/`, or `MEMORY.md` + `.localc/memory/`):
 
-- `append`: append a normalized entry. If the exact normalized entry already
-  exists, report that it is already present and keep its original position.
-- `replace`: find the entry containing `old_text` and replace the entire entry
-  at its current position with `content`.
-- `remove`: find the entry containing `old_text` and remove that entire entry.
+- `append`:
+  - **When `detail == nil` (inline):** append normalized `text` to `USER.md` or
+    `MEMORY.md`. If the exact normalized entry already exists, report that it
+    is already present and keep its original position (no-op). Validate the
+    3,600-character limit on that target file and write it atomically.
+  - **When `detail != nil` (topic file):** validate `text` (`<= 160`
+    characters, frontmatter `<= 4 KiB`), derive a collision-free `<slug>.md`
+    from `text` inside `.localc/<target>/`, normalize frontmatter so
+    `description` equals `text`, and write `.localc/<target>/<slug>.md`
+    atomically. Does not modify `USER.md` or `MEMORY.md` (and is unaffected by
+    their 3,600-character budgets).
+- `replace` and `remove` resolve `old_text` against BOTH the target's inline
+  entries (`USER.md` or `MEMORY.md`) via literal substring matching AND the
+  target's topic directory (`.localc/<target>/*.md`) via exact path-bearing
+  topic matching:
+  - A topic file `.localc/<target>/<slug>.md` matches trimmed `old_text` **only**
+    if it equals one of three exact forms:
+    1. its exact current rendered line:
+       `[<escaped description or filename>](.localc/<target>/<slug>.md)`,
+    2. its exact relative path: `.localc/<target>/<slug>.md`, or
+    3. its exact filename: `<slug>.md`.
+    Do **not** match topic files by description substring or bare `<slug>` —
+    a stale inline substring must never accidentally hit a topic file, and
+    requiring the exact current rendered line also rejects stale copied links
+    when another session changed that topic's `description`.
+  - If `old_text` matches both an inline entry and a topic file, reject as
+    ambiguous and ask for a longer inline snippet or the topic's full displayed
+    line.
+  - If multiple inline entries match, report the count and ask for a longer
+    selector.
+  - If **zero** inline entries and **zero** topic files match, return an error
+    saying no entry matches `old_text` and reminding the caller that topic
+    files are selected by path (`.localc/<target>/<slug>.md`), filename
+    (`<slug>.md`), or full displayed link, followed by current contents.
+  - If **one inline entry** matches (and zero topic files):
+    - `replace` with `detail == nil`: replace that inline entry with `text`
+      (validating the 3,600-character target limit, or allowing strict
+      shrinkage when already over budget).
+    - `replace` with `detail != nil`: promote to a topic file — write
+      `.localc/<target>/<slug>.md` atomically first, then remove the replaced
+      inline entry from `USER.md`/`MEMORY.md` atomically.
+    - `remove`: remove that inline entry from `USER.md`/`MEMORY.md` atomically.
+  - If **one topic file** `.localc/<target>/<slug>.md` matches (and zero inline
+    entries):
+    - `replace`: keep `<slug>.md` **fixed** (never rename); `detail == nil`
+      updates ONLY the YAML frontmatter `description` field to `text` and
+      preserves the existing body verbatim (never deletes); `detail != nil`
+      updates YAML frontmatter `description` to `text` and replaces the body
+      with `detail` atomically in place.
+    - `remove`: move `.localc/<target>/<slug>.md` into
+      `.localc/<target>/archived/<slug>.md` (creating `archived/` on demand and
+      resolving case-insensitive filename conflicts with `-1`, `-2`, `-3`, ...
+      before `.md`). Because `.localc/<target>/` is scanned non-recursively,
+      archived files immediately disappear from the active listing while
+      staying recoverable on disk (and `archived/` stays write-protected in
+      `FileTools`).
 
-`old_text` uses a case-sensitive literal substring match, with no regex,
-case folding, or Unicode normalization. Match against entries, not against
-the joined file text. Two occurrences within one entry still identify one
-entry. Occurrences in two different entries are ambiguous.
+For inline entries, `old_text` uses a case-sensitive literal substring match
+against individual entries, with no regex, case folding, or Unicode
+normalization (never against the joined file text; two occurrences within one
+entry still identify one entry, while occurrences in two different entries are
+ambiguous). For topic files, matching is strictly case-sensitive exact equality
+against the three path-bearing forms above.
 
-If there are zero matching entries, report that no entry matches. If there are
-multiple matching entries, report the count and ask for a longer selector that
-identifies one entry. Do not fall back to fuzzy matching, index-based guessing,
-or modifying every match.
+For inline entries, `replace` replaces the whole entry, not only the matched
+substring. For topic files, prefer ordinary `read` + `edit` on
+`.localc/<target>/<slug>.md` for targeted edits rather than resending the full
+body through `detail`. Make both behaviors explicit in the tool description.
+It also says a new topic file is named from `text` (`'Ship it steps'` becomes
+`ship-it-steps.md`) and listed automatically: without that, DeepSeek 4.1 Flash
+1017 put an invented short path in `text`, rewrote the file under that name
+with `write`, and tried to link it from `USER.md`.
 
-The replacement text replaces the whole entry, not the substring. This must
-be prominent in the tool description to avoid accidentally dropping the rest
-of an entry when the model supplies only a short replacement fragment.
+Validate the candidate representation and inline character budget (`<= 3,600`
+characters for `USER.md` and `MEMORY.md`, or strictly shrinking when already
+over budget) before writing; topic `description` must fit `160` characters (and
+serialized frontmatter `<= 4 KiB`), while `.localc/user/<slug>.md` and
+`.localc/memory/<slug>.md` bodies have no enforced size limit. On failure, leave
+all files intact. A call that produces identical bytes is a no-op and does not
+rewrite files just to change formatting. Successful mutations use atomic file
+replacement; separate calls are independent, even within one ask. A later error
+or temporary-ask reset does not undo an earlier saved edit.
 
-Validate the candidate representation and capacity before writing. On failure,
-leave the file intact. A call that produces the same logical entries is a no-op
-and does not rewrite the file just to change formatting. Successful mutations
-use atomic file replacement; separate calls are independent, even within one
-ask. A later error or temporary-ask reset does not undo an earlier saved edit.
-
-Moving a fact from `USER.md` to `MEMORY.md` requires two calls. Append to the
-destination successfully before removing the source; failure of the second
-call leaves a duplicate that can be repaired. There is no cross-file transaction.
+Moving an inline fact between `USER.md` and `MEMORY.md` requires two calls.
+Append to the destination successfully before removing the source; failure of
+the second call leaves a duplicate that can be repaired. There is no
+cross-target transaction.
 
 ### Plaintext successful responses
 
-Return a short result line, the current usage, and the complete current body.
-For example, the append above returns:
+Return a short result line (naming `.localc/<target>/<slug>.md` when a topic
+file was created, updated, or deleted), the current inline character usage of
+the target file, and the target's current synthesized contents (inline entries
+plus its `.localc/<target>/` topic items joined by `§`). For example, an inline
+append returns:
 
 ```text
 Appended to .localc/MEMORY.md.
-35 / 2200 characters used.
+55 / 3600 inline characters used.
 
 Current contents:
-This project uses Bazel for builds.
+Staging preview is accessible only from the company VPN.
 ```
 
-A read of that file returns:
+Creating a topic file returns:
+
+```text
+Saved topic file .localc/memory/remote-bridge-memory-tool-parameter-constraints.md (use read and edit on that path to inspect or update it).
+55 / 3600 inline characters used.
+
+Current contents:
+Staging preview is accessible only from the company VPN.
+§
+[Remote bridge memory tool parameter constraints](.localc/memory/remote-bridge-memory-tool-parameter-constraints.md)
+```
+
+A read of `MEMORY.md` returns:
 
 ```text
 Read .localc/MEMORY.md.
-35 / 2200 characters used.
+55 / 3600 inline characters used.
 
 Current contents:
-This project uses Bazel for builds.
+Staging preview is accessible only from the company VPN.
+§
+[Remote bridge memory tool parameter constraints](.localc/memory/remote-bridge-memory-tool-parameter-constraints.md)
 ```
 
-Replacement and removal use the result lines `Replaced entry in …` and
-`Removed entry from …`. A duplicate append reports `Entry already present in
-…; no changes.` A replacement with identical content reports `No changes to
-…`. Calculate usage from the body using the Unicode-scalar rule in section 4;
-the result line, usage, and `Current contents:` label are not counted.
+Replacement and removal use the result lines `Replaced entry in …`, `Removed
+entry from …`, `Updated topic file .localc/<target>/<slug>.md.`, and `Removed
+topic file .localc/<target>/<slug>.md.` A duplicate inline append reports
+`Entry already present in …; no changes.` A replacement with identical content
+reports `No changes to …`. Calculate usage from the inline `USER.md`/`MEMORY.md`
+body using Unicode scalar count (`body.unicodeScalars.count`); topic files,
+synthesized topic entries, result lines, usage, and labels are not counted
+toward the 3,600-character inline limit.
 
 Preserve entry text, line breaks, and separators in the returned body. Do not
-JSON-escape it or also return a duplicate entries array. For an empty target,
-report `0 / <limit> characters used.` and `No entries.` instead of a contents
-block. When the file is absent, say so explicitly, for example
-`.localc/USER.md does not exist; no entries.`
+JSON-escape it or return a duplicate entries array. For a target whose inline
+file and `.localc/<target>/` directory are both empty, report `0 / 3600 inline
+characters used.` and `No entries.` instead of a contents block. When the inline
+file is empty or absent while `.localc/<target>/*.md` files exist, report
+`0 / 3600 inline characters used.` followed by `Current contents:` showing the
+synthesized `.localc/<target>/*.md` items. When the file is absent and empty,
+say so explicitly, for example `.localc/USER.md does not exist; no entries.`
 
 Report successful writes only after file replacement succeeds. The response
 is the foreground model's immediate view of the edit. Do not also inject a
@@ -512,11 +865,27 @@ Error: old_text matches 2 entries in .localc/MEMORY.md. Use a longer substring t
 No changes were written by this call.
 ```
 
+For a missing selector:
+
+```text
+Error: No entry matches old_text in .localc/MEMORY.md. To select a topic file, pass its path (.localc/memory/<slug>.md), filename (<slug>.md), or full displayed link.
+No changes were written by this call.
+```
+
 For a capacity failure:
 
 ```text
-Error: Appending would use 2240 / 2200 characters in .localc/MEMORY.md.
-No changes were written by this call. Shorten or remove an existing entry before appending.
+Error: The change would use 3690 / 3600 inline characters in .localc/MEMORY.md. Make it shorter or make room first, then retry.
+No changes were written by this call.
+
+3502 / 3600 inline characters used, 98 left. To add an entry that does not fit, make room first: promote one of the longest entries to a topic file (replace with its old_text, detail, and a one-line summary as text, which is all the prompt shows of it), shorten one, or remove one that is outdated. A one-line entry belongs inline, not in its own topic file.
+Longest entries:
+- 416 characters: "Encoding incident (2026-08): the nightly report crashed on a"
+- 381 characters: "Title-casing rules agreed with the ops team: title_case must"
+- 276 characters: "The ops reviewer (Dana) reviews every change by reading the "
+
+Current contents:
+...
 ```
 
 When the current file is valid and below the hard read limit, follow the error
@@ -536,38 +905,51 @@ are host-side review outcomes, described below.
 
 ## 6. File editing and concurrent writers
 
-The per-call algorithm below belongs to the dedicated tool. Path
-protection, current-content checks, and atomic file replacement also apply
-when using ordinary file tools. Atomic replacement protects one write; it
-does not make a sequence of calls a transaction.
+The per-call algorithm below belongs to the dedicated `memory` tool. Ordinary
+`edit` and `write` use their standard atomic file-write behavior on flat
+`.localc/user/*.md` and `.localc/memory/*.md` files without specializing for
+`ProjectMemory` or `.localc/memory.lock`.
 
 The implementation can be synchronous file functions and a small tool
 adapter. It does not need to keep a process-wide mutable entry list. Every
-mutation starts from the selected target's current file contents.
+mutation starts from current disk contents.
 
 Proposed write sequence:
 
 ```text
-validate arguments and captured project path
+validate arguments, captured project path, and .localc/<target>/ bounds
     ↓
-acquire exclusive project memory writer lock
+acquire exclusive project memory writer lock (.localc/memory.lock)
     ↓
-read current target bytes
+read current target bytes (and scan .localc/<target>/ when targeting topics)
     ↓
-parse and apply the requested action in memory
+parse and compute candidate inline edit or topic file write/delete
     ↓
-validate final capacity and representation
+if mutating USER.md or MEMORY.md:
+    validate final inline character budget (<= 3,600 characters, or strictly shrinking if already over budget)
+    check that the target file has not changed since the read
     ↓
-check that the target has not changed since the read
+if creating/updating a topic file:
+    atomically write .localc/<target>/<slug>.md first
     ↓
-atomically replace target with complete new contents
+if mutating USER.md or MEMORY.md:
+    atomically replace target with complete new contents
+    ↓
+if removing a topic file:
+    unlink .localc/<target>/<slug>.md
     ↓
 release lock and return result
 ```
 
+Notice the crash-safety invariant for inline-to-topic promotion (`replace` of an
+inline entry with non-empty `detail`): writing `.localc/<target>/<slug>.md`
+atomically **before** removing the inline line from `USER.md`/`MEMORY.md`
+ensures a crash never loses the note (at worst both exist until cleaned up).
+
 Use a stable `.localc/memory.lock` for cooperating writers across app windows,
-CLI processes, and review turns. Do not lock the target file's inode and
-then replace that inode; other writers must continue to contend on the same
+CLI processes, ordinary `edit`/`write` calls targeting `.localc/user/*.md` or
+`.localc/memory/*.md`, and review turns. Do not lock the target file's inode
+and then replace that inode; other writers must continue to contend on the same
 lock. Keep the lock file in place instead of unlinking it after each operation.
 
 Use a bounded/nonblocking acquisition and return a plaintext busy error when
@@ -575,15 +957,16 @@ another writer owns the lock. The utility does not sleep or create a dispatch
 queue to wait. The tool's caller can retry later. File operations run on the
 tool execution owner's appropriate executor, outside the UI main thread.
 
-The lock serializes cooperating writes to both targets. Reads can use atomic
-file snapshots without acquiring a writer lock, so loading memory in a
-read-only project does not need to create `memory.lock`. There is no promise
-that a read of both files represents one cross-file transaction.
+The lock serializes cooperating writes to `USER.md`, `.localc/user/*.md`,
+`MEMORY.md`, and `.localc/memory/*.md`. Reads can use atomic file snapshots
+without acquiring a writer lock, so loading memory in a read-only project does
+not need to create `memory.lock`. There is no promise that a read of multiple
+files represents one cross-file transaction.
 
-Write a temporary file in the target's directory and replace the destination
-atomically. Preserve the last valid destination on failure and clean up
-temporary files owned by the failed operation. A process crash must leave the
-old complete file or the new complete file. This draft does not claim
+Write temporary files in the destination file's directory and replace the
+destination atomically. Preserve the last valid destination on failure and clean
+up temporary files owned by the failed operation. A process crash must leave
+the old complete file or the new complete file. This draft does not claim
 distributed locking or stronger power-loss durability than the platform's
 chosen atomic-file primitive supplies.
 
@@ -601,22 +984,30 @@ a failed replacement as an addition.
 
 ### Relationship to generic file tools
 
-`FileTools.swift` currently prevents generic `write`/`edit` operations under
-the project's `.localc` metadata directory. Preserve protection of unrelated
-metadata. There are two implementation options:
+`FileTools.swift` prevents generic `write`/`edit` operations under the
+project's `.localc` metadata directory, while allowing ordinary `read`. Carve
+out one narrow exception for regular `.md` files directly inside
+`<project>/.localc/user/` and `<project>/.localc/memory/`:
 
-- Dedicated tool: leave the generic tools' protection unchanged and give
-  `memory` its fixed-filename write path.
-- Existing file tools: allow operations on exactly `.localc/USER.md` and
-  `.localc/MEMORY.md` for the captured project, with the chosen memory validation
-  rules. Keep all other `.localc` targets protected.
+- **Allowed for ordinary `read`, `edit`, and `write`:** flat regular `.md`
+  files directly inside `<project>/.localc/user/` or `<project>/.localc/memory/`
+  (rejecting dotfiles, subdirectories, and symlinks resolving outside those
+  directories). `write` may create `.localc/user/` or `.localc/memory/` lazily
+  if `.localc` resolves inside the project, using standard atomic `FileTools`
+  writes without `ProjectMemory`-specific locking or snapshots.
+- **Still write-protected in `FileTools.swift`:** `.localc/USER.md`,
+  `.localc/MEMORY.md`, `.localc/metadata.sqlite3`,
+  `.localc/context_cache.sqlite3`, `.localc/memory.lock`,
+  `.localc/user/archived/`, `.localc/memory/archived/`,
+  `.localc/tool_responses/`, templates, and any other `.localc/` path.
+- **Review tool policy:** during temporary memory review, the host sets
+  `allowedTools: [.memory, .read, .more]` so review can inspect existing files
+  read-only while performing all memory writes through `memory` (without
+  allowing `write`/`edit` on arbitrary workspace files or adding a separate
+  file-tool path scope).
 
-Read access can use the existing file tools. Manual editing through the user's
-editor is an external file change. The file-tool option retains ordinary edit
-semantics. Neither option makes a sequence of calls atomic. Both options
-should reread current contents and avoid blind rewrites from the frozen
-system-prompt copy. Existing shell capabilities are not converted into a
-filesystem sandbox by this policy.
+Existing shell capabilities are not converted into a filesystem sandbox by this
+policy.
 
 ## 7. Model instructions and prompt placement
 
@@ -643,27 +1034,48 @@ the system body. DS4 emits the same combined section below project context
 inside the existing user-role system reminder. Tool schemas keep their existing
 backend-specific placement.
 
-The section has this structure; the study supplies the complete prose:
+The section keeps the existing two-target structure (synthesizing `.localc/user/*.md` one-liners into `USER.md` and `.localc/memory/*.md` one-liners into `MEMORY.md`, with no extra `###` heading):
 
 ```text
-# Memory
+## Memory
 
-[project scope, memory-tool behavior, and interpretation guidance]
+[project scope, inline USER.md/MEMORY.md vs. .localc/user/ and .localc/memory/
+topic files, ordinary read/edit/write on those topic directories, and
+fallible-context guidance]
 
-## USER.md — .localc/USER.md (1375 character limit)
-[USER entries separated by a standalone § line]
+### USER.md — .localc/USER.md (3600 character inline limit) + .localc/user/
+[USER inline entries separated by a standalone § line]
+§
+[<description or slug.md>](.localc/user/<slug>.md)
 
-## MEMORY.md — .localc/MEMORY.md (2200 character limit)
-[MEMORY entries separated by a standalone § line]
+### MEMORY.md — .localc/MEMORY.md (3600 character inline limit) + .localc/memory/
+[MEMORY inline entries separated by a standalone § line]
+§
+[<description or slug.md>](.localc/memory/<slug>.md)
 ```
 
-Use plain Markdown headings, with Memory as the section name. The introduction
-explains its project-local scope; no memory-specific XML wrapper is needed.
+Use plain Markdown headings, with Memory as the section name and only the two
+target subheadings (`USER.md` and `MEMORY.md`). The introduction explains its
+project-local scope, clarifies both targets (`USER.md` + `.localc/user/` for
+user persona/preferences/work style/collaboration expectations, and `MEMORY.md`
++ `.localc/memory/` for durable project/environment facts, conventions, and
+tool quirks), tells the model to pass `detail` on `memory` for multi-sentence
+topic notes such as corrections with `Why:` and `How to apply:`, notes that
+topic files are listed automatically (no manual links in `USER.md`/`MEMORY.md`),
+and instructs it to use ordinary `read` and `edit` on `.localc/user/<slug>.md`
+and `.localc/memory/<slug>.md` when inspecting or updating a topic. No
+memory-specific XML wrapper is needed.
 
-Render targets in a fixed order: USER, then MEMORY. Empty valid targets render
-`(empty)` so the model knows both targets exist conceptually. Usage may be
-included if calculated from the loaded body and kept fixed with that block.
-Do not include a current timestamp, file modification time, or random ID.
+Render targets in a fixed order: `USER.md`, then `MEMORY.md`. Empty valid
+targets render `(empty)` so the model knows both exist conceptually (when a
+top-level file is empty/absent while its `.localc/<target>/*.md` directory has
+files, render those synthesized topic entries rather than `(empty)`). An
+invalid or over-budget `USER.md` or `MEMORY.md` renders its unavailable marker
+independently — while still appending any synthesized `.localc/<target>/*.md`
+entries after it. Both `.localc/user/` and `.localc/memory/` list all files
+without a listing limit and never fail into `(unavailable)`. Do not include a
+current timestamp, file modification time, relative age, or random ID in the
+frozen system prompt, so prefix KV cache remains stable across days.
 
 Invalid/unreadable/over-budget targets render a short unavailable marker and
 produce a host diagnostic. Do not inject a malformed file's raw contents.
@@ -719,22 +1131,30 @@ must not reinterpret memory text as skill, environment, or reasoning placeholder
 There are two ordinary representations:
 
 ```text
-Disk: .localc/USER.md and .localc/MEMORY.md
-Model: a frozen MemoryContext rendered into the backend's prompt context
+Disk:  .localc/USER.md + .localc/user/*.md, and .localc/MEMORY.md + .localc/memory/*.md
+Model: a frozen MemoryContext(user, memory) where `user` holds synthesized
+       USER.md + .localc/user/*.md and `memory` holds synthesized MEMORY.md +
+       .localc/memory/*.md (no listing limit on either directory)
 ```
 
-The latter is the frozen copy. Both local agents retain
-`memoryContext: MemoryContext`, a `Codable`, `Equatable`, `Sendable` value with
-USER and MEMORY contents, `.empty`, loading, rendering, and instance
-`emitSections` semantics. It is an ordinary context value, not a store or live
-file cache. Suspension payloads retain that same value. Reasoning-setting changes
-reuse it when rebuilding other prompt sections. Changing the memory setting
-explicitly loads or clears it at the next ask boundary.
+The latter is the frozen copy. Local agents retain `memoryContext: MemoryContext`,
+a `Codable`, `Equatable`, `Sendable` value with its existing `user` and `memory`
+strings, `.empty`, loading, rendering, and instance `emitSections` semantics.
+Because each target's inline entries and directory-scanned topic one-liners
+synthesize directly into its existing `user` / `memory` string,
+`project_history.fbs` and existing suspension payloads need **no schema change**.
+It is an ordinary context value, not a store or live file cache. Suspension
+payloads retain that same value. Reasoning-setting changes reuse it when
+rebuilding other prompt sections. Changing the memory setting explicitly loads
+or clears it at the next ask boundary.
 
-File helpers may return temporary parsed arrays and usage information. They
-do not retain live entries between calls. The file is authoritative for the
-next read, and the existing system prompt is authoritative for exactly what
-was supplied at the start of this inference epoch.
+File helpers may return temporary parsed arrays, directory listings, and usage
+information. They do not retain live entries between calls. The files on disk
+are authoritative for the next read, and the existing system prompt is
+authoritative for exactly what was supplied at the start of this inference
+epoch. Topic `.localc/user/<slug>.md` and `.localc/memory/<slug>.md` bodies are
+never eagerly loaded into `MemoryContext`; the model reads and edits them on
+demand through ordinary `read` and `edit` (or `write`).
 
 ### Lifecycle table
 
@@ -929,15 +1349,41 @@ a write when the user explicitly asks to remember something or corrects a
 durable misunderstanding. It can also save a stable project observation when
 doing so is likely to avoid repeated investigation.
 
-Example trajectory:
+Example trajectories:
 
 ```text
 SYSTEM: existing instructions and frozen project memory
-USER: For this project, I want both memory files under .localc.
-ASSISTANT: memory(target="memory", action="append", content="Both memory files belong under this project's .localc directory.")
+USER: For this project, staging preview is only reachable over the company VPN.
+ASSISTANT: memory(target="memory", action="append", text="Staging preview is accessible only over the company VPN.")
 TOOL: Appended to .localc/MEMORY.md.
-      (Usage and complete current contents follow as plaintext.)
-ASSISTANT: Both files will live in this project's .localc directory.
+      (Byte usage and current MEMORY.md contents follow as plaintext.)
+ASSISTANT: Saved to project memory.
+```
+
+Topic note write, later on-demand recall, and targeted edit:
+
+```text
+SYSTEM: existing instructions and frozen project memory
+USER: Remember our remote bridge parameter quirks — no array args, drop-null guard for memory, and plaintext errors.
+ASSISTANT: memory(
+  target="memory", action="append",
+  text="Remote bridge memory tool parameter constraints",
+  detail="The remote bridge rejects array-valued tool arguments and drops null-valued fields before Swift dispatch.\n\n**Why:** Passing arrays or relying on null-vs-omitted distinctions breaks remote tool calls.\n**How to apply:** Keep memory parameters as flat strings only, validate non-string values before null stripping, and return plaintext errors."
+)
+TOOL: Saved topic file .localc/memory/remote-bridge-memory-tool-parameter-constraints.md (use read and edit on that path to inspect or update it).
+      (Inline character usage and synthesized MEMORY.md contents follow as plaintext.)
+ASSISTANT: Saved to .localc/memory/remote-bridge-memory-tool-parameter-constraints.md.
+
+# Later conversation whose prompt contains:
+# [Remote bridge memory tool parameter constraints](.localc/memory/remote-bridge-memory-tool-parameter-constraints.md)
+USER: Let's add a batch parameter to the memory tool.
+ASSISTANT: read(path=".localc/memory/remote-bridge-memory-tool-parameter-constraints.md")
+TOOL: (returns full topic note)
+ASSISTANT: The remote bridge rejects array-valued tool arguments, so we should keep memory tool parameters flat strings...
+
+# Updating one line later uses ordinary edit instead of resending the whole file:
+ASSISTANT: edit(path=".localc/memory/remote-bridge-memory-tool-parameter-constraints.md", ...)
+TOOL: Edited .localc/memory/remote-bridge-memory-tool-parameter-constraints.md lines ...
 ```
 
 No second extraction model is involved. The memory tool validates the file
@@ -1085,8 +1531,10 @@ generation behavior and working-state/result updates continue unchanged.
 
 In particular, temporary context does not imply read-only execution or undo
 external side effects. A completed file write remains completed. Memory
-review separately restricts tools to the two memory files; another temporary
-use may have a different permitted tool set.
+review separately restricts tools to `allowedTools: [.memory, .read, .more]`
+so review can inspect existing topic files read-only and save changes through
+`memory` without permitting `write`/`edit` on unrelated repository files;
+another temporary use may have a different permitted tool set.
 
 ### Future /btw and /sidechat uses
 
@@ -1224,8 +1672,9 @@ on remembering preferences/projects and [Qwen's auto-memory introduction](https:
 on avoiding repeated explanations. The UI explains the benefit; storage and
 review cadence remain implementation details documented here.
 
-Disabling memory stops new review scheduling and excludes the memory tool from
-new ordinary asks. Already-running asks retain their tool policy. Memory files
+Disabling memory stops new review scheduling and excludes the `memory` tool and
+memory prompt context from new ordinary asks. Already-running asks retain their
+tool policy. Memory files
 are retained. At agent construction, the caller reads the setting once and passes
 a plain `MemoryContext`: loaded from the project when enabled, otherwise `.empty`.
 Each subsequent `ask` receives `isMemoryEnabled` as an explicit Bool. The agent
@@ -1319,10 +1768,13 @@ let it read the current `.localc/USER.md` and `.localc/MEMORY.md`. That fresh
 read matters because the files may differ from the frozen system-prompt copy.
 An empty file, a missing file, and a read error must remain distinguishable.
 
-Use normal complete tool exchanges. Review calls the dedicated memory tool;
-its per-ask allowlist is retained across suspension, and the agents reject
-other tool calls before dispatch. A write must succeed before the assistant
-claims something was saved.
+Use normal complete tool exchanges. Review runs with
+`allowedTools: [.memory, .read, .more]`: it calls the dedicated `memory` tool
+for reading and editing `USER.md`, `MEMORY.md`, and creating/updating/archiving
+topic files (passing `detail` for topic bodies), and may call `read` and `more`
+to inspect existing topic files. The tool allowlist is retained across
+suspension. A write must succeed before the assistant claims something was
+saved.
 
 Do not concatenate all historical roles into a new summary just to issue
 review. Do not rerun skill selection on the synthetic review text as if the
@@ -1510,24 +1962,40 @@ item, and visible progress are the current discussion direction.
 ### Internal review prompt
 
 The [comparative study's review prompt](MemoryPromptStudy.md#4-temporary-review-prompt)
-records the implemented text for the dedicated memory tool. The revised questions
-follow Hermes's focus: personal details and preferences for USER, and expectations
-about assistant behavior and working style for MEMORY. This replaced the broader
-project-facts question after an off-target result in a conversation. The reviewer
-reads both current files, makes worthwhile changes, and briefly reports the result. The combined Memory
-section supplies general policy; the tool contract supplies editing rules
-and specific failure handling.
+records the earlier two-file wording. That draft had two gaps to fix here:
+
+1. **Routing mismatch:** `MemoryContext.swift` put *"how they like to work"* in
+   `USER.md`, whereas `ProjectMemory.reviewPrompt` routed *"work style"* and
+   *"expectations about how you should behave"* to `MEMORY.md` (with a trailing
+   `??` typo) and never asked about project facts.
+2. **Topic files:** review never prompted for multi-sentence corrections
+   (rule + `Why:` + `How to apply:`) or structured notes that belong in
+   `.localc/user/<slug>.md` or `.localc/memory/<slug>.md`, leaving topic files
+   dependent almost entirely on explicit "remember this" requests.
+
+Updated `ProjectMemory.reviewPrompt` aligns both targets and their topic directories:
+
+```text
+Review the conversation and consider saving to memory if appropriate:
+
+1. USER.md (and .localc/user/ topic files): Has the user revealed things about themselves — their persona, preferences, work style, or standing expectations/corrections about how you should collaborate?
+2. MEMORY.md (and .localc/memory/ topic files): Did any durable project or environment fact, convention, tool quirk, or constraint emerge that is not already in project instructions?
+
+Read both targets with the memory tool before making changes (and use read to inspect any relevant topic file). Keep one-sentence facts inline in USER.md or MEMORY.md; when a correction or note needs rationale (such as Why: and How to apply:), save or update a topic file by passing detail on memory. Briefly report what changed. If nothing needs saving, say "Nothing to save."
+```
 
 The review uses the conversation already in context; ten completed turns is
 the scheduling threshold, not a promise that all ten turns remain verbatim
 after earlier compaction. Never save the synthetic review instruction as a
 new durable user expectation. The app supplies the review heading.
 
-The combined memory section supplies the general policy and file budgets;
-the tool schema supplies operation semantics. Keep host execution scoped to
-`memory` through `allowedTools`. Broader tools do not execute during review,
-although their schemas remain in the frozen prompt. This does not require
-rewriting the prompt to hide tools or enabling generic edits to `.localc`.
+The combined memory section supplies the general policy and budgets; the tool
+schema supplies operation semantics. Keep host execution restricted to
+`allowedTools: [.memory, .read, .more]`. Write tools (`write`, `edit`, `bash`,
+etc.) and all other tools outside that allowlist are rejected before dispatch,
+although tool schemas remain in the frozen prompt. This does not require
+rewriting the prompt to hide tools, adding per-ask path-scoping plumbing, or
+opening generic edits to the rest of `.localc/`.
 
 `ProjectMemory.reviewPrompt` includes comments linking the Hermes sources and
 explaining the two-file adaptation. The study retains the comparison and the
@@ -1615,10 +2083,13 @@ stale-edit/matching checks, and keep atomic replacement for each successful
 write. Do not replace a whole file using only an old system-prompt copy.
 
 With the dedicated memory tool, the lock-and-reread behavior in section 6
-applies. With file tools, use the existing read/tag or unique-old-text edit
-flow; a whole-file `write` needs a current-content check in its memory-file
-path to avoid overwriting unrelated changes since the read. A failed stale
-edit should trigger a fresh read or stop the review, not a blind retry.
+applies. With file tools, `edit` reads, validates line tags or unique `old`
+text, and writes atomically, while `write` creates or overwrites
+`.localc/user/*.md` and `.localc/memory/*.md` atomically (matching `write`
+elsewhere in the workspace; if a `write` omits YAML frontmatter, the host falls
+back to the filename `<slug>.md`). The prompt still instructs models to prefer
+`edit` for targeted changes. A failed stale edit should trigger a fresh read or
+stop the review, not a blind retry.
 
 The earlier detached-review design proposed comparing both files against a
 review-wide snapshot before every write. That is no longer required as a
@@ -1645,17 +2116,39 @@ necessary for this proposal.
 
 The Foundation-based `Sources/Agent/ProjectMemory.swift` contains:
 
-- `ProjectMemory.Target` (`user`, `memory`) defining the fixed filename and budget;
-- synchronous read/parse/serialize/update functions;
+- `ProjectMemory.Target` (`user`, `memory`) defining the fixed filename
+  (`USER.md` / `MEMORY.md`), topic directory (`.localc/user/` /
+  `.localc/memory/`), and inline character budget (`3_600` Unicode scalars each;
+  topic listings are unbounded for both directories);
+- `.localc/user/` and `.localc/memory/` path validation and archiving into
+  `.localc/<target>/archived/`;
+- slug derivation (`xx-xx-xx.md` from `text` at creation time with
+  case-insensitive collision suffixing; fixed thereafter) and YAML frontmatter
+  normalization (`description: text` via `Yams`, matching `SkillCatalog`);
+- host directory scanning of `.localc/user/*.md` and `.localc/memory/*.md`
+  (4 KiB prefix read for optional YAML `description`, filename `<slug>.md`
+  fallback, unbounded listing for both directories);
+- synchronous read/parse/serialize/update functions under `.localc/memory.lock`;
 - dedicated errors and plaintext tool-response formatting.
 
-`Sources/Agent/MemoryContext.swift` owns the frozen context value, file loading,
-deterministic rendering, and `emitSections`. File mutations remain independent
-of the active context value.
+`Sources/Agent/MemoryContext.swift` owns the frozen context value (keeping its
+existing `user` and `memory` fields, with `user` holding synthesized `USER.md`
++ `.localc/user/*.md` and `memory` holding synthesized `MEMORY.md` +
+`.localc/memory/*.md`, so `project_history.fbs` needs no schema change), file
+loading, deterministic rendering, and `emitSections`. File mutations remain
+independent of the active context value.
 
 `Sources/Agent/MemoryTool.swift` validates the existing `ToolCall.Request`
-arguments, selects a read or mutation, and returns plaintext through the normal
-tool completion callback. There is no separate mutation model or response encoder.
+arguments (`target`, `action`, `text`, `detail`, `old_text`), normalizes empty
+`detail` to `nil`, selects a read or mutation, and returns plaintext through
+the normal tool completion callback. There is no separate mutation model or
+response encoder.
+
+`Sources/Agent/FileTools.swift` simply relaxes `validateCanModifyProjectFile`
+for flat `.md` files directly inside `.localc/user/` and `.localc/memory/`
+(with no `ProjectMemory` dependency, locking, or snapshot specialization),
+while keeping `USER.md`, `MEMORY.md`, `archived/`, and all other `.localc/`
+paths write-protected.
 
 These are file utilities. Do not introduce a long-lived `MemoryStore`, shared
 mutable entry cache, database target, or queue-owning manager just to hold
@@ -1807,11 +2300,14 @@ it describes which conversation to resume, so saving the temporary suffix
 there would overwrite the real conversation's recovery state. Temporary mode
 affects conversation persistence, not the token-prefix cache.
 
-The model-specific agents dispatch tools internally. Pass `allowedTools: [.memory]`
-on the review ask so only memory operations execute. The allowlist remains in
-suspension state; no review-purpose flag is passed to the agent. Reject late
-calls once restoration begins. Restore normal permissions only after
-review operations settle. The same constraints apply to the remote bridge.
+The model-specific agents dispatch tools internally. Pass
+`allowedTools: [.memory, .read, .more]` on the review ask so review can inspect
+existing topic files read-only and perform all memory writes through `memory`,
+while write/edit/bash and other tools are rejected before dispatch. The
+allowlist remains in suspension state; no review-purpose flag or extra file-tool
+path scope is passed to the agent. Reject late calls once restoration begins.
+Restore normal permissions only after review operations settle. The same
+constraints apply to the remote bridge.
 
 For remote execution, stage the request/transcript changes as temporary and
 disable every compaction/recovery path for the review tool loop. Restore the
@@ -1849,21 +2345,24 @@ Draw Things CLI or its configuration files.
 
 1. Conversation A starts with empty USER.
 2. User expresses a durable preference for detailed design explanations.
-3. A calls `memory(target: "user", action: "append", content: ...)`.
+3. A calls `memory(target: "user", action: "append", text: ...)`.
 4. The file is written and the returned tool result contains the entry.
 5. A's system tokens remain identical to their pre-write value.
 6. Conversation B starts in the same project and loads the new entry.
 7. A conversation in another project remains unaffected.
 
-### C. Capacity and separate mutations
+### C. Capacity, promoting verbose notes, and separate mutations
 
-1. MEMORY is near 2,200 characters.
-2. An append would exceed the limit; return a plaintext capacity error and
-   leave the file unchanged.
-3. The model replaces a verbose entry with a shorter complete entry. If that
-   result fits, save the replacement atomically and return current contents.
-4. The model appends the new fact in another call. Save it only if it fits.
-5. If that append still fails, the earlier successful replacement remains.
+1. MEMORY is near 3,600 characters.
+2. An inline append would exceed the limit; return a plaintext capacity error
+   and leave the file unchanged.
+3. The model promotes a verbose inline entry into a topic file via
+   `replace(target: "memory", old_text: ..., text: ..., detail: ...)` (freeing
+   its characters from `MEMORY.md` and writing `.localc/memory/<slug>.md`) or
+   removes an obsolete entry.
+4. The model appends the new inline fact in another call. Save it only if it
+   fits.
+5. If that append still fails, the earlier successful mutation remains.
    Each call owns its change; there is no rollback across calls.
 
 ### D. Old prompt, fresh edit
@@ -1914,9 +2413,55 @@ Draw Things CLI or its configuration files.
 
 1. The app terminates after a memory write succeeded.
 2. Project history restores through its existing token/text continuation path.
-3. The fresh agent reads current USER and MEMORY from that project.
+3. The fresh agent reads current `USER.md` + `.localc/user/` and `MEMORY.md` +
+   `.localc/memory/` from that project.
 4. Saved facts survive; review runs only at eligible turn boundaries; no
    separate review thread appears in the conversation list.
+
+### I. Topic file creation, on-demand read/edit, description update, and removal
+
+1. Conversation A creates a topic file either with
+   `memory(target: "memory", action: "append", text: "Bazel build targets", detail: "<note>")`
+   or with ordinary `write(path: ".localc/memory/bazel-build-targets.md", content: ...)`.
+2. `.localc/memory/bazel-build-targets.md` is created atomically with YAML
+   frontmatter `description: "Bazel build targets"`. `MEMORY.md` is untouched.
+3. Conversation B starts and sees
+   `[Bazel build targets](.localc/memory/bazel-build-targets.md)` inside
+   `MEMORY.md` in its frozen `MemoryContext`, without paying tokens for the
+   file body.
+4. When the user asks about builds, B calls ordinary
+   `read(path: ".localc/memory/bazel-build-targets.md")` to load the full note,
+   and uses ordinary `edit` on that path to adjust a single line.
+5. To update only its description without renaming the file, B either edits
+   the `description:` line or calls
+   `memory(target: "memory", action: "replace", old_text: "bazel-build-targets.md", text: "Bazel targets and flags")`
+   (with omitted or empty `detail`): `description:` updates in place, the body
+   is preserved, and the filename stays `bazel-build-targets.md`.
+6. To delete it, B calls
+   `memory(target: "memory", action: "remove", old_text: "bazel-build-targets.md")`
+   (or `.localc/memory/bazel-build-targets.md`, or the full displayed link
+   `[Bazel targets and flags](.localc/memory/bazel-build-targets.md)`):
+   `.localc/memory/bazel-build-targets.md` is archived to
+   `.localc/memory/archived/bazel-build-targets.md` (with `-1`, `-2`, ...
+   conflict suffixes if needed) and disappears from active memory. Passing a
+   partial
+   description snippet or bare slug does not match and returns a selector hint
+   with current contents instead.
+
+### J. Directory listing, frontmatter fallback, and inline budget independence
+
+1. A user drops 50 `.md` files into `.localc/memory/`, some with YAML
+   `description:` frontmatter and some plain Markdown without frontmatter.
+2. On the next load or `memory` read:
+   - `USER.md` and `MEMORY.md` still load normally and remain fully writable
+     within their own 3,600-character inline limits.
+   - Files with YAML `description:` render as
+     `[<description>](.localc/memory/<slug>.md)`; files without it render as
+     `[<slug>.md](.localc/memory/<slug>.md)` (joined by `§` inside the synthesized
+     `MEMORY.md` block, with no extra `###` heading and no listing cap hiding
+     either the files or `MEMORY.md`).
+3. If the user deletes a file in Finder/terminal, it simply stops appearing on
+   the next load — with no broken links left in `USER.md` or `MEMORY.md`.
 
 ## 16. Verification plan for implementation
 
@@ -1934,20 +2479,25 @@ file helpers. Cover observable behavior rather than duplicating helper code.
 
 | Area | Required cases |
 | --- | --- |
-| Paths | Both targets in one project's `.localc`; no parent/home fallback; another project unchanged; reject escaping symlinks |
-| Creation | Missing read does not create files; first append creates selected target; removing the last entry leaves an empty file |
-| Format | Multiline entries; BOM/CRLF normalization; empty file; empty-entry format errors; inline `§`; reserved delimiter rejection |
-| Preservation | Manual headings/content preserved; loads do not rewrite; rejected operations leave original bytes unchanged |
-| Unicode | ASCII, Chinese, emoji, combining sequences; counts use Unicode scalars consistently |
-| Matching | Zero/one/multiple matching entries; two matches inside one entry; literal case-sensitive matching; whole-entry replacement |
+| Paths | `USER.md`, `.localc/user/*.md`, `MEMORY.md`, and `.localc/memory/*.md` isolated per project; no parent/home fallback; flat topic directories only (subdirectories and dotfiles ignored); reject escaping symlinks in `.localc`, `.localc/user`, or `.localc/memory` |
+| Creation | Missing read does not create files or directories; inline append does not create `.localc/user/` or `.localc/memory/`; first topic write (`detail` or `write`) creates only that target's directory; removing the last inline entry leaves an empty file |
+| Format | Multiline inline entries; BOM/CRLF normalization; empty file; empty-entry format errors; inline `§`; reserved delimiter rejection in inline `text`; ordinary Markdown (including `§`) allowed inside `.localc/user/*.md` and `.localc/memory/*.md`; YAML frontmatter `description` set/updated to `text` even when `detail` contains frontmatter |
+| Preservation | Manual content preserved; loads and reads never rewrite files on disk; rejected operations leave original bytes unchanged |
+| Budgets | Character counting (`unicodeScalars.count`: `3,600` for `USER.md`, `3,600` for `MEMORY.md`, allowing strictly shrinking edits when manually over budget; topic `description` capped at `160` characters and frontmatter within `4 KiB`; unbounded topic listings for `.localc/user/` and `.localc/memory/`; no enforced per-file body size limit on topic files) across ASCII, CJK, emoji, and combining sequences |
+| Predictable `detail` | Any non-empty `detail` always creates/updates a `.localc/<target>/<slug>.md` topic file (no byte threshold, no `text — detail` merge); omitted and empty (`""` / whitespace) `detail` behave identically and never delete a topic file; deletion occurs via `remove` only |
+| Slugs | Deterministic `xx-xx-xx.md` slugs from ASCII, CJK/non-Latin, and punctuation-only `text`; truncation at word boundaries (`<= 64` chars); case-insensitive collision suffixing (`-2`, `-3`) per directory; slug stays fixed when `description` or body is later updated |
+| Topic listing | Deterministic filename sort per target (`user` -> `.localc/user/`, `memory` -> `.localc/memory/`); reads YAML frontmatter `description` (like `SkillCatalog`) with filename `<slug>.md` fallback; both directories list all files without truncation and never hide `USER.md`/`MEMORY.md` or block inline writes |
+| FileTools exception | Ordinary `read`/`edit`/`write` allowed on flat `.localc/user/*.md` and `.localc/memory/*.md` via `validateCanModifyProjectFile`; `USER.md`, `MEMORY.md`, `metadata.sqlite3`, `archived/`, subdirectories, dotfiles, non-`.md` files, and all other `.localc/` paths remain write-protected |
+| Inline & topic mutations | Inline `replace` with `detail` promotes entry to `.localc/<target>/<slug>.md` (write file before removing inline line); topic `replace` without `detail` updates frontmatter `description` only and keeps slug/body; `remove` deletes matching inline entry or archives topic file into `.localc/<target>/archived/` (with `-1`, `-2`, `-3` collision suffixes) by exact path, exact filename, or exact current displayed link |
+| Matching | Zero/one/multiple matching inline entries; two matches inside one entry; literal case-sensitive matching; whole-entry replacement for inline entries; topic matching strictly by exact path, exact filename, or exact current displayed link (rejecting description substrings, bare slugs, stale copied links after description edits, and inline+topic overlap) |
 | Actions | Omitted action reads; only append/remove/replace accepted when present; reject null, empty, unsupported action and invalid field combinations |
-| Atomicity | One action either saves completely or leaves original bytes; later call failure does not undo earlier success; no cross-target transaction claims |
-| Capacity | Each saved mutation fits; rejected append leaves bytes unchanged; shorten then append uses two independent calls |
-| Duplicates | Exact append no-op; existing order retained; semantic duplicates receive no automatic rewrite |
-| Errors | Invalid request JSON/types/fields; argument/file byte limits; read/write failures; no success response before commit |
-| Responses | Plaintext success/read/no-op/error across local and remote paths; current contents unescaped; usage matches body; empty and missing targets clear; rejected candidate never shown as saved |
-| Concurrency | Two cooperating writers retain both additions; stale selector fails; writer lock remains stable across replacement |
-| External edits | Observed byte change causes refusal; no claim that non-cooperating races are fully prevented |
+| Atomicity | Atomic replacement per file; inline-to-topic promotion writes topic file before removing inline entry; later call failure does not undo earlier success; no cross-target transaction claims |
+| Capacity | Each saved inline mutation fits 3,600 characters (or strictly shrinks an already over-budget file); rejected append leaves bytes unchanged; topic count never causes inline capacity failures |
+| Duplicates | Exact inline append no-op; existing order retained; semantic duplicates receive no automatic rewrite |
+| Errors | Invalid request JSON/types/fields; argument/file byte limits on top-level files; read/write failures; no success response before commit |
+| Responses | Plaintext success/read/no-op/error across local and remote paths; current contents unescaped; character usage matches inline body; empty and missing targets clear; rejected candidate never shown as saved |
+| Concurrency | Cooperating `memory` writers serialize on `.localc/memory.lock`; stale selector fails; writer lock remains stable across replacement |
+| External edits | Observed byte change causes refusal; manual additions/edits/deletions under `.localc/user/` and `.localc/memory/` appear/disappear cleanly on next load/read |
 
 ### Prompt and lifecycle tests
 
@@ -2156,19 +2706,30 @@ memory-file semantics.
 
 ## 18. Points to revisit in discussion
 
-Project-local USER/MEMORY paths, serialized temporary review, compaction being
-disabled throughout its tool loop, restoration to the pre-review boundary,
-and reuse of existing prefix KV are now the working contract. Review feedback
-is visible under the host's label only while review runs; its internal prompt stays hidden.
-The dedicated tool uses plaintext responses and one optional
-`action`: `append`, `remove`, or `replace`, with omission meaning read.
-These details remain open:
+Project-local `USER.md` + `.localc/user/<slug>.md` and `MEMORY.md` +
+`.localc/memory/<slug>.md` paths, `§`-delimited inline entries in `USER.md` and
+`MEMORY.md` (3,600 characters each), symmetric host-built directory topic
+listings from YAML `description` frontmatter with filename `<slug>.md` fallback
+synthesized into `MemoryContext(user, memory)` (unbounded listings for both
+`.localc/user/` and `.localc/memory/`, independent of the inline 3,600-character
+limits), exact path-bearing topic selectors (exact displayed link, path, or
+filename), predictable `text`/`detail` rules (non-empty `detail` = topic file,
+omitted/empty `detail` = inline or description-only, delete via `remove` only,
+fixed slug at creation), narrow `read`/`edit`/`write` allowance inside `.localc/user/*.md` and
+`.localc/memory/*.md`, review running with `allowedTools: [.memory, .read, .more]`,
+aligned `USER.md`/`MEMORY.md`/topic routing in the review prompt, serialized temporary review, compaction being disabled
+throughout its tool loop, restoration to the pre-review boundary, and reuse of
+existing prefix KV are now the working contract. Review feedback is visible
+under the host's label only while review runs; its internal prompt stays
+hidden. These details remain open:
 
 | Topic | Current proposal | Reason to revisit |
 | --- | --- | --- |
-| Writing memory | Dedicated `memory` tool implemented | Ordinary file tools keep metadata protection |
-| Entry format | `§`-separated text implemented | Evaluate whether the delimiter is convenient for manual edits |
-| Capacity | USER 1,375; MEMORY 2,200 Unicode scalars, provisional | Decide enforcement and evaluate useful size |
+| Writing memory | Dedicated `memory` tool (`text` + optional `detail`) for `USER.md`/`MEMORY.md` and `.localc/<target>/*.md` topic create/rename/remove; ordinary `read`/`edit`/`write` allowed strictly inside `.localc/user/*.md` and `.localc/memory/*.md` | Keeps `.localc/USER.md`, `MEMORY.md`, `metadata.sqlite3`, and other metadata protected while enabling cheap targeted `edit` on topic files |
+| Topic index | Host-built per target from `.localc/user/*.md` and `.localc/memory/*.md` (`SkillCatalog`-style YAML `description` or filename `<slug>.md` fallback), synthesized into `MemoryContext(user, memory)`; no manual links in `USER.md`/`MEMORY.md` | Tradeoff: deterministic filename order rather than hand-curated order, in exchange for zero link drift |
+| Capacity | `USER.md` 3,600 chars inline, `MEMORY.md` 3,600 chars inline (strictly shrinking edits allowed when manually over budget); topic `description` <= 160 chars / frontmatter <= 4 KiB; unbounded topic listings; no enforced per-file body limit | Settled independent budgets; monitor whether topic listings ever need a soft cap or recency ordering |
+| Review tool policy | `allowedTools: [.memory, .read, .more]` (read-only file inspection; all writes through `memory` with `detail` for topic files) | Evaluate extraction quality on DS4 and Qwen with the aligned review prompt |
+| Consolidation / pre-compaction | No separate dream/consolidation pass or pre-compaction flush yet | Consider triggering a consolidation pass if `.localc/user/` or `.localc/memory/` grows past ~20–30 files or adding a pre-compaction review trigger |
 | Review cadence | Persist `turnCountSinceLastReview` on `ProjectThread`; review at ten or more eligible completed user turns | No separate review-state object; scheduling decision placement remains open |
 | Scheduling priority | Ordinary scheduling now; general QoS only if needed later | Most user work would be `userInitiated`; review could be `utility` or `background` |
 | Review UI | Hidden internal prompt; labeled feedback while running, removed at completion | Confirm collapse behavior and tool-detail presentation |
@@ -2179,7 +2740,7 @@ These details remain open:
 | Review capacity | No additional capacity policy when compaction is disabled | Ordinary generator behavior; no temporary-only reserve check or decode cutoff |
 | Review budgets | Ordinary generator behavior, with no added review cap | Any future maintenance limit needs separate discussion and measurement |
 | Normal compaction refresh | Semantic checkpoints on real user tasks only | Review cannot enter that refresh path |
-| Explicit forgetting | Remove saved entries; keep review cancellation ordered with writes | Historical data and permanent exclusion remain separate concerns |
+| Explicit forgetting | Remove inline entries or topic files via `memory(action: "remove", ...)` | Historical data and permanent exclusion remain separate concerns |
 | Custom templates | Qwen requires one memory placeholder; DS4 uses its user-role reminder | Preserve editable initial instructions |
 
 A radix-tree or similar shared-prefix KV manager is future work. Its absence

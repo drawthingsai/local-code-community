@@ -56,6 +56,12 @@ struct LocalAgentCLI: ParsableCommand {
   @Flag(help: "Disable MFA Apple Neural Engine paths while the agent runs.")
   var disableMFAAppleNeuralEngine = false
 
+  @Flag(help: "Inject the project's memory into the turn, as the app does with memory on.")
+  var memory = false
+
+  @Flag(help: "After the turn, run the app's temporary memory review and print its report.")
+  var memoryReview = false
+
   mutating func validate() throws {
     guard (0...131_072).contains(thinkingBudget) else {
       throw ValidationError("--thinking-budget must be between 0 and 131072.")
@@ -310,7 +316,7 @@ struct LocalAgentCLI: ParsableCommand {
     let threadId = Int64.random(in: 1...Int64.max)
     let result = agent.ask(
       catalog.prompt(for: prompt), imagePaths: image.map { AgentCLIOptions.fileURL($0).path },
-      isMemoryEnabled: false, temporary: false,
+      isMemoryEnabled: memory, temporary: false,
       allowedTools: nil, threadId: threadId,
       environment: ProjectEnvironment(
         projectPath: directories.project.path, workspacePath: directories.workspace.path,
@@ -346,6 +352,42 @@ struct LocalAgentCLI: ParsableCommand {
     if limitReached {
       throw ValidationError("The agent reached --maximum-generated-tokens before completing.")
     }
+    guard memoryReview else { return }
+    // Mirrors ChatWorkflow.scheduleMemoryReview; the temporary ask leaves the saved conversation
+    // unchanged.
+    FileHandle.standardError.write(Data("\n[memory review]\n".utf8))
+    let reviewTracer =
+      options.trace
+      ? LocalAgentTrace(
+        agent: agent, project: directories.project.path, workspace: directories.workspace.path)
+      : nil
+    var reviewTokenCounter = LocalAgentTokenCounter()
+    let review = agent.ask(
+      ProjectMemory.reviewPrompt, imagePaths: [], isMemoryEnabled: true, temporary: true,
+      allowedTools: [.memory, .read, .more], threadId: threadId,
+      environment: ProjectEnvironment(
+        projectPath: directories.project.path, workspacePath: directories.workspace.path,
+        webSearchProvider: .disabled)
+    ) { progress, _ in
+      reviewTracer?.consume(progress)
+      reviewTokenCounter.update(progress)
+      return reviewTokenCounter.count >= tokenLimit || interrupt.signalNumber != nil
+        ? .abort : .continue
+    }
+    reviewTracer?.finish()
+    let reviewText = ToolCallParser.removeToolCalls(
+      review.output, toolCallStart: agent.toolCallStart, toolCallEnd: agent.toolCallEnd
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    if let resultJSON = options.resultJSON {
+      var reviewOptions = options
+      reviewOptions.resultJSON =
+        (resultJSON.hasSuffix(".json") ? String(resultJSON.dropLast(5)) : resultJSON)
+        + ".review.json"
+      try reviewOptions.writeResult(
+        LocalAgentReviewOutput(finalText: reviewText, toolCalls: review.toolCallHistory))
+    }
+    print("\n[memory review]\n" + reviewText)
+    if let signal = interrupt.signalNumber { throw ExitCode(128 + signal) }
   }
 }
 
@@ -399,6 +441,11 @@ private struct LocalAgentRunOutput: Encodable {
   var contextWindowTokens: Int
   var prefixTokens: [Int32]
   var prefixEmbedSpans: [EmbedSpan]
+}
+
+private struct LocalAgentReviewOutput: Encodable {
+  var finalText: String
+  var toolCalls: [ToolCall]
 }
 
 private final class LocalAgentTrace {

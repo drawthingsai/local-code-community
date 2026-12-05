@@ -14,28 +14,16 @@ extension MemoryContext {
 
   static func load(projectPath: String?) -> MemoryContext {
     guard projectPath != nil else { return .empty }
-    func load(_ target: ProjectMemory.Target) -> String {
-      do {
-        let file = try ProjectMemory.fileURL(projectPath: projectPath, target: target)
-        let entries = try ProjectMemory.parse(ProjectMemory.read(file) ?? Data())
-        guard let text = MemoryContext.text(entries: entries, target: target) else {
-          throw ProjectMemory.Error.invalidFile(
-            "\(target.relativePath) exceeds its \(target.limit) character budget.")
-        }
-        return text
-      } catch {
-        print("Memory: \(error.localizedDescription)")
-        return "(unavailable; inspect this target with the memory tool)"
-      }
-    }
-    return MemoryContext(user: load(.user), memory: load(.memory))
+    return MemoryContext(
+      user: ProjectMemory.loadRenderedTarget(projectPath: projectPath, target: .user),
+      memory: ProjectMemory.loadRenderedTarget(projectPath: projectPath, target: .memory))
   }
 
-  /// Renders one target as `load` does; nil when it exceeds the target's budget.
-  static func text(entries: [String], target: ProjectMemory.Target) -> String? {
-    let text = entries.joined(separator: "\n§\n")
-    guard text.unicodeScalars.count <= target.limit else { return nil }
-    return text.isEmpty ? "(empty)" : text
+  /// Renders one target as `load` does; nil when inline entries exceed the target's budget.
+  static func text(
+    entries: [String], topics: [ProjectMemory.TopicEntry] = [], target: ProjectMemory.Target
+  ) -> String? {
+    ProjectMemory.synthesizedText(entries: entries, topics: topics, target: target)
   }
 
   /// Returns a snapshot for a retained observation or an accounted-for review write.
@@ -82,29 +70,33 @@ extension MemoryContext {
     }
   }
 
-  // Keep memory behavior and saved notes in one section. Qwen Code similarly combines its memory
-  // protocol and indexes; we include our two bounded files in full instead of adding an index:
-  // https://github.com/QwenLM/qwen-code/blob/70cf3633950b90c0ddc82b9fa4ee8791d2c373e3/packages/core/src/memory/prompt.ts#L512-L539
-  // USER/MEMORY descriptions follow the Hermes target distinction cited beside reviewPrompt.
-  // Both files remain project-local. Declarative, scoped notes and exclusions live here; the
+  // Keep memory behavior and saved notes in one section. Each target synthesizes its bounded
+  // inline file (USER.md / MEMORY.md) with host-discovered topic links from .localc/user/*.md
+  // and .localc/memory/*.md into the existing MemoryContext(user, memory) fields.
+  // Both targets remain project-local. Declarative, scoped notes and exclusions live here; the
   // review asks what to notice, and the schema describes editing mechanics. Markdown headings
   // need no memory-specific XML delimiter: emitSections disables special tokens, and DS4's
   // existing ProjectContext reminder handles its own delimiter. This frozen section follows
   // project context in DS4's first-user reminder and project instructions in Qwen's system body.
-  // Source comparison and placement rationale: Apps/LocalCode/DDDoc/MemoryPromptStudy.md, sections 3 and 6.
+  // Source comparison and placement rationale: Apps/LocalCode/DDDoc/ProjectMemory.md, section 7.
   func renderedContext() -> String {
     guard !isEmpty else { return "" }
     return """
       ## Memory
 
       Memory persists across conversations in this project only.
-      USER.md describes the user: their background, preferences, and how they like to work.
-      MEMORY.md holds notes for future sessions: the project's environment, conventions, and tool quirks.
+      USER.md and .localc/user/ describe the user: their background, preferences, work style, and standing expectations about how you should collaborate.
+      MEMORY.md and .localc/memory/ hold notes for future sessions: durable project and environment facts, conventions, tool quirks, and constraints.
 
       Use the memory tool when asked to remember or forget, and when a clearly useful
       durable observation would help future work. Read the current target before
-      editing it. Write compact factual entries, preserving their scope and any
-      reason needed to apply them correctly. Avoid duplicates, task progress, TODOs,
+      editing it. Keep short one-sentence facts inline in USER.md or MEMORY.md. For
+      multi-sentence notes or corrections that need rationale (such as Why: and How
+      to apply:), pass detail on the memory tool to save a topic file under
+      .localc/user/ or .localc/memory/. Topic files are listed automatically below as
+      [<description>](.localc/<target>/<slug>.md) (do not add links to USER.md or
+      MEMORY.md); use ordinary read and edit on those paths to inspect or update them.
+      Avoid duplicates, task progress, TODOs,
       logs, secrets, and facts already covered by project instructions or easily
       recovered from current code. Keep procedures in the existing skill workflow.
 
@@ -114,12 +106,12 @@ extension MemoryContext {
       If the user asks to ignore memory, do not use these notes.
 
       The snapshot below stays fixed during this conversation until a context rebuild.
-      A memory read returns the current file; successful writes do not change this snapshot.
+      A memory read returns the current file and topic list; successful writes do not change this snapshot.
 
-      ### USER.md — .localc/USER.md (\(ProjectMemory.Target.user.limit) character limit)
+      ### USER.md — .localc/USER.md (\(ProjectMemory.Target.user.limit) character inline limit) + \(ProjectMemory.Target.user.topicDirectoryRelativePath)/
       \(user ?? "")
 
-      ### MEMORY.md — .localc/MEMORY.md (\(ProjectMemory.Target.memory.limit) character limit)
+      ### MEMORY.md — .localc/MEMORY.md (\(ProjectMemory.Target.memory.limit) character inline limit) + \(ProjectMemory.Target.memory.topicDirectoryRelativePath)/
       \(memory ?? "")
       """
   }

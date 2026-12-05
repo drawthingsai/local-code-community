@@ -37,6 +37,17 @@ private func validateCanModifyProjectFile(
   let workspacePath = localPathResolver.workspaceURL.path
   let path = url.standardizedFileURL.resolvingSymlinksInPath().path
   guard path == workspacePath || path.hasPrefix(workspacePath + "/") else { return }
+  let projectPath = localPathResolver.projectURL.path
+  if path.hasPrefix(projectPath + "/") {
+    let projectRelative = String(path.dropFirst(projectPath.count + 1)).split(separator: "/")
+    if projectRelative.count == 3, projectRelative[0] == ".localc",
+      projectRelative[1] == "memory" || projectRelative[1] == "user",
+      !projectRelative[2].hasPrefix("."), projectRelative[2].hasSuffix(".md"),
+      projectRelative[2].count > 3
+    {
+      return
+    }
+  }
   let relativePath = path == workspacePath ? "" : String(path.dropFirst(workspacePath.count + 1))
   guard !relativePath.split(separator: "/").contains(".localc") else {
     throw FileToolError.cannotModifyProjectMetadata

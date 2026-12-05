@@ -585,6 +585,7 @@ swift_test(
     deps = [
         "//Libraries/Localization",
         "//Libraries/ProjectHistoryManager",
+        "@Yams",
     ],
 )
 
@@ -594,7 +595,10 @@ swift_test(
         "Sources/Agent/ProjectMemory.swift",
         "Sources/Settings/TemplateZoo.swift",
     ] + glob(["Tests/TemplateZooTests/**/*.swift"]),
-    deps = ["//Vendors/ZIPFoundation"],
+    deps = [
+        "//Vendors/ZIPFoundation",
+        "@Yams",
+    ],
 )
 
 swift_test(
@@ -630,6 +634,7 @@ swift_test(
         "//Libraries/BinaryResources",
         "//Libraries/ProjectHistoryManager",
         "//Libraries/Tokenizer",
+        "@Yams",
     ],
 )
 
@@ -906,13 +911,18 @@ swift_test(
         "Sources/LocalPathResolver.swift",
         "Sources/Resources.swift",
     ] + glob(["Tests/FileToolsTests/**/*.swift"]),
+    discover_tests = False,
     deps = [
         "//Libraries/BashToolContext",
         "//Libraries/Localization",
         "//Libraries/PDFTextExtractor",
         "//Libraries/SwiftLLM",
+        "//Vendors/NodeJS:NodeMobile",
+        "//Vendors/PythonIOS:PythonRuntime",
         "//Vendors/Ripgrep:api",
         "//Vendors/Ripgrep:search",
+        "//Vendors/ios_system",
+        "@build_bazel_rules_swift//tools/test_observer",
     ],
 )
 

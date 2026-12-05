@@ -10,7 +10,7 @@ from encoding_glm5_3 import encode
 
 root = Path(__file__).resolve().parents[2]
 source = (root / 'Sources/Agent/SystemPrompt.swift').read_text()
-prompt = source.split('let systemPromptForGLM5_3 = """\n')[1].rsplit('  """', 1)[0]
+prompt = source.split('let systemPromptForGLM5_3 = """\n')[1].split('\n  """', 1)[0]
 prompt = '\n'.join(line[2:] if line.startswith('  ') else line for line in prompt.splitlines())
 prompt = prompt.replace('{{REASONING_EFFORT}}', 'High').replace('{{SKILLS_INSTRUCTIONS}}', '')
 system = prompt.split('<|system|>')[-1].replace('{{ENVIRONMENT_INSTRUCTIONS}}', '')

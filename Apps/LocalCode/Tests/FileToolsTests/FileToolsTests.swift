@@ -300,6 +300,88 @@ struct FileToolsTests {
     #expect(result.contains("OCR or visual inspection"))
   }
 
+  @Test func memoryTopicsAllowanceAndProtectedMetadata() async throws {
+    let fixture = try Fixture()
+    for topicPath in [".localc/memory/build-notes.md", ".localc/user/style.md"] {
+      let write = WriteTool(
+        path: topicPath,
+        content: "---\ndescription: Note\n---\n\nLine 1\nLine 2\n",
+        projectPath: fixture.rootURL.path, workspacePath: fixture.rootURL.path)
+      #expect(await response { write.invoke(completion: $0) }.hasPrefix("Wrote "))
+    }
+
+    // Overwriting and editing existing topic files succeed cleanly.
+    let overwrite = WriteTool(
+      path: ".localc/memory/build-notes.md",
+      content: "Plain body without frontmatter.\n",
+      projectPath: fixture.rootURL.path, workspacePath: fixture.rootURL.path)
+    #expect(await response { overwrite.invoke(completion: $0) }.hasPrefix("Wrote "))
+    let edit = EditTool(
+      path: ".localc/memory/build-notes.md", line: nil, tag: nil, lines: nil,
+      old: "without frontmatter", new: "updated",
+      projectPath: fixture.rootURL.path, workspacePath: fixture.rootURL.path)
+    #expect(await invoke(edit).hasPrefix("Edited "))
+
+    // Protected .localc paths remain write-protected (including archived subdirectories).
+    for blockedPath in [
+      ".localc/USER.md",
+      ".localc/MEMORY.md",
+      ".localc/metadata.sqlite3",
+      ".localc/memory.lock",
+      ".localc/memory/archived/old.md",
+      ".localc/user/archived/old.md",
+      ".localc/memory/sub/nested.md",
+      ".localc/memory/.hidden.md",
+      ".localc/memory/notes.txt",
+      ".localc/user/sub/nested.md",
+    ] {
+      let write = WriteTool(
+        path: blockedPath, content: "nope\n",
+        projectPath: fixture.rootURL.path, workspacePath: fixture.rootURL.path)
+      #expect(
+        await response { write.invoke(completion: $0) }.contains("Cannot modify project metadata"))
+    }
+
+    // Subfolder project inside workspace: topic writes measure from projectURL, not workspaceURL.
+    let subprojectURL = fixture.rootURL.appendingPathComponent("subproject", isDirectory: true)
+    let siblingURL = fixture.rootURL.appendingPathComponent("sibling", isDirectory: true)
+    try FileManager.default.createDirectory(at: subprojectURL, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: siblingURL, withIntermediateDirectories: true)
+    for topicPath in [".localc/memory/sub-notes.md", ".localc/user/sub-style.md"] {
+      let write = WriteTool(
+        path: topicPath, content: "Subproject note\n",
+        projectPath: subprojectURL.path, workspacePath: fixture.rootURL.path)
+      #expect(await response { write.invoke(completion: $0) }.hasPrefix("Wrote "))
+    }
+    let subEdit = EditTool(
+      path: ".localc/memory/sub-notes.md", line: nil, tag: nil, lines: nil,
+      old: "Subproject note", new: "Updated subproject note",
+      projectPath: subprojectURL.path, workspacePath: fixture.rootURL.path)
+    #expect(await invoke(subEdit).hasPrefix("Edited "))
+
+    // Subfolder project cannot write root project's or sibling project's topic files.
+    for crossProjectPath in [
+      "~/.localc/memory/root-escape.md",
+      "~/.localc/user/root-escape.md",
+      "~/sibling/.localc/memory/sibling-escape.md",
+      ".localc/MEMORY.md",
+      ".localc/memory/archived/old.md",
+    ] {
+      let write = WriteTool(
+        path: crossProjectPath, content: "nope\n",
+        projectPath: subprojectURL.path, workspacePath: fixture.rootURL.path)
+      #expect(
+        await response { write.invoke(completion: $0) }.contains("Cannot modify project metadata"))
+    }
+    // Root project cannot write a subfolder project's topic files either.
+    let rootToSubWrite = WriteTool(
+      path: "subproject/.localc/memory/sub-notes.md", content: "nope\n",
+      projectPath: fixture.rootURL.path, workspacePath: fixture.rootURL.path)
+    #expect(
+      await response { rootToSubWrite.invoke(completion: $0) }.contains(
+        "Cannot modify project metadata"))
+  }
+
   private func writePDF(to url: URL, text: String = "Alpha", password: String? = nil) throws {
     let consumer = try #require(CGDataConsumer(url: url as CFURL))
     var bounds = CGRect(x: 0, y: 0, width: 400, height: 400)

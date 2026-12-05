@@ -3891,7 +3891,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
     scheduler.ask(
       codeAgent, threadId: threadId, ProjectMemory.reviewPrompt,
       isMemoryEnabled: true,
-      temporary: true, allowedTools: [.memory], projectPath: projectPath,
+      temporary: true, allowedTools: [.memory, .read, .more], projectPath: projectPath,
       projectWorkspace: projectWorkspace, workspacePath: workspacePath, webSearchProvider: .disabled
     ) { [weak self, weak scheduler] progress, _ in
       let bashUserInteraction = codeAgent.bashUserInteraction
