@@ -77,6 +77,7 @@ final class AgentScheduler {
     let temporary: Bool
     let allowedTools: Set<ToolsRegistry.Tool>?
     let environment: any CodeAgentEnvironment
+    let changedFilesScanner: ChangedFilesScanner?
     let progress: (CodeAgentProgress, CodeAgentStatistics) -> Void
     let completion: (CodeAgentResult, CompletionReason) -> Void
     var resultAtStop: CodeAgentResult?
@@ -156,7 +157,7 @@ final class AgentScheduler {
     imagePaths: [String] = [], isMemoryEnabled: Bool,
     temporary: Bool = false, allowedTools: Set<ToolsRegistry.Tool>? = nil,
     projectPath: String, projectWorkspace: SQLiteWorkspace, workspacePath: String?,
-    webSearchProvider: WebSearchProvider,
+    webSearchProvider: WebSearchProvider, changedFilesScanner: ChangedFilesScanner? = nil,
     progress: @escaping (CodeAgentProgress, CodeAgentStatistics) -> Void,
     completion: @escaping (CodeAgentResult, CompletionReason) -> Void
   ) {
@@ -170,13 +171,13 @@ final class AgentScheduler {
       environment: ProjectEnvironment(
         projectPath: projectPath, workspacePath: workspacePath,
         webSearchProvider: webSearchProvider),
-      progress: progress, completion: completion)
+      changedFilesScanner: changedFilesScanner, progress: progress, completion: completion)
   }
 
   /// The agent's suspended turn goes on in the environment it was asked in.
   func resume(
     _ codeAgent: any CodeAgent, threadId: Int64, projectPath: String,
-    projectWorkspace: SQLiteWorkspace,
+    projectWorkspace: SQLiteWorkspace, changedFilesScanner: ChangedFilesScanner? = nil,
     progress: @escaping (CodeAgentProgress, CodeAgentStatistics) -> Void,
     completion: @escaping (CodeAgentResult, CompletionReason) -> Void
   ) {
@@ -184,7 +185,7 @@ final class AgentScheduler {
     submit(
       codeAgent, threadId: threadId, prompt: nil, projectPath: projectPath,
       projectWorkspace: projectWorkspace, environment: ProjectEnvironment(projectPath: projectPath),
-      progress: progress, completion: completion)
+      changedFilesScanner: changedFilesScanner, progress: progress, completion: completion)
   }
 
   /// A turn for an agent that belongs to no project and is never the foreground. It shares the
@@ -218,7 +219,7 @@ final class AgentScheduler {
     isMemoryEnabled: Bool = false,
     temporary: Bool = false, allowedTools: Set<ToolsRegistry.Tool>? = nil,
     projectPath: String?, projectWorkspace: SQLiteWorkspace?,
-    environment: any CodeAgentEnvironment,
+    environment: any CodeAgentEnvironment, changedFilesScanner: ChangedFilesScanner? = nil,
     progress: @escaping (CodeAgentProgress, CodeAgentStatistics) -> Void,
     completion: @escaping (CodeAgentResult, CompletionReason) -> Void
   ) {
@@ -272,7 +273,7 @@ final class AgentScheduler {
           prompt: prompt, imagePaths: imagePaths, isMemoryEnabled: isMemoryEnabled,
           temporary: temporary,
           allowedTools: allowedTools, environment: environment,
-          progress: progress, completion: completion)))
+          changedFilesScanner: changedFilesScanner, progress: progress, completion: completion)))
     notifyActiveThreadsDidChangeWhileLocked()
     publishActivityWhileLocked()
     os_unfair_lock_unlock(&lock)
@@ -672,6 +673,9 @@ final class AgentScheduler {
         _ = hibernate(entry)
       }
     } else {
+      // Before the turn stops being active, so the reply that lists its files is saved before
+      // anything sees the thread idle.
+      turn.changedFilesScanner?.finish()
       entry.turn = nil
       entry.shouldHibernate = false
       entry.hasSuspendedTurn = false

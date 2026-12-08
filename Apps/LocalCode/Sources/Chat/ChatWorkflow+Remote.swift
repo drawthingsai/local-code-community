@@ -471,6 +471,7 @@ extension ChatWorkflow {
     }
     if accessed { projectURL.stopAccessingSecurityScopedResource() }
 
+    let changedFilesScanner = ChangedFilesScanner(projectURL: projectURL)
     let bashUserInteraction = BashUserInteraction()
     let startTime = CACurrentMediaTime()
     viewController.appendUser(
@@ -500,6 +501,7 @@ extension ChatWorkflow {
       remoteChatProvider.send(
         prompt, images: images,
         in: conversationID, bashUserInteraction: bashUserInteraction,
+        changedFilesScanner: changedFilesScanner,
         progress: { [weak self] progress in
           guard let self,
             self.isSelected(remoteChatProvider, conversation: conversationID)
@@ -509,6 +511,7 @@ extension ChatWorkflow {
         },
         completion: { [weak self] result, historyResult, wasCancelled in
           guard let self else { return }
+          let changedFiles = changedFilesScanner.changedFiles
           if remoteChatProvider.provider == .localCode {
             self.settingsWorkflow.refreshAccountBalance()
             if case .failure(let error) = result,
@@ -553,6 +556,7 @@ extension ChatWorkflow {
               threadId: threadId, logTokens: [], tokens: [], toolCalls: [],
               plaintext: text, logPlaintext: historyEntry?.plaintext,
               duration: duration, compacted: historyEntry?.compacted ?? false,
+              changedFiles: changedFiles.paths, changedFileCount: changedFiles.count,
               lastMessage: response) != nil
           else {
             if self.isSelected(remoteChatProvider, conversation: conversationID) {
@@ -571,7 +575,8 @@ extension ChatWorkflow {
           }
           if self.isSelected(remoteChatProvider, conversation: conversationID) {
             viewController.setLastMessage(
-              text, duration: duration, isTransient: false, mode: .none)
+              text, thinking: "", output: "", datetime: nil, duration: duration,
+              changedFiles: changedFiles, isTransient: false, mode: .none)
             // A message that failed goes back to the input to send again, unless something new
             // was typed there meanwhile. Its attachments are already in the project.
             if case .failure = result, !wasCancelled,
@@ -812,7 +817,7 @@ extension ChatWorkflow {
     // Like local models, show the latest reasoning until the answer text or a tool call starts.
     viewController.setLastMessage(
       text, thinking: currentTools.isEmpty ? Self.chainOfThoughtExcerpt(progress.thinking) : "",
-      output: "", datetime: nil, duration: 0, isTransient: true,
+      output: "", datetime: nil, duration: 0, changedFiles: ChangedFiles(), isTransient: true,
       mode: currentTools.isEmpty
         ? .thinking(
           (progress.thinking + progress.text).utf8.count, startTime: startTime,

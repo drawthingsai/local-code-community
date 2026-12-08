@@ -181,7 +181,8 @@ public final class ProjectHistoryManager {
     toolCalls: [ToolCall], plaintext: String? = nil,
     logPlaintext: String? = nil, duration: TimeInterval = 0, compacted: Bool,
     incrementTurnCountSinceLastReview: Bool = false, memoryContext: MemoryContext? = nil,
-    systemSeenMemoryContext: MemoryContext? = nil, lastMessage: String? = nil
+    systemSeenMemoryContext: MemoryContext? = nil, changedFiles: [String] = [],
+    changedFileCount: Int = 0, lastMessage: String? = nil
   ) -> ProjectHistoryNode? {
     dispatchPrecondition(condition: .onQueue(.main))
     return append(
@@ -191,7 +192,7 @@ public final class ProjectHistoryManager {
       logPlaintext: logPlaintext, compacted: compacted, duration: duration,
       incrementTurnCountSinceLastReview: incrementTurnCountSinceLastReview,
       memoryContext: memoryContext, systemSeenMemoryContext: systemSeenMemoryContext,
-      lastMessage: lastMessage)
+      changedFiles: changedFiles, changedFileCount: changedFileCount, lastMessage: lastMessage)
   }
 
   /// Append review metadata without changing the visible conversation or its recency.
@@ -359,6 +360,8 @@ public final class ProjectHistoryManager {
       nodeChangeRequest.compacted = false
       nodeChangeRequest.duration = 0
       nodeChangeRequest.imagePaths = imagePaths
+      nodeChangeRequest.changedFiles = []
+      nodeChangeRequest.changedFileCount = 0
       transactionContext.try(submit: threadChangeRequest)
       transactionContext.try(submit: nodeChangeRequest)
     } completionHandler: { [weak self] _ in
@@ -426,6 +429,9 @@ public final class ProjectHistoryManager {
     let movedNodes = nodes.map { node -> ProjectHistoryNode in
       var builder = ProjectHistoryNodeBuilder(from: node)
       builder.threadId = newId
+      // The files a reply changed are in the project it ran in, not in this one.
+      builder.changedFiles = []
+      builder.changedFileCount = 0
       return builder.build()
     }
     let movedQueuedItems = queuedItems.map { queuedItem -> ProjectQueuedItem in
@@ -600,7 +606,7 @@ public final class ProjectHistoryManager {
     plaintext: String?, logPlaintext: String?, compacted: Bool, duration: TimeInterval = 0,
     incrementTurnCountSinceLastReview: Bool = false, memoryContext: MemoryContext? = nil,
     systemSeenMemoryContext: MemoryContext? = nil, imagePaths: [String] = [],
-    lastMessage: String? = nil
+    changedFiles: [String] = [], changedFileCount: Int = 0, lastMessage: String? = nil
   ) -> ProjectHistoryNode? {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let thread = thread(id: threadId) else { return nil }
@@ -610,7 +616,8 @@ public final class ProjectHistoryManager {
       tokens: tokens, toolCalls: toolCalls, textEdits: textEdits, textLineage: textLineage,
       plaintext: plaintext, logPlaintext: logPlaintext, compacted: compacted,
       duration: duration, embedSpans: embedSpans, memoryContext: memoryContext,
-      systemSeenMemoryContext: systemSeenMemoryContext, imagePaths: imagePaths)
+      systemSeenMemoryContext: systemSeenMemoryContext, imagePaths: imagePaths,
+      changedFiles: changedFiles, changedFileCount: Int32(changedFileCount))
     var threadBuilder = ProjectThreadBuilder(from: thread)
     if role != .memory {
       threadBuilder.updatedAt = datetime

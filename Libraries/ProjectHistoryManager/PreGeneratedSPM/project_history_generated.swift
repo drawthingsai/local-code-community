@@ -398,6 +398,8 @@ public struct zzz_DflatGen_ProjectHistoryNode: FlatBufferObject, Verifiable {
     case memoryContext = 30
     case systemSeenMemoryContext = 32
     case imagePaths = 34
+    case changedFiles = 36
+    case changedFileCount = 38
     var v: Int32 { Int32(self.rawValue) }
     var p: VOffset { self.rawValue }
   }
@@ -527,8 +529,24 @@ public struct zzz_DflatGen_ProjectHistoryNode: FlatBufferObject, Verifiable {
     let o = _accessor.offset(VTOFFSET.imagePaths.v)
     return o == 0 ? nil : _accessor.directString(at: _accessor.vector(at: o) + index * 4)
   }
+  public var hasChangedFiles: Bool {
+    let o = _accessor.offset(VTOFFSET.changedFiles.v)
+    return o == 0 ? false : true
+  }
+  public var changedFilesCount: Int32 {
+    let o = _accessor.offset(VTOFFSET.changedFiles.v)
+    return o == 0 ? 0 : _accessor.vector(count: o)
+  }
+  public func changedFiles(at index: Int32) -> String? {
+    let o = _accessor.offset(VTOFFSET.changedFiles.v)
+    return o == 0 ? nil : _accessor.directString(at: _accessor.vector(at: o) + index * 4)
+  }
+  public var changedFileCount: Int32 {
+    let o = _accessor.offset(VTOFFSET.changedFileCount.v)
+    return o == 0 ? 0 : _accessor.readBuffer(of: Int32.self, at: o)
+  }
   public static func startProjectHistoryNode(_ fbb: inout FlatBufferBuilder) -> UOffset {
-    fbb.startTable(with: 16)
+    fbb.startTable(with: 18)
   }
   public static func add(threadId: Int64, _ fbb: inout FlatBufferBuilder) {
     fbb.add(element: threadId, def: 0, at: VTOFFSET.threadId.p)
@@ -580,6 +598,12 @@ public struct zzz_DflatGen_ProjectHistoryNode: FlatBufferObject, Verifiable {
   public static func addVectorOf(imagePaths: Offset, _ fbb: inout FlatBufferBuilder) {
     fbb.add(offset: imagePaths, at: VTOFFSET.imagePaths.p)
   }
+  public static func addVectorOf(changedFiles: Offset, _ fbb: inout FlatBufferBuilder) {
+    fbb.add(offset: changedFiles, at: VTOFFSET.changedFiles.p)
+  }
+  public static func add(changedFileCount: Int32, _ fbb: inout FlatBufferBuilder) {
+    fbb.add(element: changedFileCount, def: 0, at: VTOFFSET.changedFileCount.p)
+  }
   public static func endProjectHistoryNode(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset
   {
     let end = Offset(offset: fbb.endTable(at: start))
@@ -602,7 +626,9 @@ public struct zzz_DflatGen_ProjectHistoryNode: FlatBufferObject, Verifiable {
     embedSpansVectorOffset embedSpans: Offset = Offset(),
     memoryContextOffset memoryContext: Offset = Offset(),
     systemSeenMemoryContextOffset systemSeenMemoryContext: Offset = Offset(),
-    imagePathsVectorOffset imagePaths: Offset = Offset()
+    imagePathsVectorOffset imagePaths: Offset = Offset(),
+    changedFilesVectorOffset changedFiles: Offset = Offset(),
+    changedFileCount: Int32 = 0
   ) -> Offset {
     let __start = zzz_DflatGen_ProjectHistoryNode.startProjectHistoryNode(&fbb)
     zzz_DflatGen_ProjectHistoryNode.add(threadId: threadId, &fbb)
@@ -621,6 +647,8 @@ public struct zzz_DflatGen_ProjectHistoryNode: FlatBufferObject, Verifiable {
     zzz_DflatGen_ProjectHistoryNode.add(memoryContext: memoryContext, &fbb)
     zzz_DflatGen_ProjectHistoryNode.add(systemSeenMemoryContext: systemSeenMemoryContext, &fbb)
     zzz_DflatGen_ProjectHistoryNode.addVectorOf(imagePaths: imagePaths, &fbb)
+    zzz_DflatGen_ProjectHistoryNode.addVectorOf(changedFiles: changedFiles, &fbb)
+    zzz_DflatGen_ProjectHistoryNode.add(changedFileCount: changedFileCount, &fbb)
     return zzz_DflatGen_ProjectHistoryNode.endProjectHistoryNode(&fbb, start: __start)
   }
 
@@ -670,6 +698,12 @@ public struct zzz_DflatGen_ProjectHistoryNode: FlatBufferObject, Verifiable {
     try _v.visit(
       field: VTOFFSET.imagePaths.p, fieldName: "imagePaths", required: false,
       type: ForwardOffset<Vector<ForwardOffset<String>, String>>.self)
+    try _v.visit(
+      field: VTOFFSET.changedFiles.p, fieldName: "changedFiles", required: false,
+      type: ForwardOffset<Vector<ForwardOffset<String>, String>>.self)
+    try _v.visit(
+      field: VTOFFSET.changedFileCount.p, fieldName: "changedFileCount", required: false,
+      type: Int32.self)
     _v.finish()
   }
 }

@@ -55,6 +55,10 @@ table ProjectHistoryNode {
   system_seen_memory_context: MemoryContext;
   // Images sent with a user message, as paths relative to the project folder.
   image_paths: [string];
+  // The files an assistant reply created or modified most recently, most recent first, as paths
+  // relative to the project folder, and how many it created or modified in all.
+  changed_files: [string];
+  changed_file_count: int;
 }
 
 root_type ProjectHistoryNode;

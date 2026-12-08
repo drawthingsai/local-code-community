@@ -2250,7 +2250,10 @@ final class ChatWorkflow: Workflow {
           datetime: datetime)
       case .assistant:
         if let plaintext = node.plaintext {
-          return .assistant(plaintext, datetime: datetime, duration: node.duration)
+          return .assistant(
+            plaintext, datetime: datetime, duration: node.duration,
+            changedFiles: ChangedFiles(
+              paths: node.changedFiles, count: Int(node.changedFileCount)))
         }
         let response = safeTokenizer.decode(
           node.tokens, specialTokens: toolCallSpecialTokens)
@@ -2272,7 +2275,8 @@ final class ChatWorkflow: Workflow {
             toolCallContext,
             response.trimmingCharacters(in: .whitespacesAndNewlines),
           ].filter { !$0.isEmpty }.joined(separator: "\n---\n"), datetime: datetime,
-          duration: node.duration)
+          duration: node.duration,
+          changedFiles: ChangedFiles(paths: node.changedFiles, count: Int(node.changedFileCount)))
       }
     }
   }
@@ -2870,6 +2874,17 @@ extension ChatWorkflow: ChatViewControllableDelegate {
     viewController.present(FilePreviewController(url: url, sourceView: view), animated: true)
   }
 
+  func chatViewControllerDidRequestProjectFolder(_ viewController: UIViewController) {
+    guard let projectURL else { return }
+    let didStartAccessing = projectURL.startAccessingSecurityScopedResource()
+    UIApplication.shared.open(ExternalURLPolicy.revealURL(forFolder: projectURL), options: [:]) {
+      _ in
+      if didStartAccessing {
+        projectURL.stopAccessingSecurityScopedResource()
+      }
+    }
+  }
+
   func chatViewControllerDidRequestNewProject(_ viewController: UIViewController) {
     handleKeyboardShortcut(.newProject)
   }
@@ -3242,11 +3257,17 @@ extension ChatWorkflow: ChatInputControllerDelegate {
     updatePartialResult(
       suspendedResult, startTime: startTime, bashUserInteraction: codeAgent.bashUserInteraction,
       statistics: codeAgent.statistics, codeAgent: codeAgent)
+    // The reply lists what its round changed before the pause too, from the message it answers.
+    let userDatetime = projectHistoryManager.history(threadId: thread.id).last {
+      $0.role == .user
+    }?.datetime
     scheduleLocalTurn(
       codeAgent: codeAgent, safeTokenizer: textGenerator.safeTokenizer, prompt: nil,
       threadId: thread.id,
       projectURL: projectURL, projectWorkspace: projectWorkspace,
-      projectHistoryManager: projectHistoryManager, startTime: startTime)
+      projectHistoryManager: projectHistoryManager, startTime: startTime,
+      changedFilesSince: userDatetime.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+        ?? Date())
   }
 
   /// A steer that stopped the turn before any output resends the stopped message, with the images
@@ -3597,7 +3618,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
       codeAgent: codeAgent, safeTokenizer: textGenerator.safeTokenizer, prompt: agentPrompt,
       imagePaths: imagePaths, threadId: threadId,
       projectURL: projectURL, projectWorkspace: projectWorkspace,
-      projectHistoryManager: projectHistoryManager, startTime: startTime)
+      projectHistoryManager: projectHistoryManager, startTime: startTime, changedFilesSince: Date())
     return true
   }
 
@@ -3605,10 +3626,13 @@ extension ChatWorkflow: ChatInputControllerDelegate {
     codeAgent: any CodeAgent, safeTokenizer: TiktokenTokenizer, prompt: String?,
     imagePaths: [String] = [], threadId: Int64,
     projectURL: URL, projectWorkspace: SQLiteWorkspace,
-    projectHistoryManager: ProjectHistoryManager, startTime: CFTimeInterval
+    projectHistoryManager: ProjectHistoryManager, startTime: CFTimeInterval,
+    changedFilesSince: Date
   ) {
     dispatchPrecondition(condition: .onQueue(.main))
     threadNotifications.requestAuthorizationIfNeeded()
+    let changedFilesScanner = ChangedFilesScanner(
+      projectURL: projectURL, since: changedFilesSince)
     let scheduler = agentScheduler
     let projectPath = projectURL.path
     let workspacePath = settingsWorkflow.workspaceFolderURL.path
@@ -3701,6 +3725,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
       let duration =
         CACurrentMediaTime() - startTime
         - codeAgent.bashUserInteraction.userInteractionInterval(since: startTime)
+      let changedFiles = changedFilesScanner.changedFiles
       DispatchQueue.main.async {
         guard let self, let scheduler else { return }
         defer { self.openPendingNotificationThread() }
@@ -3720,7 +3745,9 @@ extension ChatWorkflow: ChatInputControllerDelegate {
             }, duration: duration, compacted: result.compacted,
             incrementTurnCountSinceLastReview: reason == .finished,
             memoryContext: result.memoryContext,
-            systemSeenMemoryContext: result.systemSeenMemoryContext, lastMessage: response)
+            systemSeenMemoryContext: result.systemSeenMemoryContext,
+            changedFiles: changedFiles.paths, changedFileCount: changedFiles.count,
+            lastMessage: response)
         else {
           if projectHistoryManager.setThreadHasIncompleteResponse(
             id: threadId, hasIncompleteResponse: false)
@@ -3747,7 +3774,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
           self.viewController.setLastMessage(
             displayText, thinking: "", output: "",
             datetime: Date(timeIntervalSince1970: Double(node.datetime) / 1_000),
-            duration: duration, isTransient: false, mode: .none)
+            duration: duration, changedFiles: changedFiles, isTransient: false, mode: .none)
           self.settingsWorkflow.setPrefillTokensPerSecond(
             statistics.prefillTokensPerSecond,
             tokenGeneratedPerSecond: statistics.tokenGeneratedPerSecond)
@@ -3823,11 +3850,13 @@ extension ChatWorkflow: ChatInputControllerDelegate {
           ? nil : Set(ToolsRegistry.Tool.allCases.filter { $0 != .memory }),
         projectPath: projectPath,
         projectWorkspace: projectWorkspace, workspacePath: workspacePath,
-        webSearchProvider: webSearchProvider, progress: progress, completion: completion)
+        webSearchProvider: webSearchProvider, changedFilesScanner: changedFilesScanner,
+        progress: progress, completion: completion)
     } else {
       scheduler.resume(
         codeAgent, threadId: threadId, projectPath: projectPath,
-        projectWorkspace: projectWorkspace, progress: progress, completion: completion)
+        projectWorkspace: projectWorkspace, changedFilesScanner: changedFilesScanner,
+        progress: progress, completion: completion)
     }
     if projectHistoryManager.setThreadHasIncompleteResponse(
       id: threadId, hasIncompleteResponse: true)
@@ -4104,7 +4133,8 @@ extension ChatWorkflow: ChatInputControllerDelegate {
       codeAgent: codeAgent, safeTokenizer: safeTokenizer, prompt: catalog.prompt(for: prompt),
       imagePaths: imagePaths, threadId: threadId,
       projectURL: projectURL, projectWorkspace: projectWorkspace,
-      projectHistoryManager: projectHistoryManager, startTime: CACurrentMediaTime())
+      projectHistoryManager: projectHistoryManager, startTime: CACurrentMediaTime(),
+      changedFilesSince: Date())
     return true
   }
 
@@ -4145,8 +4175,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
       }.joined(separator: "\n")
       viewController.setLastMessage(
         toolCallContext, thinking: Self.chainOfThoughtExcerpt(thinkText), output: "", datetime: nil,
-        duration: 0,
-        isTransient: true,
+        duration: 0, changedFiles: ChangedFiles(), isTransient: true,
         mode: .thinking(tokens, startTime: startTime, bashUserInteraction: bashUserInteraction))
     } else {
       let response = ToolCallParser.removeToolCalls(
@@ -4175,7 +4204,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
         viewController.setLastMessage(
           toolCallHistoryContext, thinking: "",
           output: [response, toolCallContext].filter { !$0.isEmpty }.joined(separator: "\n---\n"),
-          datetime: nil, duration: 0, isTransient: true,
+          datetime: nil, duration: 0, changedFiles: ChangedFiles(), isTransient: true,
           mode: .working(tokens, startTime: startTime, bashUserInteraction: bashUserInteraction))
       } else if response.isEmpty {
         viewController.setLastMessage(

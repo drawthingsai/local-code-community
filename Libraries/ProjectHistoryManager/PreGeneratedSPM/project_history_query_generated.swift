@@ -164,4 +164,14 @@ extension ProjectHistoryNode {
       objectReader: _or__f32__f6)
 
   }
+
+  private static func _tr__f38(_ table: ByteBuffer) -> Int32? {
+    let tr0 = zzz_DflatGen_ProjectHistoryNode.getRootAsProjectHistoryNode(bb: table)
+    return tr0.changedFileCount
+  }
+  private static func _or__f38(_ or0: ProjectHistoryNode) -> Int32? {
+    return or0.changedFileCount
+  }
+  public static let changedFileCount: FieldExpr<Int32, ProjectHistoryNode> = FieldExpr(
+    name: "f38", primaryKey: false, hasIndex: false, tableReader: _tr__f38, objectReader: _or__f38)
 }

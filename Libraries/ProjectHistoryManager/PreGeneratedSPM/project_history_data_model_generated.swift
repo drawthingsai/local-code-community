@@ -191,6 +191,8 @@ public final class ProjectHistoryNode: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatB
     guard lhs.memoryContext == rhs.memoryContext else { return false }
     guard lhs.systemSeenMemoryContext == rhs.systemSeenMemoryContext else { return false }
     guard lhs.imagePaths == rhs.imagePaths else { return false }
+    guard lhs.changedFiles == rhs.changedFiles else { return false }
+    guard lhs.changedFileCount == rhs.changedFileCount else { return false }
     return true
   }
   public var _rowid: Int64 = -1
@@ -211,13 +213,15 @@ public final class ProjectHistoryNode: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatB
   public let memoryContext: MemoryContext?
   public let systemSeenMemoryContext: MemoryContext?
   public let imagePaths: [String]
+  public let changedFiles: [String]
+  public let changedFileCount: Int32
   public init(
     threadId: Int64, datetime: Int64, role: ProjectHistoryRole? = .user, logTokens: [Int32]? = [],
     tokens: [Int32]? = [], toolCalls: [ToolCall]? = [], textEdits: Int64? = -1,
     textLineage: Int64? = -1, plaintext: String? = nil, logPlaintext: String? = nil,
     compacted: Bool? = false, duration: Double? = 0.0, embedSpans: [EmbedSpan]? = [],
     memoryContext: MemoryContext? = nil, systemSeenMemoryContext: MemoryContext? = nil,
-    imagePaths: [String]? = []
+    imagePaths: [String]? = [], changedFiles: [String]? = [], changedFileCount: Int32? = 0
   ) {
     self.threadId = threadId
     self.datetime = datetime
@@ -235,6 +239,8 @@ public final class ProjectHistoryNode: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatB
     self.memoryContext = memoryContext ?? nil
     self.systemSeenMemoryContext = systemSeenMemoryContext ?? nil
     self.imagePaths = imagePaths ?? []
+    self.changedFiles = changedFiles ?? []
+    self.changedFileCount = changedFileCount ?? 0
   }
   public init(_ obj: zzz_DflatGen_ProjectHistoryNode) {
     self.threadId = obj.threadId
@@ -268,6 +274,13 @@ public final class ProjectHistoryNode: Dflat.Atom, SQLiteDflat.SQLiteAtom, FlatB
       __imagePaths.append(String(o))
     }
     self.imagePaths = __imagePaths
+    var __changedFiles = [String]()
+    for i: Int32 in 0..<obj.changedFilesCount {
+      guard let o = obj.changedFiles(at: i) else { break }
+      __changedFiles.append(String(o))
+    }
+    self.changedFiles = __changedFiles
+    self.changedFileCount = obj.changedFileCount
   }
   public static func from(data: Data) -> Self {
     return data.withUnsafeBytes { buffer in
@@ -329,6 +342,8 @@ public struct ProjectHistoryNodeBuilder {
   public var memoryContext: MemoryContext?
   public var systemSeenMemoryContext: MemoryContext?
   public var imagePaths: [String]
+  public var changedFiles: [String]
+  public var changedFileCount: Int32
   public init(from object: ProjectHistoryNode) {
     threadId = object.threadId
     datetime = object.datetime
@@ -346,6 +361,8 @@ public struct ProjectHistoryNodeBuilder {
     memoryContext = object.memoryContext
     systemSeenMemoryContext = object.systemSeenMemoryContext
     imagePaths = object.imagePaths
+    changedFiles = object.changedFiles
+    changedFileCount = object.changedFileCount
   }
   public func build() -> ProjectHistoryNode {
     ProjectHistoryNode(
@@ -353,7 +370,7 @@ public struct ProjectHistoryNodeBuilder {
       toolCalls: toolCalls, textEdits: textEdits, textLineage: textLineage, plaintext: plaintext,
       logPlaintext: logPlaintext, compacted: compacted, duration: duration, embedSpans: embedSpans,
       memoryContext: memoryContext, systemSeenMemoryContext: systemSeenMemoryContext,
-      imagePaths: imagePaths)
+      imagePaths: imagePaths, changedFiles: changedFiles, changedFileCount: changedFileCount)
   }
 }
 

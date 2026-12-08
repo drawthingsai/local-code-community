@@ -178,9 +178,11 @@ final class RemoteChatProvider {
   }
 
   /// Images go to providers that accept them; the prompt still links them for the others.
+  /// `changedFilesScanner` finishes before the conversation stops being active, so the reply that
+  /// lists its files is saved before anything else sees the conversation idle.
   func send(
     _ prompt: String, images: [RemoteImage] = [], in id: ProjectThreadIdentifier,
-    bashUserInteraction: BashUserInteraction,
+    bashUserInteraction: BashUserInteraction, changedFilesScanner: ChangedFilesScanner,
     progress: @escaping (RemoteAgentProgress) -> Void,
     completion: @escaping (
       Result<RemoteAgentCompletion, RemoteChatError>,
@@ -231,22 +233,27 @@ final class RemoteChatProvider {
               compacted: !remainsIncremental
             )
           }
-          DispatchQueue.main.async {
-            guard let self, let conversation,
-              self.conversations[id] === conversation, conversation.agent === agent
-            else { return }
-            conversation.latestProgress = nil
-            conversation.isSending = false
-            if case .success(let value) = result {
-              conversation.metrics = value.metrics
+          // Each scan runs on its own, so a slow project holds up no other conversation's reply.
+          DispatchQueue.global(qos: .userInitiated).async {
+            changedFilesScanner.finish()
+            DispatchQueue.main.async {
+              guard let self, let conversation,
+                self.conversations[id] === conversation, conversation.agent === agent
+              else { return }
+              conversation.latestProgress = nil
+              conversation.isSending = false
+              if case .success(let value) = result {
+                conversation.metrics = value.metrics
+              }
+              if case .success = transcriptLog {
+                conversation.forceHistoryCheckpoint = false
+              }
+              self.captureCalibration(from: agent, profile: conversation.environment?.profile)
+              self.refreshStatus(for: id, conversation: conversation)
+              // Stop may arrive after generation finishes while transcript encoding is still
+              // running.
+              completion(result, transcriptLog, conversation.didRequestCancellation)
             }
-            if case .success = transcriptLog {
-              conversation.forceHistoryCheckpoint = false
-            }
-            self.captureCalibration(from: agent, profile: conversation.environment?.profile)
-            self.refreshStatus(for: id, conversation: conversation)
-            // Stop may arrive after generation finishes while transcript encoding is still running.
-            completion(result, transcriptLog, conversation.didRequestCancellation)
           }
         }
       })

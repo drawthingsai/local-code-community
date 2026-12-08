@@ -430,6 +430,15 @@ swift_test(
 )
 
 swift_test(
+    name = "ChangedFilesScannerTests",
+    srcs = ["Sources/Agent/ChangedFilesScanner.swift"] + glob(["Tests/ChangedFilesScannerTests/**/*.swift"]),
+    deps = [
+        "//Vendors/Ripgrep:api",
+        "//Vendors/Ripgrep:search",
+    ],
+)
+
+swift_test(
     name = "ModelIdleTimerTests",
     srcs = ["Sources/Agent/ModelIdleTimer.swift"] + glob(["Tests/ModelIdleTimerTests/**/*.swift"]),
 )
@@ -1505,6 +1514,7 @@ swift_binary(
         "Sources/Agent/AgentScheduler.swift",
         "Sources/Agent/AgentTranscript.swift",
         "Sources/Agent/BashTools.swift",
+        "Sources/Agent/ChangedFilesScanner.swift",
         "Sources/Agent/CheckSmtTool.swift",
         "Sources/Agent/CodeAgent.swift",
         "Sources/Agent/CodeAgentEnvironment.swift",
@@ -1582,6 +1592,7 @@ swift_binary(
         "Sources/Agent/AgentScheduler.swift",
         "Sources/Agent/AgentTranscript.swift",
         "Sources/Agent/BashTools.swift",
+        "Sources/Agent/ChangedFilesScanner.swift",
         "Sources/Agent/CheckSmtTool.swift",
         "Sources/Agent/CodeAgent.swift",
         "Sources/Agent/CodeAgentEnvironment.swift",

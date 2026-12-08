@@ -46,6 +46,18 @@ struct LocalPathResolverTests {
     #expect(fixture.localPathResolver.resolve("/app_bundleish/file") == nil)
   }
 
+  @Test func projectRelativePathsResolveAsWritten() throws {
+    let fixture = try Fixture()
+
+    #expect(
+      fixture.localPathResolver.resolve(projectRelativePath: " report.txt")?.url.path
+        == fixture.projectURL.path + "/ report.txt")
+    #expect(
+      fixture.localPathResolver.resolve(projectRelativePath: "~/notes.md")?.url.path
+        == fixture.projectURL.path + "/~/notes.md")
+    #expect(fixture.localPathResolver.resolve(projectRelativePath: "../outside") == nil)
+  }
+
   @Test func explicitRootsCannotBeEscaped() throws {
     let fixture = try Fixture()
 

@@ -72,7 +72,9 @@ enum ProjectHistoryItem {
     case none
   }
 
-  case assistant(id: Int, text: String, datetime: Date, duration: TimeInterval)
+  /// `changedFiles` are the files the reply created or modified.
+  case assistant(
+    id: Int, text: String, datetime: Date, duration: TimeInterval, changedFiles: ChangedFiles)
   case assistantIncomplete(id: Int, text: String, datetime: Date)
   case assistantThink(id: Int, text: String, thinking: String, output: String, mode: Mode)
   case user(id: Int, text: String, datetime: Date)
@@ -80,7 +82,7 @@ enum ProjectHistoryItem {
 
   var identifier: ItemIdentifier {
     switch self {
-    case .assistant(let id, _, _, _):
+    case .assistant(let id, _, _, _, _):
       return ItemIdentifier(id: id, type: .assistant)
     case .assistantIncomplete(let id, _, _):
       return ItemIdentifier(id: id, type: .assistant)

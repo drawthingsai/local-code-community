@@ -113,6 +113,12 @@ struct LocalPathResolver: Equatable, Sendable {
     return resolve(path.dropLeadingSlashes(), from: projectURL, namespace: .project)
   }
 
+  /// Resolves a path the app recorded relative to the project folder, as it is. `resolve(_:)` reads
+  /// typed text instead: it trims whitespace and takes `~` or `$TMPDIR` as other folders.
+  func resolve(projectRelativePath relativePath: String) -> Resolution? {
+    resolve(relativePath, from: projectURL, namespace: .project)
+  }
+
   var fingerprint: AnyHashable {
     "\(projectURL.path)\0\(workspaceURL.path)\0\(temporaryURL.path)\0\(appBundleURL.path)\0"
       + permittedDirectoryURLs.map(\.path).sorted().joined(separator: "\0")

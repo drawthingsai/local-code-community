@@ -45,7 +45,9 @@ extension ChatWorkflow {
               textLineage: node.textLineage, plaintext: nil, logPlaintext: nil,
               compacted: node.compacted, duration: node.duration,
               memoryContext: node.memoryContext,
-              systemSeenMemoryContext: node.systemSeenMemoryContext, imagePaths: node.imagePaths)
+              systemSeenMemoryContext: node.systemSeenMemoryContext, imagePaths: node.imagePaths,
+              changedFiles: node.changedFiles,
+              changedFileCount: node.changedFileCount)
           case .assistant:
             let logTokens: [Int32]
             if let logPlaintext = node.logPlaintext, !logPlaintext.isEmpty {
@@ -66,7 +68,9 @@ extension ChatWorkflow {
               textLineage: node.textLineage, plaintext: nil, logPlaintext: nil,
               compacted: node.compacted, duration: node.duration,
               memoryContext: node.memoryContext,
-              systemSeenMemoryContext: node.systemSeenMemoryContext, imagePaths: node.imagePaths)
+              systemSeenMemoryContext: node.systemSeenMemoryContext, imagePaths: node.imagePaths,
+              changedFiles: node.changedFiles,
+              changedFileCount: node.changedFileCount)
           }
         }
       } catch {
@@ -137,7 +141,8 @@ extension ChatWorkflow {
         textLineage: node.textLineage, plaintext: nil, logPlaintext: nil,
         compacted: node.compacted, duration: node.duration,
         memoryContext: node.memoryContext, systemSeenMemoryContext: node.systemSeenMemoryContext,
-        imagePaths: node.imagePaths)
+        imagePaths: node.imagePaths, changedFiles: node.changedFiles,
+        changedFileCount: node.changedFileCount)
     }
   }
 
@@ -206,7 +211,8 @@ extension ChatWorkflow {
           textLineage: node.textLineage, plaintext: plaintext,
           logPlaintext: logPlaintext, compacted: node.compacted, duration: node.duration,
           memoryContext: node.memoryContext, systemSeenMemoryContext: node.systemSeenMemoryContext,
-          imagePaths: node.imagePaths)
+          imagePaths: node.imagePaths, changedFiles: node.changedFiles,
+          changedFileCount: node.changedFileCount)
       }
     } catch {
       return nil

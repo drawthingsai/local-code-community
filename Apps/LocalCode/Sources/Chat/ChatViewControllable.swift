@@ -2,7 +2,8 @@ import ProjectHistoryManager
 import UIKit
 
 enum ChatHistoryMessage {
-  case assistant(String, datetime: Date, duration: TimeInterval)
+  /// `changedFiles` are the files the reply created or modified.
+  case assistant(String, datetime: Date, duration: TimeInterval, changedFiles: ChangedFiles)
   case user(String, datetime: Date)
 }
 
@@ -25,10 +26,10 @@ protocol ChatViewControllable: UIViewController {
   func setSteeringQueuedItems(_ items: [ProjectQueuedItem])
   func appendAssistant(
     _ text: String, thinking: String, output: String, datetime: Date?, duration: TimeInterval,
-    isTransient: Bool, mode: ProjectHistoryItem.Mode)
+    changedFiles: ChangedFiles, isTransient: Bool, mode: ProjectHistoryItem.Mode)
   func setLastMessage(
     _ text: String, thinking: String, output: String, datetime: Date?, duration: TimeInterval,
-    isTransient: Bool, mode: ProjectHistoryItem.Mode)
+    changedFiles: ChangedFiles, isTransient: Bool, mode: ProjectHistoryItem.Mode)
   func removeLastTransientMessage()
 }
 
@@ -44,21 +45,13 @@ extension ChatViewControllable {
 
   func appendAssistant(_ text: String, isTransient: Bool, mode: ProjectHistoryItem.Mode) {
     appendAssistant(
-      text, thinking: "", output: "", datetime: nil, duration: 0, isTransient: isTransient,
-      mode: mode)
+      text, thinking: "", output: "", datetime: nil, duration: 0, changedFiles: ChangedFiles(),
+      isTransient: isTransient, mode: mode)
   }
 
   func setLastMessage(_ text: String, isTransient: Bool, mode: ProjectHistoryItem.Mode) {
     setLastMessage(
-      text, thinking: "", output: "", datetime: nil, duration: 0, isTransient: isTransient,
-      mode: mode)
-  }
-
-  func setLastMessage(
-    _ text: String, duration: TimeInterval, isTransient: Bool, mode: ProjectHistoryItem.Mode
-  ) {
-    setLastMessage(
-      text, thinking: "", output: "", datetime: nil, duration: duration,
+      text, thinking: "", output: "", datetime: nil, duration: 0, changedFiles: ChangedFiles(),
       isTransient: isTransient, mode: mode)
   }
 }

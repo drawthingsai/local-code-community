@@ -193,7 +193,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
             for: indexPath) as! ProjectHistoryActionableMessageViewCell
         cell.viewModel = message
         return cell
-      case .assistant(_, let text, let datetime, let duration):
+      case .assistant(_, let text, let datetime, let duration, let changedFiles):
         let cell =
           collectionView.dequeueReusableCell(
             withReuseIdentifier: ProjectHistoryAssistantViewCell.reusableIdentifier,
@@ -201,6 +201,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
         cell.localPathResolver = localPathResolver
         cell.text = text
         cell.setDatetime(datetime, duration: duration)
+        cell.changedFiles = changedFiles
         cell.delegate = self
         return cell
       case .assistantIncomplete(_, let text, let datetime):
@@ -211,6 +212,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
         cell.localPathResolver = localPathResolver
         cell.text = text
         cell.setDatetime(datetime, duration: 0, isIncomplete: true)
+        cell.changedFiles = ChangedFiles()
         cell.delegate = self
         return cell
       case .assistantThink(_, let text, let thinking, let output, let mode):
@@ -685,10 +687,10 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
   ) {
     projectHistoryItems = messages.map { message in
       switch message {
-      case .assistant(let text, let datetime, let duration):
+      case .assistant(let text, let datetime, let duration, let changedFiles):
         return .assistant(
           id: loadNextProjectHistoryItemId(), text: text, datetime: datetime,
-          duration: duration)
+          duration: duration, changedFiles: changedFiles)
       case .user(let text, let datetime):
         return .user(id: loadNextProjectHistoryItemId(), text: text, datetime: datetime)
       }
@@ -696,7 +698,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     if hasIncompleteResponse {
       let datetime: Date
       switch messages.last {
-      case .some(.assistant(_, let messageDatetime, _)):
+      case .some(.assistant(_, let messageDatetime, _, _)):
         datetime = messageDatetime
       case .some(.user(_, let messageDatetime)):
         datetime = messageDatetime
@@ -744,7 +746,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
 
   func appendAssistant(
     _ text: String, thinking: String, output: String, datetime: Date?, duration: TimeInterval,
-    isTransient: Bool, mode: ProjectHistoryItem.Mode
+    changedFiles: ChangedFiles, isTransient: Bool, mode: ProjectHistoryItem.Mode
   ) {
     let item: ProjectHistoryItem
     if isTransient {
@@ -753,7 +755,8 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
         mode: mode)
     } else if case .assistantThink(let id, _, _, _, _) = projectHistoryItems.last {
       item = .assistant(
-        id: id, text: text, datetime: datetime ?? Date(), duration: duration)
+        id: id, text: text, datetime: datetime ?? Date(), duration: duration,
+        changedFiles: changedFiles)
       projectHistoryItems[projectHistoryItems.count - 1] = item
       updateChatInputEmptyState()
       applyProjectHistorySnapshot(scrollTo: item, animated: false, scrollToItem: false)
@@ -761,7 +764,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
     } else {
       item = .assistant(
         id: loadNextProjectHistoryItemId(), text: text, datetime: datetime ?? Date(),
-        duration: duration)
+        duration: duration, changedFiles: changedFiles)
     }
     projectHistoryItems.append(item)
     updateChatInputEmptyState()
@@ -770,39 +773,42 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
 
   func setLastMessage(
     _ text: String, thinking: String, output: String, datetime: Date?, duration: TimeInterval,
-    isTransient: Bool, mode: ProjectHistoryItem.Mode
+    changedFiles: ChangedFiles, isTransient: Bool, mode: ProjectHistoryItem.Mode
   ) {
     guard let lastItem = projectHistoryItems.last else {
       appendAssistant(
         text, thinking: thinking, output: output, datetime: datetime, duration: duration,
-        isTransient: isTransient, mode: mode)
+        changedFiles: changedFiles, isTransient: isTransient, mode: mode)
       return
     }
     let item: ProjectHistoryItem
     switch lastItem {
-    case .assistant(let id, _, let currentDatetime, let currentDuration):
+    case .assistant(let id, _, let currentDatetime, let currentDuration, let currentChangedFiles):
       item =
         isTransient
         ? .assistantThink(id: id, text: text, thinking: thinking, output: output, mode: mode)
         : .assistant(
           id: id, text: text, datetime: datetime ?? currentDatetime,
-          duration: duration > 0 ? duration : currentDuration)
+          duration: duration > 0 ? duration : currentDuration,
+          changedFiles: changedFiles.count == 0 ? currentChangedFiles : changedFiles)
     case .assistantIncomplete(let id, _, let currentDatetime):
       item =
         isTransient
         ? .assistantThink(id: id, text: text, thinking: thinking, output: output, mode: mode)
         : .assistant(
-          id: id, text: text, datetime: datetime ?? currentDatetime, duration: duration)
+          id: id, text: text, datetime: datetime ?? currentDatetime, duration: duration,
+          changedFiles: changedFiles)
     case .assistantThink(let id, _, _, _, _):
       item =
         isTransient
         ? .assistantThink(id: id, text: text, thinking: thinking, output: output, mode: mode)
         : .assistant(
-          id: id, text: text, datetime: datetime ?? Date(), duration: duration)
+          id: id, text: text, datetime: datetime ?? Date(), duration: duration,
+          changedFiles: changedFiles)
     case .user, .actionableMessageItem:
       appendAssistant(
         text, thinking: thinking, output: output, datetime: datetime, duration: duration,
-        isTransient: isTransient, mode: mode)
+        changedFiles: changedFiles, isTransient: isTransient, mode: mode)
       return
     }
     projectHistoryItems[projectHistoryItems.count - 1] = item
@@ -1027,6 +1033,16 @@ extension ChatViewControllerForiPhone: ProjectHistoryAssistantViewCellDelegate {
     _ cell: ProjectHistoryAssistantViewCell, didExpandMedia url: URL, from view: UIView
   ) {
     delegate?.chatViewController(self, didExpandMedia: url, from: view)
+  }
+
+  func projectHistoryAssistantViewCell(
+    _ cell: ProjectHistoryAssistantViewCell, didSelectChangedFile url: URL, from view: UIView
+  ) {
+    delegate?.chatViewController(self, didExpandMedia: url, from: view)
+  }
+
+  func projectHistoryAssistantViewCellDidSelectAllFiles(_ cell: ProjectHistoryAssistantViewCell) {
+    delegate?.chatViewControllerDidRequestProjectFolder(self)
   }
 }
 

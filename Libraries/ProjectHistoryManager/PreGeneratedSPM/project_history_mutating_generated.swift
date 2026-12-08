@@ -121,6 +121,11 @@ extension ProjectHistoryNode: FlatBuffersEncodable {
       __imagePaths.append(flatBufferBuilder.create(string: i))
     }
     let __vector_imagePaths = flatBufferBuilder.createVector(ofOffsets: __imagePaths)
+    var __changedFiles = [Offset]()
+    for i in changedFiles {
+      __changedFiles.append(flatBufferBuilder.create(string: i))
+    }
+    let __vector_changedFiles = flatBufferBuilder.createVector(ofOffsets: __changedFiles)
     let start = zzz_DflatGen_ProjectHistoryNode.startProjectHistoryNode(&flatBufferBuilder)
     zzz_DflatGen_ProjectHistoryNode.add(threadId: self.threadId, &flatBufferBuilder)
     zzz_DflatGen_ProjectHistoryNode.add(datetime: self.datetime, &flatBufferBuilder)
@@ -139,6 +144,9 @@ extension ProjectHistoryNode: FlatBuffersEncodable {
     zzz_DflatGen_ProjectHistoryNode.add(
       systemSeenMemoryContext: __systemSeenMemoryContext, &flatBufferBuilder)
     zzz_DflatGen_ProjectHistoryNode.addVectorOf(imagePaths: __vector_imagePaths, &flatBufferBuilder)
+    zzz_DflatGen_ProjectHistoryNode.addVectorOf(
+      changedFiles: __vector_changedFiles, &flatBufferBuilder)
+    zzz_DflatGen_ProjectHistoryNode.add(changedFileCount: self.changedFileCount, &flatBufferBuilder)
     return zzz_DflatGen_ProjectHistoryNode.endProjectHistoryNode(&flatBufferBuilder, start: start)
   }
 }
@@ -181,6 +189,8 @@ public final class ProjectHistoryNodeChangeRequest: Dflat.ChangeRequest {
   public var memoryContext: MemoryContext?
   public var systemSeenMemoryContext: MemoryContext?
   public var imagePaths: [String]
+  public var changedFiles: [String]
+  public var changedFileCount: Int32
   private init(type _type: ChangeRequestType) {
     _o = nil
     self._type = _type
@@ -201,6 +211,8 @@ public final class ProjectHistoryNodeChangeRequest: Dflat.ChangeRequest {
     memoryContext = nil
     systemSeenMemoryContext = nil
     imagePaths = []
+    changedFiles = []
+    changedFileCount = 0
   }
   private init(type _type: ChangeRequestType, _ _o: ProjectHistoryNode) {
     self._o = _o
@@ -222,6 +234,8 @@ public final class ProjectHistoryNodeChangeRequest: Dflat.ChangeRequest {
     memoryContext = _o.memoryContext
     systemSeenMemoryContext = _o.systemSeenMemoryContext
     imagePaths = _o.imagePaths
+    changedFiles = _o.changedFiles
+    changedFileCount = _o.changedFileCount
   }
   public static func changeRequest(_ o: ProjectHistoryNode) -> ProjectHistoryNodeChangeRequest? {
     let transactionContext = SQLiteTransactionContext.current!
@@ -268,7 +282,7 @@ public final class ProjectHistoryNodeChangeRequest: Dflat.ChangeRequest {
       toolCalls: toolCalls, textEdits: textEdits, textLineage: textLineage, plaintext: plaintext,
       logPlaintext: logPlaintext, compacted: compacted, duration: duration, embedSpans: embedSpans,
       memoryContext: memoryContext, systemSeenMemoryContext: systemSeenMemoryContext,
-      imagePaths: imagePaths)
+      imagePaths: imagePaths, changedFiles: changedFiles, changedFileCount: changedFileCount)
     atom._rowid = _rowid
     return atom
   }
