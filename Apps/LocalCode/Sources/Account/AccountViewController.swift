@@ -154,14 +154,15 @@ final class AccountViewController: UIViewController {
 
   private lazy var googleButton: UIButton = {
     let button = UIButton(type: .custom)
-    var configuration = UIButton.Configuration.plain()
+    var configuration = UIButton.Configuration.bordered()
     configuration.titleAlignment = .center
-    configuration.imagePadding = 4
-    configuration.image = UIImage(imageLiteralResourceName: "google-20").withTintColor(
-      .secondaryText)
+    configuration.background.cornerRadius = 16
+    configuration.imagePadding = 8
+    configuration.image = UIImage(imageLiteralResourceName: "google-20")
     configuration.baseForegroundColor = .secondaryText
-    configuration.background.backgroundColor = .clear
-    configuration.contentInsets = .zero
+    configuration.background.backgroundColor = .secondaryBackground
+    configuration.background.strokeColor = .primaryBorder
+    configuration.background.strokeWidth = 1
     configuration.title = LocalizedString.forKey("sign_in_with_google")
     button.configuration = configuration
     button.tintAdjustmentMode = .normal
@@ -170,7 +171,7 @@ final class AccountViewController: UIViewController {
         guard let self else { return }
         self.delegate?.accountViewController(self, didRequestSignIn: .google)
       }, for: .touchUpInside)
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 12, weight: .medium), bindTo: button)
+    FontMetrics.default.scaleFont(.systemFont(ofSize: 16, weight: .semibold), bindTo: button)
     return button
   }()
 
@@ -179,7 +180,7 @@ final class AccountViewController: UIViewController {
     let stackView = UIStackView(arrangedSubviews: [appleButton, googleButton])
     stackView.axis = .vertical
     stackView.alignment = .fill
-    stackView.distribution = .fill
+    stackView.distribution = .fillEqually
     stackView.spacing = 8
     view.addSubview(stackView)
     stackView.snp.makeConstraints { make in
@@ -189,7 +190,7 @@ final class AccountViewController: UIViewController {
       make.height.equalTo(48)
     }
     googleButton.snp.makeConstraints { make in
-      make.height.equalTo(24)
+      make.height.equalTo(48)
     }
     return view
   }()
@@ -244,9 +245,9 @@ final class AccountViewController: UIViewController {
 
   private lazy var accountIDLabel: UILabel = {
     let label = UILabel()
-    label.textColor = .secondaryText
+    label.textColor = .quaternaryText
     label.lineBreakMode = .byTruncatingMiddle
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 16, weight: .light), bindTo: label)
+    FontMetrics.default.scaleFont(.systemFont(ofSize: 11), bindTo: label)
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     return label
   }()
@@ -271,7 +272,7 @@ final class AccountViewController: UIViewController {
 
   private lazy var apiKeyLabel: UITextView = {
     let label = UITextView(frame: .zero)
-    label.textColor = .secondaryText
+    label.textColor = .quaternaryText
     label.isEditable = false
     label.isSelectable = false
     label.isScrollEnabled = false
@@ -280,7 +281,7 @@ final class AccountViewController: UIViewController {
     label.textContainer.lineFragmentPadding = 0
     label.textContainer.maximumNumberOfLines = 1
     label.textContainer.lineBreakMode = .byTruncatingMiddle
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 16, weight: .light), bindTo: label) {
+    FontMetrics.default.scaleFont(.systemFont(ofSize: 11), bindTo: label) {
       $0.font = $1
     }
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -302,6 +303,7 @@ final class AccountViewController: UIViewController {
     var configuration = UIButton.Configuration.plain()
     configuration.baseForegroundColor = .secondaryText
     configuration.image = UIImage(imageLiteralResourceName: "eye-24").withTintColor(.secondaryText)
+    configuration.imagePlacement = .all
     button.configuration = configuration
     button.configurationUpdateHandler = {
       guard var configuration = $0.configuration else { return }
@@ -311,6 +313,8 @@ final class AccountViewController: UIViewController {
       configuration.background.backgroundColor = .clear
       $0.configuration = configuration
     }
+    button.layoutIfNeeded()
+    button.imageView?.contentMode = .center
     button.addAction(
       UIAction { [weak self] _ in
         guard let self, displayedAPIKey?.isEmpty == false else { return }
@@ -338,14 +342,16 @@ final class AccountViewController: UIViewController {
     view.addSubview(apiKeyLabel)
     view.addSubview(apiKeyCopiedLabel)
     view.addSubview(eyeButton)
+    // Each credential repeats Draw Things' 66 pt plan row: the icon and title, then a 30 pt row
+    // for the value.
     accountIDIcon.snp.makeConstraints { make in
       make.leading.equalToSuperview().inset(16)
-      make.centerY.equalTo(accountIDTitleLabel)
+      make.top.equalToSuperview().inset(12)
       make.size.equalTo(16)
     }
     accountIDTitleLabel.snp.makeConstraints { make in
-      make.top.equalToSuperview().inset(16)
       make.leading.equalTo(accountIDIcon.snp.trailing).offset(4)
+      make.centerY.equalTo(accountIDIcon)
       make.trailing.lessThanOrEqualTo(accountIDCopiedLabel.snp.leading).offset(-8)
     }
     accountIDCopiedLabel.snp.makeConstraints { make in
@@ -353,17 +359,18 @@ final class AccountViewController: UIViewController {
       make.firstBaseline.equalTo(accountIDTitleLabel)
     }
     accountIDLabel.snp.makeConstraints { make in
-      make.top.equalTo(accountIDTitleLabel.snp.bottom).offset(4)
+      make.top.equalTo(accountIDIcon.snp.bottom).offset(4)
       make.leading.trailing.equalToSuperview().inset(16)
+      make.height.equalTo(30)
     }
     apiKeyIcon.snp.makeConstraints { make in
       make.leading.equalTo(accountIDIcon)
-      make.centerY.equalTo(apiKeyTitleLabel)
+      make.top.equalTo(accountIDLabel.snp.bottom).offset(4 + 12)
       make.size.equalTo(16)
     }
     apiKeyTitleLabel.snp.makeConstraints { make in
-      make.top.equalTo(accountIDLabel.snp.bottom).offset(12)
-      make.leading.equalTo(accountIDTitleLabel)
+      make.leading.equalTo(apiKeyIcon.snp.trailing).offset(4)
+      make.centerY.equalTo(apiKeyIcon)
       make.trailing.lessThanOrEqualTo(apiKeyCopiedLabel.snp.leading).offset(-8)
     }
     apiKeyCopiedLabel.snp.makeConstraints { make in
@@ -372,18 +379,14 @@ final class AccountViewController: UIViewController {
     }
     eyeButton.snp.makeConstraints { make in
       make.trailing.equalToSuperview().inset(16)
-      make.top.equalTo(apiKeyTitleLabel.snp.bottom).offset(1)
-      make.width.equalTo(30)
-      make.height.greaterThanOrEqualTo(30)
-      make.bottom.equalToSuperview().inset(12)
+      make.top.equalTo(apiKeyIcon.snp.bottom).offset(4)
+      make.size.equalTo(30)
+      make.bottom.equalToSuperview().inset(4)
     }
     apiKeyLabel.snp.makeConstraints { make in
-      make.leading.equalTo(accountIDLabel)
-      make.trailing.equalTo(eyeButton.snp.leading).offset(-8)
+      make.leading.equalToSuperview().inset(16)
       make.centerY.equalTo(eyeButton)
-      make.height.greaterThanOrEqualTo(24)
-      make.top.greaterThanOrEqualTo(apiKeyTitleLabel.snp.bottom).offset(4)
-      make.bottom.lessThanOrEqualToSuperview().inset(12)
+      make.trailing.equalTo(eyeButton.snp.leading).offset(-8)
     }
     let divider = SettingsViewFactory.makeDividerView()
     view.addSubview(divider)
@@ -423,7 +426,7 @@ final class AccountViewController: UIViewController {
     configuration.contentInsets = .init(top: 10, leading: 16, bottom: 10, trailing: 16)
     button.configuration = configuration
     button.contentHorizontalAlignment = .leading
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 16), bindTo: button)
+    FontMetrics.default.scaleFont(.systemFont(ofSize: 14, weight: .regular), bindTo: button)
     button.addAction(
       UIAction { [weak self] _ in
         guard let self else { return }
@@ -444,7 +447,7 @@ final class AccountViewController: UIViewController {
     configuration.contentInsets = .init(top: 10, leading: 16, bottom: 10, trailing: 16)
     button.configuration = configuration
     button.contentHorizontalAlignment = .leading
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 16), bindTo: button)
+    FontMetrics.default.scaleFont(.systemFont(ofSize: 14, weight: .regular), bindTo: button)
     button.addAction(
       UIAction { [weak self] _ in
         guard let self else { return }
@@ -465,7 +468,7 @@ final class AccountViewController: UIViewController {
     view.addSubview(deleteAccountButton)
     deleteAccountButton.snp.makeConstraints { make in
       make.edges.equalToSuperview()
-      make.height.greaterThanOrEqualTo(44)
+      make.height.equalTo(44)
     }
     return view
   }()
@@ -482,7 +485,7 @@ final class AccountViewController: UIViewController {
     view.addSubview(signOutButton)
     signOutButton.snp.makeConstraints { make in
       make.edges.equalToSuperview()
-      make.height.greaterThanOrEqualTo(44)
+      make.height.equalTo(44)
     }
     return view
   }()
@@ -500,7 +503,7 @@ final class AccountViewController: UIViewController {
     }
     blurView.layer.cornerRadius = 12
     blurView.clipsToBounds = true
-    blurView.contentView.backgroundColor = .secondaryBackground.withAlphaComponent(0.8)
+    blurView.tintColorForVisualEffect = .secondaryBackground.withAlphaComponent(0.8)
     view.addSubview(stackView)
     stackView.snp.makeConstraints { make in
       make.top.equalToSuperview()
