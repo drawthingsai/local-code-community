@@ -376,7 +376,7 @@ private struct AgentSchedulerHarness {
   ) throws {
     _ = try ProjectMemory.update(
       projectPath: projectURL.path, target: .memory, action: "append",
-      content: "The project code is cobalt.", oldText: nil)
+      text: "The project code is cobalt.", detail: nil, oldText: nil)
     let agent = makeAgent()
     let environment = ProjectEnvironment(
       projectPath: projectURL.path, workspacePath: workspacePath, webSearchProvider: .disabled)
