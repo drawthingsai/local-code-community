@@ -640,13 +640,16 @@ final class AccountViewController: UIViewController {
     }
   }
 
+  /// Credit reads as a number of credits, never as currency: App Review rejects in-app purchase
+  /// labels that look like a real currency (guideline 1.1.6). One credit is one U.S. dollar of
+  /// usage on the server.
   static func credit(_ microUsd: Int64) -> String {
-    let dollars = Decimal(microUsd) / Decimal(1_000_000)
+    let credits = Decimal(microUsd) / Decimal(1_000_000)
     let formatter = NumberFormatter()
-    formatter.numberStyle = .currency
-    formatter.currencyCode = "USD"
+    formatter.numberStyle = .decimal
     formatter.minimumFractionDigits = 2
     formatter.maximumFractionDigits = 6
-    return formatter.string(from: dollars as NSDecimalNumber) ?? "\(microUsd) µUSD"
+    return LocalizedString.format(
+      key: "x_credits", formatter.string(from: credits as NSDecimalNumber) ?? "\(credits)")
   }
 }

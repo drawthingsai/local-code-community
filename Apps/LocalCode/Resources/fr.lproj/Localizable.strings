@@ -2267,7 +2267,7 @@
 
 "Cash" = "Argent";
 
-"purchase_success_message" = "%@ ajouté à votre portefeuille.";
+"purchase_success_message" = "%@ ajoutés à votre portefeuille.";
 
 "purchase_failure_message" = "Échec de l’achat. Aucun débit n’a été effectué.";
 
@@ -2616,7 +2616,7 @@
 "account_balance_topped_up" = "Solde du compte rechargé";
 "ready_to_continue" = "Prêt à continuer.";
 "free_request_rate_limit_reached" = "Limite de requêtes gratuites atteinte";
-"free_request_rate_limit_description" = "Les requêtes gratuites ont une limite plus basse. Ajoutez 10 $ ou plus à votre solde pour débloquer une limite plus élevée et continuer à créer.";
+"free_request_rate_limit_description" = "Les requêtes gratuites ont une limite plus basse. Rechargez votre solde pour débloquer une limite plus élevée et continuer à créer.";
 "remote_performance" = "Performances à distance";
 "avg_time_to_first_token" = "Délai moy. avant le premier jeton";
 "observed_output" = "Sortie observée";
@@ -2626,6 +2626,7 @@
 "purchase_pending_approval" = "Achat en attente d’approbation. Le crédit sera ajouté automatiquement.";
 "complete_purchase_on_stripe" = "Finalisez l'achat sur Stripe. Votre solde sera mis à jour après paiement.";
 "credit" = "crédit";
+"x_credits" = "%@ crédits";
 "finishing_sign_in" = "Finalisation de la connexion %@…";
 "refreshing_cloud_compute" = "Actualisation du calcul en cloud…";
 "local_code_router_url_not_configured" = "L’URL du routeur Local Code n’est pas configurée.";

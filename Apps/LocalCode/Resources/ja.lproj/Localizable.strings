@@ -2614,7 +2614,7 @@
 "account_balance_topped_up" = "アカウント残高をチャージしました";
 "ready_to_continue" = "続行できます。";
 "free_request_rate_limit_reached" = "無料リクエストのレート制限に達しました";
-"free_request_rate_limit_description" = "無料リクエストはレート制限が低く設定されています。残高に10ドル以上チャージすると上限が引き上げられ、作業を続けられます。";
+"free_request_rate_limit_description" = "無料リクエストはレート制限が低く設定されています。残高をチャージすると上限が引き上げられ、作業を続けられます。";
 "remote_performance" = "リモートパフォーマンス";
 "avg_time_to_first_token" = "最初のトークンまでの平均時間";
 "observed_output" = "実測出力";
@@ -2624,6 +2624,7 @@
 "purchase_pending_approval" = "購入は承認待ちです。クレジットは自動的に追加されます。";
 "complete_purchase_on_stripe" = "Stripeで購入を完了してください。完了すると残高が更新されます。";
 "credit" = "クレジット";
+"x_credits" = "%@ クレジット";
 "finishing_sign_in" = "%@ サインインを完了しています…";
 "refreshing_cloud_compute" = "クラウド計算を更新中…";
 "local_code_router_url_not_configured" = "Local Code Router の URL が設定されていません。";

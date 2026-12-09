@@ -2889,7 +2889,7 @@
 "account_balance_topped_up" = "Đã nạp tiền vào tài khoản";
 "ready_to_continue" = "Sẵn sàng tiếp tục.";
 "free_request_rate_limit_reached" = "Đã đạt giới hạn tần suất yêu cầu miễn phí";
-"free_request_rate_limit_description" = "Các yêu cầu miễn phí có giới hạn tần suất thấp hơn. Hãy nạp từ $10 trở lên vào số dư để mở khóa giới hạn cao hơn và tiếp tục xây dựng.";
+"free_request_rate_limit_description" = "Các yêu cầu miễn phí có giới hạn tần suất thấp hơn. Hãy nạp thêm vào số dư để mở khóa giới hạn cao hơn và tiếp tục xây dựng.";
 "remote_performance" = "Hiệu năng từ xa";
 "avg_time_to_first_token" = "Thời gian TB đến token đầu tiên";
 "observed_output" = "Đầu ra quan sát được";
@@ -2899,6 +2899,7 @@
 "purchase_pending_approval" = "Giao dịch mua đang chờ phê duyệt. Tín dụng sẽ được cộng tự động.";
 "complete_purchase_on_stripe" = "Hoàn tất giao dịch trên Stripe. Số dư sẽ được cập nhật khi thành công.";
 "credit" = "tín dụng";
+"x_credits" = "%@ tín dụng";
 "finishing_sign_in" = "Đang hoàn tất đăng nhập %@…";
 "refreshing_cloud_compute" = "Đang làm mới Điện toán đám mây…";
 "local_code_router_url_not_configured" = "Chưa cấu hình URL của Local Code Router.";

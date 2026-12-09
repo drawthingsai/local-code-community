@@ -2591,7 +2591,7 @@
 "account_balance_topped_up" = "帳戶餘額已儲值";
 "ready_to_continue" = "可以繼續了。";
 "free_request_rate_limit_reached" = "已達到免費請求速率限制";
-"free_request_rate_limit_description" = "免費請求的速率限制較低。向餘額儲值 $10 或以上即可解鎖更高限額並繼續創作。";
+"free_request_rate_limit_description" = "免費請求的速率限制較低。為餘額儲值即可解鎖更高限額並繼續創作。";
 "remote_performance" = "遠端效能";
 "avg_time_to_first_token" = "平均首權杖時間";
 "observed_output" = "實測輸出";
@@ -2601,6 +2601,7 @@
 "purchase_pending_approval" = "購買正在等待核准。額度將自動加入。";
 "complete_purchase_on_stripe" = "請在 Stripe 上完成購買。購買成功後餘額將更新。";
 "credit" = "額度";
+"x_credits" = "%@ 額度";
 "finishing_sign_in" = "正在完成 %@ 登入…";
 "refreshing_cloud_compute" = "正在重新整理雲計算…";
 "local_code_router_url_not_configured" = "未設定 Local Code Router URL。";

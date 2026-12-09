@@ -2592,7 +2592,7 @@
 "account_balance_topped_up" = "账户余额已充值";
 "ready_to_continue" = "可以继续了。";
 "free_request_rate_limit_reached" = "已达到免费请求速率限制";
-"free_request_rate_limit_description" = "免费请求的速率限制较低。向余额充值 $10 或以上即可解锁更高限额并继续创作。";
+"free_request_rate_limit_description" = "免费请求的速率限制较低。为余额充值即可解锁更高限额并继续创作。";
 "remote_performance" = "远程性能";
 "avg_time_to_first_token" = "平均首令牌时间";
 "observed_output" = "实测输出";
@@ -2602,6 +2602,7 @@
 "purchase_pending_approval" = "购买正在等待批准。额度将自动添加。";
 "complete_purchase_on_stripe" = "请在 Stripe 上完成购买。购买成功后余额将更新。";
 "credit" = "额度";
+"x_credits" = "%@ 额度";
 "finishing_sign_in" = "正在完成 %@ 登录…";
 "refreshing_cloud_compute" = "正在刷新云计算…";
 "local_code_router_url_not_configured" = "未配置 Local Code Router URL。";

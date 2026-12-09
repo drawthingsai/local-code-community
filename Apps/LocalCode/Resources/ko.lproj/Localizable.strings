@@ -2617,7 +2617,7 @@
 "account_balance_topped_up" = "계정 잔액이 충전되었습니다";
 "ready_to_continue" = "계속할 준비가 되었습니다.";
 "free_request_rate_limit_reached" = "무료 요청 속도 제한에 도달했습니다";
-"free_request_rate_limit_description" = "무료 요청은 속도 제한이 더 낮습니다. 잔액에 $10 이상 충전하면 더 높은 한도가 적용되어 계속 작업할 수 있습니다.";
+"free_request_rate_limit_description" = "무료 요청은 속도 제한이 더 낮습니다. 잔액을 충전하면 더 높은 한도가 적용되어 계속 작업할 수 있습니다.";
 "remote_performance" = "원격 성능";
 "avg_time_to_first_token" = "첫 토큰까지 평균 시간";
 "observed_output" = "관측된 출력";
@@ -2627,6 +2627,7 @@
 "purchase_pending_approval" = "구매 승인 대기 중입니다. 크레딧은 자동으로 추가됩니다.";
 "complete_purchase_on_stripe" = "Stripe에서 구매를 완료하세요. 완료되면 잔액이 업데이트됩니다.";
 "credit" = "크레딧";
+"x_credits" = "%@ 크레딧";
 "finishing_sign_in" = "%@ 로그인을 완료하는 중…";
 "refreshing_cloud_compute" = "클라우드 컴퓨팅 새로 고치는 중…";
 "local_code_router_url_not_configured" = "Local Code Router URL이 구성되지 않았습니다.";

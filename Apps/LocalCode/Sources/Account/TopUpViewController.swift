@@ -178,15 +178,6 @@ final class TopUpViewController: UIViewController {
     return label
   }()
 
-  private lazy var descriptionLabel: UILabel = {
-    let label = UILabel()
-    label.text = LocalizedString.forKey("cash_description")
-    label.textColor = .tertiaryText
-    label.numberOfLines = 0
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 11), bindTo: label)
-    return label
-  }()
-
   private lazy var statusLabel: UILabel = {
     let label = UILabel()
     label.text = LocalizedString.forKey("add_more_funds")
@@ -236,7 +227,6 @@ final class TopUpViewController: UIViewController {
     view.backgroundColor = .tertiaryBackground
     view.addSubview(cashIconView)
     view.addSubview(balanceLabel)
-    view.addSubview(descriptionLabel)
     view.addSubview(statusLabel)
     let purchaseStack = UIStackView(arrangedSubviews: [productStackView, purchaseStatusView])
     purchaseStack.axis = .vertical
@@ -249,18 +239,15 @@ final class TopUpViewController: UIViewController {
     balanceLabel.snp.makeConstraints { make in
       make.leading.equalTo(cashIconView.snp.trailing).offset(12)
       make.trailing.equalToSuperview().inset(20)
-      make.top.equalTo(cashIconView).offset(2)
-    }
-    descriptionLabel.snp.makeConstraints { make in
-      make.leading.equalTo(balanceLabel)
-      make.trailing.equalToSuperview().inset(20)
-      make.top.equalTo(balanceLabel.snp.bottom)
+      make.top.greaterThanOrEqualTo(cashIconView)
+      make.centerY.equalTo(cashIconView).priority(.low)
     }
     statusLabel.snp.makeConstraints { make in
       make.leading.equalTo(cashIconView)
       make.trailing.equalToSuperview().inset(24)
-      make.top.equalTo(descriptionLabel.snp.bottom).offset(20)
+      make.top.greaterThanOrEqualTo(balanceLabel.snp.bottom).offset(20)
       make.top.greaterThanOrEqualTo(cashIconView.snp.bottom).offset(20)
+      make.top.equalTo(cashIconView.snp.bottom).offset(20).priority(.low)
     }
     purchaseStack.snp.makeConstraints { make in
       make.top.equalTo(statusLabel.snp.bottom).offset(8)
@@ -432,10 +419,9 @@ final class TopUpViewController: UIViewController {
     var iconName: String?
     switch purchaseStatus {
     case .ready: break
-    case .purchasing(let productID):
-      let amount =
-        products.first(where: { $0.id == productID })?.amount ?? LocalizedString.forKey("credit")
-      message = LocalizedString.format(key: "adding_x_to_balance", amount)
+    case .purchasing:
+      // "Updating 9.99 credits balance…" does not read; name the balance instead.
+      message = LocalizedString.format(key: "adding_x_to_balance", LocalizedString.forKey("credit"))
       isBusy = true
     case .pending:
       message = LocalizedString.forKey("purchase_pending_approval")

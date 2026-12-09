@@ -2889,7 +2889,7 @@
 "account_balance_topped_up" = "Account balance topped up";
 "ready_to_continue" = "Ready to continue.";
 "free_request_rate_limit_reached" = "Free request rate limit reached";
-"free_request_rate_limit_description" = "Free requests have a lower rate limit. Add $10 or more to your balance to unlock a higher limit and keep building.";
+"free_request_rate_limit_description" = "Free requests have a lower rate limit. Top up your balance to unlock a higher limit and keep building.";
 "remote_performance" = "Remote Performance";
 "avg_time_to_first_token" = "Avg. Time to First Token";
 "observed_output" = "Observed Output";
@@ -2899,6 +2899,7 @@
 "purchase_pending_approval" = "Purchase pending approval. Credit will be added automatically.";
 "complete_purchase_on_stripe" = "Complete your purchase on Stripe. Your balance updates once it succeeds.";
 "credit" = "credit";
+"x_credits" = "%@ credits";
 "finishing_sign_in" = "Finishing %@ sign-in…";
 "refreshing_cloud_compute" = "Refreshing Cloud Compute…";
 "local_code_router_url_not_configured" = "The Local Code Router URL is not configured.";

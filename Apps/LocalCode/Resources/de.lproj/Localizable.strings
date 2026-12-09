@@ -2267,7 +2267,7 @@
 
 "Cash" = "Bargeld";
 
-"purchase_success_message" = "%@ wurde Ihrem Wallet hinzugefügt.";
+"purchase_success_message" = "%@ wurden Ihrem Wallet hinzugefügt.";
 
 "purchase_failure_message" = "Kauf fehlgeschlagen. Es wurde keine Zahlung vorgenommen.";
 
@@ -2616,7 +2616,7 @@
 "account_balance_topped_up" = "Kontostand aufgeladen";
 "ready_to_continue" = "Bereit zum Fortfahren.";
 "free_request_rate_limit_reached" = "Limit für kostenlose Anfragen erreicht";
-"free_request_rate_limit_description" = "Kostenlose Anfragen haben ein niedrigeres Limit. Laden Sie mindestens 10 $ auf, um ein höheres Limit freizuschalten und weiterzuarbeiten.";
+"free_request_rate_limit_description" = "Kostenlose Anfragen haben ein niedrigeres Limit. Laden Sie Ihr Guthaben auf, um ein höheres Limit freizuschalten und weiterzuarbeiten.";
 "remote_performance" = "Remote-Leistung";
 "avg_time_to_first_token" = "Durchschn. Zeit bis zum ersten Token";
 "observed_output" = "Beobachtete Ausgabe";
@@ -2626,6 +2626,7 @@
 "purchase_pending_approval" = "Kauf wartet auf Genehmigung. Das Guthaben wird automatisch hinzugefügt.";
 "complete_purchase_on_stripe" = "Schließe den Kauf bei Stripe ab. Dein Guthaben aktualisiert sich danach.";
 "credit" = "Guthaben";
+"x_credits" = "%@ Credits";
 "finishing_sign_in" = "%@-Anmeldung wird abgeschlossen…";
 "refreshing_cloud_compute" = "Cloud-Rechenleistung wird aktualisiert…";
 "local_code_router_url_not_configured" = "Die Local Code Router-URL ist nicht konfiguriert.";
