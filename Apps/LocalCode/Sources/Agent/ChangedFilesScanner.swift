@@ -26,8 +26,8 @@ final class ChangedFilesScanner {
   private static let maximumFileCount = 50_000
   /// The most files a round keeps. A reply shows them all when its list is open, and this many
   /// still fit in the chat of an iPhone Duo below three lines of the reply. Unfolded, its chat is
-  /// 399 pt tall; the reply's last three lines, the row under them and All files take 128 pt, which
-  /// leaves room for eight 32 pt rows.
+  /// 399 pt tall; the reply's last three lines, the row under them, the card's edges and All files
+  /// take 141 pt, which leaves room for eight 32 pt rows.
   static let maximumChangedFileCount = 8
 
   private final class ScanContext {

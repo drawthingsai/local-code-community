@@ -35,6 +35,12 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
         systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11))!
       symbol.draw(at: CGPoint(x: (16 - symbol.size.width) / 2, y: (16 - symbol.size.height) / 2))
     }.withRenderingMode(.alwaysTemplate)
+  private static let folderIcon = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16))
+    .image { _ in
+      let symbol = UIImage(
+        systemName: "folder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12))!
+      symbol.draw(at: CGPoint(x: (16 - symbol.size.width) / 2, y: (16 - symbol.size.height) / 2))
+    }.withRenderingMode(.alwaysTemplate)
 
   weak var delegate: ProjectHistoryAssistantViewCellDelegate?
 
@@ -58,32 +64,38 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
   var changedFiles = ChangedFiles() {
     didSet {
       guard changedFiles != oldValue else { return }
-      for case let row as UIButton in changedFilesStackView.arrangedSubviews
-      where row !== allFilesButton {
-        row.removeFromSuperview()
-      }
-      for (index, path) in changedFiles.paths.enumerated() {
+      changedFilesStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+      for path in changedFiles.paths {
         let name = (path as NSString).lastPathComponent
-        let folder = (path as NSString).deletingLastPathComponent
+        // Written like the project bar writes folders, so a file at the top shows ./ too.
+        let folder = "./" + (path as NSString).deletingLastPathComponent
         let isImage =
           UTType(filenameExtension: (path as NSString).pathExtension)?.conforms(to: .image) == true
         let row = UIButton(type: .custom)
-        var configuration = UIButton.Configuration.plain()
+        var configuration = UIButton.Configuration.filled()
         configuration.image = isImage ? Self.imageFileIcon : Self.fileIcon
         configuration.imagePadding = 8
         configuration.contentInsets = NSDirectionalEdgeInsets(
           top: 0, leading: 8, bottom: 0, trailing: 8)
+        configuration.cornerStyle = .fixed
+        configuration.background.cornerRadius = 8
+        configuration.background.backgroundColor = .clear
         configuration.baseForegroundColor = .senaryText
         configuration.titleLineBreakMode = .byTruncatingTail
         row.configuration = configuration
+        row.configurationUpdateHandler = {
+          guard var configuration = $0.configuration else { return }
+          configuration.background.backgroundColor = $0.isHighlighted ? .quinaryBackground : .clear
+          $0.configuration = configuration
+        }
         row.contentHorizontalAlignment = .leading
         // The name and its folder differ in size, which a title font transformer would undo.
-        FontMetrics.default.scaleFont(.systemFont(ofSize: 15), bindTo: row) { row, font in
+        FontMetrics.default.scaleFont(.systemFont(ofSize: 14), bindTo: row) { row, font in
           var title = AttributedString(name + "\u{2002}")
           title.font = font
           title.foregroundColor = .label
           var folderTitle = AttributedString(folder)
-          folderTitle.font = font.withSize(font.pointSize * 13 / 15)
+          folderTitle.font = font.withSize(font.pointSize * 12 / 14)
           folderTitle.foregroundColor = .quaternaryText
           row.configuration?.attributedTitle = title + folderTitle
         }
@@ -97,11 +109,9 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
             self.delegate?.projectHistoryAssistantViewCell(
               self, didSelectChangedFile: resolution.url, from: row)
           }, for: .touchUpInside)
-        changedFilesStackView.insertArrangedSubview(row, at: index)
+        changedFilesStackView.addArrangedSubview(row)
         row.snp.makeConstraints { make in
-          make.width.equalToSuperview()
-          // Yields while the collection view still has the height from before the list opened.
-          make.height.equalTo(32).priority(999)
+          make.height.equalTo(32)
         }
       }
       var title = AttributedString("· ")
@@ -118,28 +128,10 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
       } else {
         copyButtonLeadingToChangedFilesConstraint?.activate()
       }
-      isChangedFilesExpanded = false
+      setChangedFilesExpanded(false, animated: false)
     }
   }
-  private var isChangedFilesExpanded = false {
-    didSet {
-      guard isChangedFilesExpanded != oldValue else { return }
-      let chevron =
-        isChangedFilesExpanded
-        ? #imageLiteral(resourceName: "chevron-up-16")
-        : #imageLiteral(resourceName: "chevron-down-16")
-      changedFilesButton.configuration?.image = chevron.withRenderingMode(.alwaysTemplate)
-      changedFilesStackView.isHidden = !isChangedFilesExpanded
-      if isChangedFilesExpanded {
-        metadataBottomConstraint?.deactivate()
-        changedFilesBottomConstraint?.activate()
-      } else {
-        changedFilesBottomConstraint?.deactivate()
-        metadataBottomConstraint?.activate()
-      }
-      setNeedsLayout()
-    }
-  }
+  private var isChangedFilesExpanded = false
   private lazy var markdownTextView: MarkdownTextView = {
     let textView = MarkdownTextView(frame: .zero, textContainer: nil)
     textView.onExpandMedia = { [weak self] url, view in
@@ -251,20 +243,31 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
     button.addAction(
       UIAction { [weak self] _ in
         guard let self else { return }
-        self.isChangedFilesExpanded.toggle()
-        (self.superview as? UICollectionView)?.collectionViewLayout.invalidateLayout()
+        self.setChangedFilesExpanded(!self.isChangedFilesExpanded, animated: true)
       }, for: .touchUpInside)
     return button
   }()
+  /// The list's last row, in the color of the reply's links, which open files too.
   private lazy var allFilesButton: UIButton = {
     let button = UIButton(type: .custom)
-    var configuration = UIButton.Configuration.plain()
+    var configuration = UIButton.Configuration.filled()
     configuration.title = LocalizedString.forKey("all_files_dot")
+    configuration.image = Self.folderIcon
+    configuration.imagePadding = 8
     configuration.contentInsets = NSDirectionalEdgeInsets(
       top: 0, leading: 8, bottom: 0, trailing: 8)
-    configuration.baseForegroundColor = .senaryText
+    configuration.cornerStyle = .fixed
+    configuration.background.cornerRadius = 8
+    configuration.background.backgroundColor = .clear
+    configuration.baseForegroundColor = .link
     button.configuration = configuration
-    FontMetrics.default.scaleFont(.systemFont(ofSize: 13, weight: .medium), bindTo: button)
+    button.configurationUpdateHandler = {
+      guard var configuration = $0.configuration else { return }
+      configuration.background.backgroundColor = $0.isHighlighted ? .quinaryBackground : .clear
+      $0.configuration = configuration
+    }
+    button.contentHorizontalAlignment = .leading
+    FontMetrics.default.scaleFont(.systemFont(ofSize: 14), bindTo: button)
     button.addAction(
       UIAction { [weak self] _ in
         guard let self else { return }
@@ -272,16 +275,33 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
       }, for: .touchUpInside)
     return button
   }()
+  /// Spans the card like dividers elsewhere in the app; only the rows are inset, for their
+  /// highlights.
+  private lazy var allFilesSeparatorView: UIView = {
+    let view = UIView(frame: .zero)
+    view.backgroundColor = .primaryBorder
+    return view
+  }()
   private lazy var changedFilesStackView: UIStackView = {
-    let stackView = UIStackView(arrangedSubviews: [allFilesButton])
+    let stackView = UIStackView(frame: .zero)
     stackView.axis = .vertical
-    stackView.alignment = .leading
-    stackView.isHidden = true
     return stackView
   }()
+  /// The card the changed files are listed in.
+  private lazy var changedFilesView: BorderView = {
+    let view = BorderView.defaultBorderView(cornerRadius: 12)
+    view.alpha = 0
+    return view
+  }()
+  /// Grows with the row to show the list, so the list slides out from under the count as it opens.
+  private lazy var changedFilesClipView: UIView = {
+    let view = UIView(frame: .zero)
+    view.clipsToBounds = true
+    return view
+  }()
   private lazy var metadataView = UIView(frame: .zero)
-  private var metadataBottomConstraint: Constraint?
-  private var changedFilesBottomConstraint: Constraint?
+  private var changedFilesOpenConstraint: Constraint?
+  private var changedFilesClosedConstraint: Constraint?
   private var copyButtonTrailingConstraint: Constraint?
   private var copyButtonLeadingToChangedFilesConstraint: Constraint?
   private var continueButtonTrailingConstraint: Constraint?
@@ -294,7 +314,11 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
     contentView.backgroundColor = .clear
     contentView.addSubview(markdownTextView)
     contentView.addSubview(metadataView)
-    contentView.addSubview(changedFilesStackView)
+    contentView.addSubview(changedFilesClipView)
+    changedFilesClipView.addSubview(changedFilesView)
+    changedFilesView.addSubview(changedFilesStackView)
+    changedFilesView.addSubview(allFilesSeparatorView)
+    changedFilesView.addSubview(allFilesButton)
     metadataView.addSubview(datetimeLabel)
     metadataView.addSubview(changedFilesButton)
     metadataView.addSubview(copyButton)
@@ -308,22 +332,40 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
       make.leading.equalToSuperview()
       // Yields only in a row narrower than its buttons, such as before the cell has its width.
       make.trailing.lessThanOrEqualToSuperview().priority(999)
-      metadataBottomConstraint = make.bottom.equalToSuperview().constraint
     }
-    // The rows' insets line their icons up with the reply's text.
+    changedFilesClipView.snp.makeConstraints { make in
+      make.top.equalTo(metadataView.snp.bottom)
+      make.leading.trailing.bottom.equalToSuperview()
+      // Below the reply text's hugging: while the row is still taller than its closed height, the
+      // clip view takes the extra height, so the list slides back under the count.
+      changedFilesClosedConstraint =
+        make.height.equalTo(0).priority(.low.advanced(by: -1)).constraint
+    }
+    changedFilesView.snp.makeConstraints { make in
+      make.top.equalToSuperview().offset(8)
+      make.leading.equalToSuperview()
+      make.trailing.lessThanOrEqualToSuperview()
+      // As narrow as its longest row allows.
+      make.width.equalTo(0).priority(.low.advanced(by: -1))
+      // Below the reply text's compression resistance: while the row is still shorter than the
+      // open list, the clip view cuts the list off rather than the text.
+      changedFilesOpenConstraint =
+        make.bottom.equalToSuperview().priority(.high.advanced(by: -1))
+        .constraint
+    }
+    changedFilesOpenConstraint?.deactivate()
     changedFilesStackView.snp.makeConstraints { make in
-      make.top.equalTo(metadataView.snp.bottom).offset(4)
-      make.leading.equalToSuperview().offset(-8)
-      make.trailing.equalToSuperview()
+      make.top.leading.trailing.equalToSuperview().inset(4)
     }
-    // Made inactive: until the list opens, the metadata row ends the cell.
-    changedFilesBottomConstraint =
-      changedFilesStackView.snp.prepareConstraints { make in
-        make.bottom.equalToSuperview()
-      }.first
+    allFilesSeparatorView.snp.makeConstraints { make in
+      make.top.equalTo(changedFilesStackView.snp.bottom)
+      make.leading.trailing.equalToSuperview()
+      make.height.equalTo(1)
+    }
     allFilesButton.snp.makeConstraints { make in
-      // Yields while the collection view still has the height from before the list opened.
-      make.height.equalTo(32).priority(999)
+      make.top.equalTo(allFilesSeparatorView.snp.bottom)
+      make.leading.trailing.bottom.equalToSuperview().inset(4)
+      make.height.equalTo(32)
     }
     datetimeLabel.snp.makeConstraints { make in
       make.leading.centerY.equalToSuperview()
@@ -403,7 +445,7 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
     markdownTextView.removeEmbeddedMedia()
     markdownTextView.resignFirstResponder()
     markdownTextView.selectedTextRange = nil
-    isChangedFilesExpanded = false
+    setChangedFilesExpanded(false, animated: false)
   }
 
   deinit {
@@ -441,6 +483,36 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
       copyButton.imageView?.layer.removeAllAnimations()
       copyCheckImageView.layer.removeAllAnimations()
       UIView.performWithoutAnimation(updateIcons)
+    }
+  }
+
+  private func setChangedFilesExpanded(_ expanded: Bool, animated: Bool) {
+    guard expanded != isChangedFilesExpanded else { return }
+    isChangedFilesExpanded = expanded
+    let chevron =
+      expanded
+      ? #imageLiteral(resourceName: "chevron-up-16")
+      : #imageLiteral(resourceName: "chevron-down-16")
+    changedFilesButton.configuration?.image = chevron.withRenderingMode(.alwaysTemplate)
+    if expanded {
+      changedFilesClosedConstraint?.deactivate()
+      changedFilesOpenConstraint?.activate()
+    } else {
+      changedFilesOpenConstraint?.deactivate()
+      changedFilesClosedConstraint?.activate()
+    }
+    guard animated else {
+      changedFilesView.layer.removeAllAnimations()
+      changedFilesView.alpha = expanded ? 1 : 0
+      return
+    }
+    UIView.animate(
+      withDuration: 0.25, delay: 0,
+      options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]
+    ) {
+      self.changedFilesView.alpha = expanded ? 1 : 0
+      // The collection view resizes the row inside this animation.
+      self.invalidateIntrinsicContentSize()
     }
   }
 
