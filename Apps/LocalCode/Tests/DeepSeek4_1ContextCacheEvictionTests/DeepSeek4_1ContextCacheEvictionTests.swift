@@ -9,16 +9,18 @@ import XCTest
 final class DeepSeek4_1ContextCacheEvictionTests: XCTestCase {
   private typealias Context = DeepSeek4_1ContextCacheEvictionManager.Context
 
-  private static let gib = 1 << 30
   /// Three source layers at ratio 2 and one at ratio 1, 512 compressed and 128 indexer Float16
   /// columns each, for 4,096 tokens.
   private static let sliceBytes = (3 * 2_048 + 4_096) * (512 + 128) * 2
   /// The raw lengths, every layer's and drafter stage's full raw window, and the drafter's target
   /// rows.
   private static let checkpointBytes = 40 * 4 + (40 + 3) * 128 * 512 * 2 + 128 * 3 * 5_120 * 4
-  /// With one checkpoint a context, the limit is 256 slices and one checkpoint.
+  /// With one checkpoint a context, a full context is 256 slices and one checkpoint. The tests run
+  /// on a Mac, where the limit is 32 GiB if that is more.
   private static let checkpointStride = 1 << 20
-  private static let limit = 256 * sliceBytes + checkpointBytes
+  private static let limit = max(256 * sliceBytes + checkpointBytes, 32 << 30)
+  /// A third of the limit, which the seeded slices are sized in.
+  private static let unit = limit / 3
 
   private var directory: URL!
   private var storePath: String!
@@ -163,15 +165,15 @@ final class DeepSeek4_1ContextCacheEvictionTests: XCTestCase {
     let (p, q, r, s, n) = (key(1), key(2), key(3), key(4), key(5))
     seed(
       [
-        entry(p, segment: Self.gib / 4, checkpoint: Self.gib, access: 100),
-        entry(q, parent: p, segment: Self.gib / 4, checkpoint: Self.gib, access: 100),
-        entry(r, parent: p, segment: Self.gib / 4, access: 200),
-        entry(s, segment: Self.gib / 4, checkpoint: Self.gib / 2, access: 300),
+        entry(p, segment: Self.unit / 4, checkpoint: Self.unit, access: 100),
+        entry(q, parent: p, segment: Self.unit / 4, checkpoint: Self.unit, access: 100),
+        entry(r, parent: p, segment: Self.unit / 4, access: 200),
+        entry(s, segment: Self.unit / 4, checkpoint: Self.unit / 2, access: 300),
       ],
       tensorKeys: [p, q, s].flatMap { ["\($0)/compressed/2/kv", "\($0)/raw_lengths"] } + [
         "\(r)/compressed/2/kv"
       ])
-    XCTAssertGreaterThan(7 * Self.gib / 2, Self.limit)
+    XCTAssertGreaterThan(7 * Self.unit / 2, Self.limit)
     save(Context(parentKey: s, keys: [n]))
     let entries = entries()
     // r has no checkpoint and nothing extends it, so it goes first even though p is older. That is
@@ -179,8 +181,8 @@ final class DeepSeek4_1ContextCacheEvictionTests: XCTestCase {
     // keeps its KV.
     XCTAssertEqual(Set(entries.keys), [p, q, s, n])
     XCTAssertEqual(entries[p]?.snapshotBytes, 0)
-    XCTAssertEqual(entries[q]?.snapshotBytes, Int64(Self.gib))
-    XCTAssertEqual(entries[s]?.snapshotBytes, Int64(Self.gib / 2))
+    XCTAssertEqual(entries[q]?.snapshotBytes, Int64(Self.unit))
+    XCTAssertEqual(entries[s]?.snapshotBytes, Int64(Self.unit / 2))
     XCTAssertEqual(entries[s]?.lastAccess, entries[n]?.lastAccess)
     XCTAssertEqual(
       tensorKeys(),
@@ -195,10 +197,10 @@ final class DeepSeek4_1ContextCacheEvictionTests: XCTestCase {
     let otherModel = String(format: "%064x/deepseek4", 1)
     seed(
       [
-        entry(c1, segment: 5 * Self.gib / 2, access: 100),
-        entry(c2, parent: c1, segment: Self.gib, access: 100),
-        entry(d, segment: Self.gib / 2, checkpoint: Self.gib / 4, access: 50),
-        entry(otherModel, segment: 8 * Self.gib),
+        entry(c1, segment: 5 * Self.unit / 2, access: 100),
+        entry(c2, parent: c1, segment: Self.unit, access: 100),
+        entry(d, segment: Self.unit / 2, checkpoint: Self.unit / 4, access: 50),
+        entry(otherModel, segment: 8 * Self.unit),
       ],
       tensorKeys: [c1, c2, d, otherModel].map { "\($0)/compressed/2/kv" } + ["suspension/1/state"])
     save(Context(keys: [n]))

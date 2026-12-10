@@ -4,7 +4,8 @@ import LLM
 import NNC
 import SQLiteDflat
 
-/// Keeps DeepSeek 4.1's part of a project's context cache to one full context.
+/// Keeps DeepSeek 4.1's part of a project's context cache to one full context, or to 32 GiB on a
+/// Mac if that is more.
 ///
 /// A `ContextCacheEntry` records each slice, `<hash>/deepseek4_1/<mode>`, with the slice it
 /// extends. Every slice has the compressed and indexer KV the slices after it need, and a
@@ -54,11 +55,19 @@ struct DeepSeek4_1ContextCacheEvictionManager: ContextCacheEvictionManager {
   }
 
   /// One full context: a slice every `checkpointStorageStride` tokens up to the generator's
-  /// ceiling, and a checkpoint every `checkpointStride`.
+  /// ceiling, and a checkpoint every `checkpointStride`. A Mac has the disk to keep more threads
+  /// than that, so there the limit is at least 32 GiB. An iPad app on a Mac counts as a Mac.
   private var limit: Int {
     let length = DeepSeek4_1TextGenerator.maximumContextLength
-    return length / DeepSeek4_1ContextCache.checkpointStorageStride * sliceBytes
+    let tokenLimit =
+      length / DeepSeek4_1ContextCache.checkpointStorageStride * sliceBytes
       + length / checkpointStride * checkpointBytes
+    #if os(macOS)
+      let isMac = true
+    #else
+      let isMac = ProcessInfo.processInfo.isMacCatalystApp
+    #endif
+    return isMac ? max(tokenLimit, 32 * 1_024 * 1_024 * 1_024) : tokenLimit
   }
 
   func save(store: DynamicGraph.Store, context: Context) {

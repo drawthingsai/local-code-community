@@ -5,7 +5,8 @@ import LLM
 import NNC
 import SQLiteDflat
 
-/// Keeps Qwen 3.5's part of a project's context cache to one full context.
+/// Keeps Qwen 3.5's part of a project's context cache to one full context, or to 32 GiB on a Mac
+/// if that is more.
 ///
 /// A `ContextCacheEntry` records each slice, `<hash>`, one checkpoint stride long, with the slice
 /// it extends. Every slice has the attention and drafter KV the slices after it need, and a
@@ -64,9 +65,17 @@ struct Qwen3_5ContextCacheEvictionManager: ContextCacheEvictionManager {
   }
 
   /// One full context: a slice and its checkpoint every `checkpointStride` tokens up to the
-  /// generator's ceiling.
+  /// generator's ceiling. A Mac has the disk to keep more threads than that, so there the limit is
+  /// at least 32 GiB. An iPad app on a Mac counts as a Mac.
   private var limit: Int {
-    Qwen3_5TextGenerator.maximumContextLength / checkpointStride * (sliceBytes + checkpointBytes)
+    let tokenLimit =
+      Qwen3_5TextGenerator.maximumContextLength / checkpointStride * (sliceBytes + checkpointBytes)
+    #if os(macOS)
+      let isMac = true
+    #else
+      let isMac = ProcessInfo.processInfo.isMacCatalystApp
+    #endif
+    return isMac ? max(tokenLimit, 32 * 1_024 * 1_024 * 1_024) : tokenLimit
   }
 
   func save(store: DynamicGraph.Store, context: Context) {

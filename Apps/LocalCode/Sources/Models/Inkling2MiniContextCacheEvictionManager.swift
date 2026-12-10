@@ -4,7 +4,8 @@ import LLM
 import NNC
 import SQLiteDflat
 
-/// Keeps Inkling 2 Mini's part of a project's context cache within its token budget.
+/// Keeps Inkling 2 Mini's part of a project's context cache within its token budget, or 32 GiB
+/// on a Mac if that is more.
 ///
 /// A `ContextCacheEntry` records each slice, `<hash>/inkling2_mini`, with the slice it extends.
 /// Every slice has the full-attention keys and values the slices after it need, and a checkpoint
@@ -56,11 +57,19 @@ struct Inkling2MiniContextCacheEvictionManager: ContextCacheEvictionManager {
   }
 
   /// A slice every `checkpointStorageStride` tokens and a checkpoint every `checkpointStride` up
-  /// to the generator's ceiling, at least 128K tokens.
+  /// to the generator's ceiling, at least 128K tokens. A Mac has the disk to keep more threads
+  /// than that, so there the limit is at least 32 GiB. An iPad app on a Mac counts as a Mac.
   private var limit: Int {
     let length = max(128 * 1_024, Inkling2MiniTextGenerator.maximumContextLength)
-    return length / Inkling2MiniContextCache.checkpointStorageStride * sliceBytes
+    let tokenLimit =
+      length / Inkling2MiniContextCache.checkpointStorageStride * sliceBytes
       + length / checkpointStride * checkpointBytes
+    #if os(macOS)
+      let isMac = true
+    #else
+      let isMac = ProcessInfo.processInfo.isMacCatalystApp
+    #endif
+    return isMac ? max(tokenLimit, 32 * 1_024 * 1_024 * 1_024) : tokenLimit
   }
 
   func save(store: DynamicGraph.Store, context: Context) {

@@ -85,9 +85,11 @@ final class Qwen3_5ContextCacheTests: XCTestCase {
       isMTPEnabled: true, kvCache: caches.kv, draftCache: caches.draft, hasher: &restoredHasher)
     // X's first slice takes the cache three checkpoints and a slice over the limit. Besides it, the
     // cache holds X's first checkpoint, and a slice and checkpoint each for X's other three slices,
-    // Y's third and the slice Y saves next.
-    let limit =
-      Qwen3_5TextGenerator.maximumContextLength / checkpointStride * (sliceBytes + checkpointBytes)
+    // Y's third and the slice Y saves next. The tests run on a Mac, where the limit is 32 GiB if
+    // that is more than one full context.
+    let limit = max(
+      Qwen3_5TextGenerator.maximumContextLength / checkpointStride * (sliceBytes + checkpointBytes),
+      32 << 30)
     setSegmentBytes(
       storePath, key: xKeys[0],
       to: limit + 4 * checkpointBytes + sliceBytes - checkpointBytes

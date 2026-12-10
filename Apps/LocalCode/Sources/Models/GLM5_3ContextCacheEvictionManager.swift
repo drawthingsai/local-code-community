@@ -4,7 +4,8 @@ import LLM
 import NNC
 import SQLiteDflat
 
-/// Keeps GLM 5.3's part of a project's context cache within 512K tokens.
+/// Keeps GLM 5.3's part of a project's context cache within 512K tokens, or 32 GiB on a Mac if
+/// that is more.
 ///
 /// A `ContextCacheEntry` records each slice, `<hash>/glm5_3`, with the slice it extends. Every
 /// slice has the latent, indexer and pooled rows the slices after it need, and a checkpoint slice
@@ -63,11 +64,19 @@ struct GLM5_3ContextCacheEvictionManager: ContextCacheEvictionManager {
   }
 
   /// A slice every `checkpointStorageStride` tokens and a checkpoint every `checkpointStride` up
-  /// to 512K tokens.
+  /// to 512K tokens. A Mac has the disk to keep more threads than that, so there the limit is at
+  /// least 32 GiB. An iPad app on a Mac counts as a Mac.
   private var limit: Int {
     let length = 512 * 1_024
-    return length / GLM5_3ContextCache.checkpointStorageStride * sliceBytes
+    let tokenLimit =
+      length / GLM5_3ContextCache.checkpointStorageStride * sliceBytes
       + length / checkpointStride * checkpointBytes
+    #if os(macOS)
+      let isMac = true
+    #else
+      let isMac = ProcessInfo.processInfo.isMacCatalystApp
+    #endif
+    return isMac ? max(tokenLimit, 32 * 1_024 * 1_024 * 1_024) : tokenLimit
   }
 
   func save(store: DynamicGraph.Store, context: Context) {
