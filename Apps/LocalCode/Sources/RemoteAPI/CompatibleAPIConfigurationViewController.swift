@@ -61,14 +61,14 @@ final class CompatibleAPIConfigurationViewController: UIViewController {
     }
 
     let titleLabel = UILabel()
-    titleLabel.text = LocalizedString.forKey("remote_api")
+    titleLabel.text = LocalizedString.forKey("chat_completions_api")
     titleLabel.font = .preferredFont(forTextStyle: .headline)
     titleLabel.adjustsFontForContentSizeCategory = true
     titleLabel.textAlignment = .center
     titleLabel.numberOfLines = 0
     titleLabel.accessibilityTraits = .header
     let descriptionLabel = UILabel()
-    descriptionLabel.text = LocalizedString.forKey("remote_api_configuration_detail")
+    descriptionLabel.text = LocalizedString.forKey("chat_completions_api_configuration_detail")
     descriptionLabel.font = .preferredFont(forTextStyle: .footnote)
     descriptionLabel.adjustsFontForContentSizeCategory = true
     descriptionLabel.textAlignment = .center

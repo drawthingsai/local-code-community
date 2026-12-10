@@ -51,12 +51,13 @@ extension RemoteProvider {
         keyRequiredKey: "openrouter_api_key_required")
     case .openAICompatible:
       return RemoteProviderAppConfiguration(
-        title: LocalizedString.forKey("remote_api"),
-        profileTitle: LocalizedString.forKey("remote_api"),
+        title: LocalizedString.forKey("chat_completions_api"),
+        profileTitle: LocalizedString.forKey("chat_completions_api"),
         modelDictionaryKey: "openai_compatible_model",
         modelsDictionaryKey: "openai_compatible_models",
         baseURLDictionaryKey: "openai_compatible_base_url",
-        titleKey: "remote_api", detailKey: "remote_api_configuration_detail",
+        titleKey: "chat_completions_api",
+        detailKey: "chat_completions_api_configuration_detail",
         invalidKey: "remote_api_invalid_configuration",
         keyRequiredKey: "remote_api_key_required")
     case .openAI:

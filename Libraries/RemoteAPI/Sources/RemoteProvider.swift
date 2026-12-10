@@ -198,7 +198,7 @@ public struct RemoteProviderEndpoint: Equatable, Sendable {
         sessionConfiguration: sessionConfiguration, reasoningEffort: reasoningEffort)
     case .openAICompatible:
       guard authorization.kind == .apiKey || authorization.kind == .unauthenticated else {
-        throw RemoteChatError.authentication("OpenAI Compatible API does not support OAuth.")
+        throw RemoteChatError.authentication("Chat Completions API does not support OAuth.")
       }
       let configuration = try OpenAICompatibleConfiguration(
         baseURL: baseURL, model: model, maximumOutputTokens: maximumOutputTokens)

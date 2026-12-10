@@ -2764,8 +2764,8 @@
 "untitled" = "Untitled";
 "cannot_create_directory" = "Cannot Create Directory";
 "cannot_create_directory_message" = "Please choose a valid name that does not already exist.";
-"remote_api" = "OpenAI-Compatible API";
-"remote_api_configuration_detail" = "Connect to an OpenAI-compatible server.";
+"chat_completions_api" = "Chat Completions API";
+"chat_completions_api_configuration_detail" = "Connect to a server that supports the Chat Completions API.";
 "cloud_compute_configuration_detail" = "Sign in to manage Cloud Compute credit, credentials, and hosted models.";
 "remote_api_not_configured" = "Not Configured";
 "sign_in_to_local_code" = "Sign In to Local Code";
@@ -2786,7 +2786,7 @@
 "claude_api_invalid_configuration" = "Enter a Claude model identifier.";
 "claude_api_key_required" = "Enter an Anthropic API key.";
 "openrouter_api" = "OpenRouter";
-"openrouter_api_configuration_detail" = "Enter an OpenRouter model identifier (for example, openai/gpt-4o) and API key. Leave the key blank to keep the existing saved key.";
+"openrouter_api_configuration_detail" = "Enter an OpenRouter model identifier (for example, deepseek/deepseek-v4.1-flash) and API key. Leave the key blank to keep the existing saved key.";
 "openrouter_api_invalid_configuration" = "Enter an OpenRouter model identifier.";
 "openrouter_api_key_required" = "Enter an OpenRouter API key.";
 "remote_oauth_openai_action" = "Sign in with ChatGPT";
@@ -2796,7 +2796,6 @@
 "remote_oauth_device_message" = "Code %@ has been copied. Complete sign-in in the browser, then return to Local Code.";
 "remote_oauth_anthropic_message" = "Complete sign-in in the browser, then paste the authorization code or redirect URL below.";
 "remote_oauth_code_placeholder" = "Authorization code or redirect URL";
-"remote_oauth_openai_official_endpoint" = "ChatGPT sign-in requires the official https://api.openai.com endpoint.";
 "cloud_compute_by_draw_things" = "Cloud Compute (by Draw Things)";
 "account_balance" = "Account Balance";
 "add_funds" = "Add funds";
@@ -2918,7 +2917,6 @@
 "request_failed" = "Request failed.";
 "tool_view_now" = "Viewing";
 "tool_view_past" = "Viewed";
-"openai_compatible" = "OpenAI Compatible";
 "could_not_run_tool" = "Could not run %@";
 "could_not_open_browser" = "Could not open the browser.";
 "keychain_operation_failed" = "Keychain operation failed (%d).";
@@ -3039,7 +3037,7 @@
 "not_connected" = "Not connected";
 "api_key_connected" = "API key connected";
 "cloud_compute_by_draw_things_detail" = "Connect to cloud-hosted models with your Local Code account. Requires an internet connection. Data leaves your device.";
-"openai_compatible_api_detail" = "Use your own endpoint and API key to connect to an OpenAI compatible provider.";
+"chat_completions_api_detail" = "Use your own endpoint and API key to connect to a provider that supports the Chat Completions API.";
 "anthropic_detail" = "Connect to Claude with an API key or sign in with your Anthropic account.";
 "connected_choose_a_model_detail" = "Connected. Choose the model you’d like to use.";
 "connect_your_provider_to_continue" = "Connect your provider to continue.";
@@ -3131,7 +3129,7 @@
 "remove_download_detail" = "%1$@ will be deleted from this device, freeing %2$@. You can download it again anytime.";
 "serve" = "Serve";
 "api" = "API";
-"api_detail" = "Lets other apps on this Mac use a local model at %@ through the OpenAI Responses, Anthropic Messages and OpenAI Chat Completions APIs. For OpenAI clients, add /v1. With 0.0.0.0, other devices on your network can reach it too.";
+"api_detail" = "Lets other apps on this Mac use a local model at %@ through the Responses, Messages and Chat Completions APIs. For Responses and Chat Completions clients, add /v1. With 0.0.0.0, other devices on your network can reach it too.";
 "serve_model_detail" = "Choose which model answers requests. The model your chats use shares its memory with them, while another model needs memory of its own.";
 "serve_subtitle_detail" = "Other apps on this Mac can use a local model here.";
 "serve_off_detail" = "Turn on the API in the settings to start serving.";

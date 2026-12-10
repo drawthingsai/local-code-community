@@ -2507,8 +2507,8 @@
 "untitled" = "名称未設定";
 "cannot_create_directory" = "フォルダを作成できません";
 "cannot_create_directory_message" = "まだ存在しない有効な名前を選択してください。";
-"remote_api" = "OpenAI 互換 API";
-"remote_api_configuration_detail" = "OpenAI 互換サーバーに接続します。";
+"chat_completions_api" = "Chat Completions API";
+"chat_completions_api_configuration_detail" = "Chat Completions API 対応のサーバーに接続します。";
 "cloud_compute_configuration_detail" = "サインインして、Cloud Compute のクレジット、認証情報、ホスト型モデルを管理します。";
 "remote_api_not_configured" = "未設定";
 "sign_in_to_local_code" = "Local Codeにサインイン";
@@ -2529,7 +2529,7 @@
 "claude_api_invalid_configuration" = "Claude のモデル識別子を入力してください。";
 "claude_api_key_required" = "Anthropic API キーを入力してください。";
 "openrouter_api" = "OpenRouter";
-"openrouter_api_configuration_detail" = "OpenRouterのモデル識別子（例: openai/gpt-4o）とAPIキーを入力してください。保存済みのキーを維持する場合は、キーを空欄のままにします。";
+"openrouter_api_configuration_detail" = "OpenRouterのモデル識別子（例: deepseek/deepseek-v4.1-flash）とAPIキーを入力してください。保存済みのキーを維持する場合は、キーを空欄のままにします。";
 "openrouter_api_invalid_configuration" = "OpenRouterのモデル識別子を入力してください。";
 "openrouter_api_key_required" = "OpenRouterのAPIキーを入力してください。";
 "remote_oauth_openai_action" = "ChatGPTでサインイン";
@@ -2539,7 +2539,6 @@
 "remote_oauth_device_message" = "コード %@ をコピーしました。ブラウザでサインインを完了し、Local Codeに戻ってください。";
 "remote_oauth_anthropic_message" = "ブラウザでサインインを完了し、認可コードまたはリダイレクトURLを下に貼り付けてください。";
 "remote_oauth_code_placeholder" = "認可コードまたはリダイレクトURL";
-"remote_oauth_openai_official_endpoint" = "ChatGPTのサインインには公式エンドポイント https://api.openai.com が必要です。";
 "cloud_compute_by_draw_things" = "Cloud Compute（Draw Things 提供）";
 "account_balance" = "アカウント残高";
 "add_funds" = "チャージ";
@@ -2643,7 +2642,6 @@
 "request_failed" = "リクエストに失敗しました。";
 "tool_view_now" = "表示中";
 "tool_view_past" = "表示済み";
-"openai_compatible" = "OpenAI 互換";
 "could_not_run_tool" = "%@ を実行できませんでした";
 "could_not_open_browser" = "ブラウザを開けませんでした。";
 "keychain_operation_failed" = "キーチェーン操作に失敗しました（%d）。";
@@ -2767,7 +2765,7 @@
 "not_connected" = "未接続";
 "api_key_connected" = "APIキー接続済み";
 "cloud_compute_by_draw_things_detail" = "Local Code アカウントで、クラウドでホストされているモデルに接続します。インターネット接続が必要です。データはデバイスの外に送信されます。";
-"openai_compatible_api_detail" = "独自のエンドポイントと API キーを使って、OpenAI 互換のプロバイダに接続します。";
+"chat_completions_api_detail" = "独自のエンドポイントと API キーを使って、Chat Completions API 対応のプロバイダに接続します。";
 "anthropic_detail" = "API キーまたは Anthropic アカウントでのサインインで Claude に接続します。";
 "connected_choose_a_model_detail" = "接続しました。使用するモデルを選択してください。";
 "connect_your_provider_to_continue" = "続行するにはプロバイダを接続してください。";
@@ -2860,7 +2858,7 @@
 "remove" = "削除";
 "serve" = "サーバー";
 "api" = "API";
-"api_detail" = "このMac上の他のアプリが、%@ のOpenAI Responses、Anthropic Messages、OpenAI Chat Completions APIを通じてローカルモデルを使えるようにします。OpenAIのクライアントでは /v1 を付けてください。0.0.0.0を選ぶと、ネットワーク上の他のデバイスからもアクセスできます。";
+"api_detail" = "このMac上の他のアプリが、%@ のResponses、Messages、Chat Completions APIを通じてローカルモデルを使えるようにします。ResponsesとChat Completionsのクライアントでは /v1 を付けてください。0.0.0.0を選ぶと、ネットワーク上の他のデバイスからもアクセスできます。";
 "serve_model_detail" = "リクエストに応答するモデルを選択してください。チャットで使っているモデルはチャットとメモリを共有しますが、別のモデルには専用のメモリが必要です。";
 "serve_subtitle_detail" = "このMac上の他のアプリがここからローカルモデルを使えます。";
 "serve_off_detail" = "提供を始めるには、設定でAPIをオンにしてください。";

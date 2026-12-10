@@ -2485,8 +2485,8 @@
 "untitled" = "未命名";
 "cannot_create_directory" = "无法创建文件夹";
 "cannot_create_directory_message" = "请选择一个尚不存在的有效名称。";
-"remote_api" = "OpenAI 兼容 API";
-"remote_api_configuration_detail" = "连接到兼容 OpenAI 的服务器。";
+"chat_completions_api" = "Chat Completions API";
+"chat_completions_api_configuration_detail" = "连接到支持 Chat Completions API 的服务器。";
 "cloud_compute_configuration_detail" = "登录以管理 Cloud Compute 额度、凭据和托管模型。";
 "remote_api_not_configured" = "未配置";
 "sign_in_to_local_code" = "登录 Local Code";
@@ -2507,7 +2507,7 @@
 "claude_api_invalid_configuration" = "请输入 Claude 模型标识。";
 "claude_api_key_required" = "请输入 Anthropic API 密钥。";
 "openrouter_api" = "OpenRouter";
-"openrouter_api_configuration_detail" = "输入 OpenRouter 模型标识符（例如 openai/gpt-4o）和 API 密钥。若要保留已保存的密钥，请将密钥留空。";
+"openrouter_api_configuration_detail" = "输入 OpenRouter 模型标识符（例如 deepseek/deepseek-v4.1-flash）和 API 密钥。若要保留已保存的密钥，请将密钥留空。";
 "openrouter_api_invalid_configuration" = "请输入 OpenRouter 模型标识符。";
 "openrouter_api_key_required" = "请输入 OpenRouter API 密钥。";
 "remote_oauth_openai_action" = "使用 ChatGPT 登录";
@@ -2517,7 +2517,6 @@
 "remote_oauth_device_message" = "代码 %@ 已复制。请在浏览器中完成登录，然后返回 Local Code。";
 "remote_oauth_anthropic_message" = "请在浏览器中完成登录，然后在下方粘贴授权代码或重定向 URL。";
 "remote_oauth_code_placeholder" = "授权代码或重定向 URL";
-"remote_oauth_openai_official_endpoint" = "ChatGPT 登录需要官方 https://api.openai.com 端点。";
 "cloud_compute_by_draw_things" = "Cloud Compute（由 Draw Things 提供）";
 "account_balance" = "账户余额";
 "add_funds" = "充值";
@@ -2621,7 +2620,6 @@
 "request_failed" = "请求失败。";
 "tool_view_now" = "查看";
 "tool_view_past" = "已查看";
-"openai_compatible" = "OpenAI 兼容";
 "could_not_run_tool" = "无法运行 %@";
 "could_not_open_browser" = "无法打开浏览器。";
 "keychain_operation_failed" = "钥匙串操作失败（%d）。";
@@ -2745,7 +2743,7 @@
 "not_connected" = "未连接";
 "api_key_connected" = "API 密钥已连接";
 "cloud_compute_by_draw_things_detail" = "使用你的 Local Code 账户连接云端托管的模型。需要互联网连接。数据会离开你的设备。";
-"openai_compatible_api_detail" = "使用你自己的端点和 API 密钥连接 OpenAI 兼容的提供商。";
+"chat_completions_api_detail" = "使用你自己的端点和 API 密钥连接支持 Chat Completions API 的提供商。";
 "anthropic_detail" = "使用 API 密钥或登录你的 Anthropic 账户来连接 Claude。";
 "connected_choose_a_model_detail" = "已连接。请选择要使用的模型。";
 "connect_your_provider_to_continue" = "连接提供商后才能继续。";
@@ -2838,7 +2836,7 @@
 "remove" = "移除";
 "serve" = "服务";
 "api" = "API";
-"api_detail" = "让这台 Mac 上的其他应用通过 %@ 上的 OpenAI Responses、Anthropic Messages 和 OpenAI Chat Completions API 使用本地模型。OpenAI 客户端需加上 /v1。选择 0.0.0.0 后，网络中的其他设备也可以访问。";
+"api_detail" = "让这台 Mac 上的其他应用通过 %@ 上的 Responses、Messages 和 Chat Completions API 使用本地模型。Responses 和 Chat Completions 客户端需加上 /v1。选择 0.0.0.0 后，网络中的其他设备也可以访问。";
 "serve_model_detail" = "选择用于响应请求的模型。与聊天相同的模型会与聊天共享内存，其他模型则需要单独的内存。";
 "serve_subtitle_detail" = "这台 Mac 上的其他应用可以在此使用本地模型。";
 "serve_off_detail" = "在设置中打开 API 即可开始提供服务。";

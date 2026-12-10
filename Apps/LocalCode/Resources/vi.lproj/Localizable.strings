@@ -2764,8 +2764,8 @@
 "untitled" = "Không có tiêu đề";
 "cannot_create_directory" = "Không thể tạo thư mục";
 "cannot_create_directory_message" = "Vui lòng chọn một tên hợp lệ và chưa tồn tại.";
-"remote_api" = "API tương thích OpenAI";
-"remote_api_configuration_detail" = "Kết nối với máy chủ tương thích OpenAI.";
+"chat_completions_api" = "API Chat Completions";
+"chat_completions_api_configuration_detail" = "Kết nối với máy chủ hỗ trợ API Chat Completions.";
 "cloud_compute_configuration_detail" = "Đăng nhập để quản lý tín dụng, thông tin xác thực và các mô hình được lưu trữ của Điện toán đám mây.";
 "remote_api_not_configured" = "Chưa cấu hình";
 "sign_in_to_local_code" = "Đăng nhập vào Local Code";
@@ -2786,7 +2786,7 @@
 "claude_api_invalid_configuration" = "Nhập mã định danh mô hình Claude.";
 "claude_api_key_required" = "Nhập khóa API Anthropic.";
 "openrouter_api" = "OpenRouter";
-"openrouter_api_configuration_detail" = "Nhập mã định danh mô hình OpenRouter (ví dụ: openai/gpt-4o) và khóa API. Để trống ô khóa để giữ khóa đã lưu hiện có.";
+"openrouter_api_configuration_detail" = "Nhập mã định danh mô hình OpenRouter (ví dụ: deepseek/deepseek-v4.1-flash) và khóa API. Để trống ô khóa để giữ khóa đã lưu hiện có.";
 "openrouter_api_invalid_configuration" = "Nhập mã định danh mô hình OpenRouter.";
 "openrouter_api_key_required" = "Nhập khóa API OpenRouter.";
 "remote_oauth_openai_action" = "Đăng nhập bằng ChatGPT";
@@ -2796,7 +2796,6 @@
 "remote_oauth_device_message" = "Đã sao chép mã %@. Hãy hoàn tất đăng nhập trong trình duyệt, sau đó quay lại Local Code.";
 "remote_oauth_anthropic_message" = "Hãy hoàn tất đăng nhập trong trình duyệt, sau đó dán mã ủy quyền hoặc URL chuyển hướng vào bên dưới.";
 "remote_oauth_code_placeholder" = "Mã ủy quyền hoặc URL chuyển hướng";
-"remote_oauth_openai_official_endpoint" = "Đăng nhập bằng ChatGPT yêu cầu điểm cuối chính thức https://api.openai.com.";
 "cloud_compute_by_draw_things" = "Điện toán đám mây (của Draw Things)";
 "account_balance" = "Số dư tài khoản";
 "add_funds" = "Nạp tiền";
@@ -2918,7 +2917,6 @@
 "request_failed" = "Yêu cầu thất bại.";
 "tool_view_now" = "Đang xem";
 "tool_view_past" = "Đã xem";
-"openai_compatible" = "Tương thích OpenAI";
 "could_not_run_tool" = "Không thể chạy %@";
 "could_not_open_browser" = "Không thể mở trình duyệt.";
 "keychain_operation_failed" = "Thao tác với Chuỗi khóa thất bại (%d).";
@@ -3039,7 +3037,7 @@
 "not_connected" = "Chưa kết nối";
 "api_key_connected" = "Đã kết nối khóa API";
 "cloud_compute_by_draw_things_detail" = "Kết nối với các mô hình trên đám mây bằng tài khoản Local Code của bạn. Cần có kết nối internet. Dữ liệu sẽ rời khỏi thiết bị của bạn.";
-"openai_compatible_api_detail" = "Dùng điểm cuối và khóa API của riêng bạn để kết nối với nhà cung cấp tương thích OpenAI.";
+"chat_completions_api_detail" = "Dùng điểm cuối và khóa API của riêng bạn để kết nối với nhà cung cấp hỗ trợ API Chat Completions.";
 "anthropic_detail" = "Kết nối với Claude bằng khóa API hoặc đăng nhập bằng tài khoản Anthropic của bạn.";
 "connected_choose_a_model_detail" = "Đã kết nối. Chọn mô hình bạn muốn dùng.";
 "connect_your_provider_to_continue" = "Kết nối nhà cung cấp của bạn để tiếp tục.";
@@ -3131,7 +3129,7 @@
 "remove_download_detail" = "%1$@ sẽ bị xóa khỏi thiết bị này, giải phóng %2$@. Bạn có thể tải lại bất cứ lúc nào.";
 "serve" = "Phục vụ";
 "api" = "API";
-"api_detail" = "Cho phép các ứng dụng khác trên máy Mac này dùng mô hình cục bộ tại %@ qua các API OpenAI Responses, Anthropic Messages và OpenAI Chat Completions. Với ứng dụng khách OpenAI, hãy thêm /v1. Với 0.0.0.0, các thiết bị khác trong mạng của bạn cũng truy cập được.";
+"api_detail" = "Cho phép các ứng dụng khác trên máy Mac này dùng mô hình cục bộ tại %@ qua các API Responses, Messages và Chat Completions. Với ứng dụng khách Responses và Chat Completions, hãy thêm /v1. Với 0.0.0.0, các thiết bị khác trong mạng của bạn cũng truy cập được.";
 "serve_model_detail" = "Chọn mô hình trả lời các yêu cầu. Mô hình mà các cuộc trò chuyện của bạn dùng sẽ chia sẻ bộ nhớ với chúng, còn mô hình khác cần bộ nhớ riêng.";
 "serve_subtitle_detail" = "Các ứng dụng khác trên máy Mac này có thể dùng mô hình cục bộ tại đây.";
 "serve_off_detail" = "Bật API trong phần cài đặt để bắt đầu phục vụ.";

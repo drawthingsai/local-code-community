@@ -2509,8 +2509,8 @@
 "untitled" = "Sans titre";
 "cannot_create_directory" = "Impossible de créer le dossier";
 "cannot_create_directory_message" = "Veuillez choisir un nom valide qui n'existe pas déjà.";
-"remote_api" = "API compatible OpenAI";
-"remote_api_configuration_detail" = "Connectez-vous à un serveur compatible avec OpenAI.";
+"chat_completions_api" = "API Chat Completions";
+"chat_completions_api_configuration_detail" = "Connectez-vous à un serveur compatible avec l’API Chat Completions.";
 "cloud_compute_configuration_detail" = "Connectez-vous pour gérer le crédit, les identifiants et les modèles hébergés de Cloud Compute.";
 "remote_api_not_configured" = "Non configurée";
 "sign_in_to_local_code" = "Se connecter à Local Code";
@@ -2531,7 +2531,7 @@
 "claude_api_invalid_configuration" = "Saisissez un identifiant de modèle Claude.";
 "claude_api_key_required" = "Saisissez une clé API Anthropic.";
 "openrouter_api" = "OpenRouter";
-"openrouter_api_configuration_detail" = "Saisissez un identifiant de modèle OpenRouter (par exemple openai/gpt-4o) et une clé API. Laissez la clé vide pour conserver la clé enregistrée.";
+"openrouter_api_configuration_detail" = "Saisissez un identifiant de modèle OpenRouter (par exemple deepseek/deepseek-v4.1-flash) et une clé API. Laissez la clé vide pour conserver la clé enregistrée.";
 "openrouter_api_invalid_configuration" = "Saisissez un identifiant de modèle OpenRouter.";
 "openrouter_api_key_required" = "Saisissez une clé API OpenRouter.";
 "remote_oauth_openai_action" = "Se connecter avec ChatGPT";
@@ -2541,7 +2541,6 @@
 "remote_oauth_device_message" = "Le code %@ a été copié. Terminez la connexion dans le navigateur, puis revenez dans Local Code.";
 "remote_oauth_anthropic_message" = "Terminez la connexion dans le navigateur, puis collez ci-dessous le code d’autorisation ou l’URL de redirection.";
 "remote_oauth_code_placeholder" = "Code d’autorisation ou URL de redirection";
-"remote_oauth_openai_official_endpoint" = "La connexion ChatGPT nécessite le endpoint officiel https://api.openai.com.";
 "cloud_compute_by_draw_things" = "Cloud Compute (par Draw Things)";
 "account_balance" = "Solde du compte";
 "add_funds" = "Ajouter des fonds";
@@ -2645,7 +2644,6 @@
 "request_failed" = "La requête a échoué.";
 "tool_view_now" = "Affichage";
 "tool_view_past" = "Affiché";
-"openai_compatible" = "Compatible OpenAI";
 "could_not_run_tool" = "Impossible d’exécuter %@";
 "could_not_open_browser" = "Impossible d’ouvrir le navigateur.";
 "keychain_operation_failed" = "Échec de l’opération du trousseau (%d).";
@@ -2769,7 +2767,7 @@
 "not_connected" = "Non connecté";
 "api_key_connected" = "Clé API connectée";
 "cloud_compute_by_draw_things_detail" = "Connectez-vous à des modèles hébergés dans le cloud avec votre compte Local Code. Nécessite une connexion Internet. Les données quittent votre appareil.";
-"openai_compatible_api_detail" = "Utilisez votre propre point de terminaison et votre clé API pour vous connecter à un fournisseur compatible OpenAI.";
+"chat_completions_api_detail" = "Utilisez votre propre point de terminaison et votre clé API pour vous connecter à un fournisseur compatible avec l’API Chat Completions.";
 "anthropic_detail" = "Connectez-vous à Claude avec une clé API ou avec votre compte Anthropic.";
 "connected_choose_a_model_detail" = "Connecté. Choisissez le modèle que vous souhaitez utiliser.";
 "connect_your_provider_to_continue" = "Connectez votre fournisseur pour continuer.";
@@ -2862,7 +2860,7 @@
 "remove" = "Supprimer";
 "serve" = "Servir";
 "api" = "API";
-"api_detail" = "Permet aux autres apps de ce Mac d’utiliser un modèle local à l’adresse %@ via les API OpenAI Responses, Anthropic Messages et OpenAI Chat Completions. Pour les clients OpenAI, ajoutez /v1. Avec 0.0.0.0, les autres appareils de votre réseau peuvent aussi y accéder.";
+"api_detail" = "Permet aux autres apps de ce Mac d’utiliser un modèle local à l’adresse %@ via les API Responses, Messages et Chat Completions. Pour les clients Responses et Chat Completions, ajoutez /v1. Avec 0.0.0.0, les autres appareils de votre réseau peuvent aussi y accéder.";
 "serve_model_detail" = "Choisissez le modèle qui répond aux requêtes. Le modèle de vos discussions partage sa mémoire avec elles, tandis qu’un autre modèle a besoin de sa propre mémoire.";
 "serve_subtitle_detail" = "Les autres apps de ce Mac peuvent utiliser ici un modèle local.";
 "serve_off_detail" = "Activez l’API dans les réglages pour commencer à servir.";

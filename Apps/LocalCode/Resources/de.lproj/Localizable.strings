@@ -2509,8 +2509,8 @@
 "untitled" = "Unbenannt";
 "cannot_create_directory" = "Ordner kann nicht erstellt werden";
 "cannot_create_directory_message" = "Bitte wählen Sie einen gültigen Namen, der noch nicht existiert.";
-"remote_api" = "OpenAI-kompatible API";
-"remote_api_configuration_detail" = "Mit einem OpenAI-kompatiblen Server verbinden.";
+"chat_completions_api" = "Chat Completions API";
+"chat_completions_api_configuration_detail" = "Mit einem Server verbinden, der die Chat Completions API unterstützt.";
 "cloud_compute_configuration_detail" = "Melden Sie sich an, um Guthaben, Anmeldedaten und gehostete Modelle für Cloud Compute zu verwalten.";
 "remote_api_not_configured" = "Nicht konfiguriert";
 "sign_in_to_local_code" = "Bei Local Code anmelden";
@@ -2531,7 +2531,7 @@
 "claude_api_invalid_configuration" = "Eine Claude-Modellkennung eingeben.";
 "claude_api_key_required" = "Einen Anthropic-API-Schlüssel eingeben.";
 "openrouter_api" = "OpenRouter";
-"openrouter_api_configuration_detail" = "Geben Sie eine OpenRouter-Modellkennung (zum Beispiel openai/gpt-4o) und einen API-Schlüssel ein. Lassen Sie das Schlüsselfeld leer, um den gespeicherten Schlüssel beizubehalten.";
+"openrouter_api_configuration_detail" = "Geben Sie eine OpenRouter-Modellkennung (zum Beispiel deepseek/deepseek-v4.1-flash) und einen API-Schlüssel ein. Lassen Sie das Schlüsselfeld leer, um den gespeicherten Schlüssel beizubehalten.";
 "openrouter_api_invalid_configuration" = "Geben Sie eine OpenRouter-Modellkennung ein.";
 "openrouter_api_key_required" = "Geben Sie einen OpenRouter-API-Schlüssel ein.";
 "remote_oauth_openai_action" = "Mit ChatGPT anmelden";
@@ -2541,7 +2541,6 @@
 "remote_oauth_device_message" = "Der Code %@ wurde kopiert. Schließen Sie die Anmeldung im Browser ab und kehren Sie dann zu Local Code zurück.";
 "remote_oauth_anthropic_message" = "Schließen Sie die Anmeldung im Browser ab und fügen Sie dann unten den Autorisierungscode oder die Weiterleitungs-URL ein.";
 "remote_oauth_code_placeholder" = "Autorisierungscode oder Weiterleitungs-URL";
-"remote_oauth_openai_official_endpoint" = "Die ChatGPT-Anmeldung erfordert den offiziellen Endpunkt https://api.openai.com.";
 "cloud_compute_by_draw_things" = "Cloud Compute (von Draw Things)";
 "account_balance" = "Kontostand";
 "add_funds" = "Guthaben hinzufügen";
@@ -2645,7 +2644,6 @@
 "request_failed" = "Anfrage fehlgeschlagen.";
 "tool_view_now" = "Ansehen";
 "tool_view_past" = "Angesehen";
-"openai_compatible" = "OpenAI-kompatibel";
 "could_not_run_tool" = "%@ konnte nicht ausgeführt werden";
 "could_not_open_browser" = "Der Browser konnte nicht geöffnet werden.";
 "keychain_operation_failed" = "Schlüsselbundvorgang fehlgeschlagen (%d).";
@@ -2769,7 +2767,7 @@
 "not_connected" = "Nicht verbunden";
 "api_key_connected" = "API-Schlüssel verbunden";
 "cloud_compute_by_draw_things_detail" = "Verbinden Sie sich über Ihr Local Code-Konto mit in der Cloud gehosteten Modellen. Erfordert eine Internetverbindung. Daten verlassen Ihr Gerät.";
-"openai_compatible_api_detail" = "Nutzen Sie Ihren eigenen Endpunkt und API-Schlüssel, um sich mit einem OpenAI-kompatiblen Anbieter zu verbinden.";
+"chat_completions_api_detail" = "Nutzen Sie Ihren eigenen Endpunkt und API-Schlüssel, um sich mit einem Anbieter zu verbinden, der die Chat Completions API unterstützt.";
 "anthropic_detail" = "Verbinden Sie sich mit Claude über einen API-Schlüssel oder melden Sie sich mit Ihrem Anthropic-Konto an.";
 "connected_choose_a_model_detail" = "Verbunden. Wählen Sie das Modell, das Sie verwenden möchten.";
 "connect_your_provider_to_continue" = "Verbinden Sie Ihren Anbieter, um fortzufahren.";
@@ -2862,7 +2860,7 @@
 "remove" = "Entfernen";
 "serve" = "Bereitstellen";
 "api" = "API";
-"api_detail" = "Andere Apps auf diesem Mac können unter %@ über die APIs OpenAI Responses, Anthropic Messages und OpenAI Chat Completions ein lokales Modell nutzen. Für OpenAI-Clients /v1 anhängen. Mit 0.0.0.0 können auch andere Geräte in Ihrem Netzwerk darauf zugreifen.";
+"api_detail" = "Andere Apps auf diesem Mac können unter %@ über die APIs Responses, Messages und Chat Completions ein lokales Modell nutzen. Für Responses- und Chat-Completions-Clients /v1 anhängen. Mit 0.0.0.0 können auch andere Geräte in Ihrem Netzwerk darauf zugreifen.";
 "serve_model_detail" = "Wählen Sie, welches Modell Anfragen beantwortet. Das Modell Ihrer Chats teilt seinen Speicher mit ihnen, ein anderes Modell braucht eigenen Speicher.";
 "serve_subtitle_detail" = "Andere Apps auf diesem Mac können hier ein lokales Modell nutzen.";
 "serve_off_detail" = "Aktiviere die API in den Einstellungen, um die Bereitstellung zu starten.";
