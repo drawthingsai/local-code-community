@@ -6,8 +6,9 @@ import XCTest
 //  MTBackportTests.swift
 //  SwiftMathTests
 //
-//  Not part of upstream SwiftMath at the vendored commit: tests for \operatorname and \boldsymbol,
-//  which this vendored copy takes from a later upstream commit.
+//  Not part of upstream SwiftMath at the vendored commit: tests for \operatorname, \boldsymbol and
+//  \dots, which this vendored copy takes from a later upstream commit, and for amsmath's other
+//  dots, which upstream doesn't have.
 //
 
 final class MTBackportTests: XCTestCase {
@@ -90,5 +91,29 @@ final class MTBackportTests: XCTestCase {
     XCTAssertEqual(
       try self.width("\\boldsymbol{\\theta}x"), try self.width("\\bm{\\theta}x"), accuracy: 0.001)
     XCTAssertNotEqual(try self.width("\\boldsymbol{x}"), try self.width("x"))
+  }
+
+  // MARK: - \dots
+
+  func testDots() throws {
+    let list = try XCTUnwrap(MTMathListBuilder.build(fromString: "x_1,\\dots,x_m"))
+
+    XCTAssertEqual(list.atoms.map { $0.nucleus }, ["x", ",", "\u{2026}", ",", "x"])
+    XCTAssertEqual(try self.width("x_1,\\dots,x_m"), try self.width("x_1,\\ldots,x_m"))
+    // An alias, so it is written back under the name of the symbol it stands for.
+    XCTAssertEqual(MTMathListBuilder.mathListToString(list), "x_{1},\\ldots ,x_{m}")
+  }
+
+  func testDotsForAKnownNeighbour() throws {
+    // Low dots beside commas and other text; centred ones beside binary operators, in products
+    // and after integrals.
+    for command in ["dotsc", "dotso"] {
+      let list = try XCTUnwrap(MTMathListBuilder.build(fromString: "a\\\(command) b"), command)
+      XCTAssertEqual(list.atoms.map { $0.nucleus }, ["a", "\u{2026}", "b"], command)
+    }
+    for command in ["dotsb", "dotsm", "dotsi"] {
+      let list = try XCTUnwrap(MTMathListBuilder.build(fromString: "a\\\(command) b"), command)
+      XCTAssertEqual(list.atoms.map { $0.nucleus }, ["a", "\u{22EF}", "b"], command)
+    }
   }
 }

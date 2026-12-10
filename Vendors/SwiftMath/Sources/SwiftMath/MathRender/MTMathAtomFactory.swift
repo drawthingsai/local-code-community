@@ -25,6 +25,14 @@ public class MTMathAtomFactory {
     "to": "rightarrow",
     "iff": "Longleftrightarrow",
     "AA": "angstrom",
+    "dots": "ldots",
+    // amsmath's dots for a known neighbour: low ones beside commas and other text, centred ones
+    // beside binary operators, in products and after integrals.
+    "dotsc": "ldots",
+    "dotso": "ldots",
+    "dotsb": "cdots",
+    "dotsm": "cdots",
+    "dotsi": "cdots",
   ]
 
   public static let delimiters = [
