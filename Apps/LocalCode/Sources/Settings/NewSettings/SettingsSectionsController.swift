@@ -626,7 +626,8 @@ final class SettingsSectionsController {
 
   private func whereModelsRunSection() -> SettingsSectionItem {
     // No provider is On Device, which a phone lists too: it goes back to a local model it has.
-    let providers: [RemoteProvider?] = [nil] + RemoteProvider.allCases.map(Optional.some)
+    let providers: [RemoteProvider?] =
+      [nil] + RemoteProvider.allCases.filter { $0.isOffered(in: workspace) }.map(Optional.some)
     let noProviderTitle = LocalizedString.forKey("on_device")
     let provider = remoteProvider ?? .openRouter
     let requiresHostedSignIn = remoteProvider == .localCode && !isHostedAccountSignedIn

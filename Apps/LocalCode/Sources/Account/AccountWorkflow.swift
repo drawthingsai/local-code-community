@@ -93,6 +93,7 @@ final class AccountWorkflow: Workflow {
   private var transitioningController: TransitioningController?
   private var accountSubscription: AnyCancellable?
   private var localCodeCreditTransactionSubscription: AnyCancellable?
+  private var storefrontSubscription: AnyCancellable?
   private var purchaseTask: URLSessionDataTask?
   private var balanceRevision = 0
   private weak var topUpViewController: TopUpViewController?
@@ -200,6 +201,23 @@ final class AccountWorkflow: Workflow {
       .localCodeTransactions.receive(on: DispatchQueue.main).sink { [weak self] _ in
         self?.deliverPendingPurchases()
       }
+    #if DIRECT_DISTRIBUTION
+      // A Developer ID build has no storefront. One an App Store build saved in the same
+      // container does not apply to it.
+      workspace.dictionary["app_store_storefront", String.self] = nil
+    #else
+      // The storefront is saved so the next launch knows it before StoreKit answers.
+      storefrontSubscription = ProductsManager.shared.storefrontCountryCode
+        .receive(on: DispatchQueue.main).sink { [weak self] storefront in
+          guard let self, let storefront,
+            storefront != self.workspace.dictionary["app_store_storefront", String.self]
+          else { return }
+          self.workspace.dictionary["app_store_storefront", String.self] = storefront
+          // Cloud Compute lists the models the storefront offers. A refresh on its way reads the
+          // storefront when it asks for them.
+          if !self.isBusy { self.refreshAccount(showBusy: false) }
+        }
+    #endif
     updateView()
   }
 
@@ -468,7 +486,8 @@ final class AccountWorkflow: Workflow {
   private func loadHostedModels(apiKey: String, canReprovision: Bool) {
     guard let client else { return }
     let generation = operationGeneration
-    task = client.fetchHostedModels(apiKey: apiKey) { [weak self] result in
+    let storefront = workspace.dictionary["app_store_storefront", String.self]
+    task = client.fetchHostedModels(apiKey: apiKey, storefront: storefront) { [weak self] result in
       DispatchQueue.main.async {
         guard let self, self.operationGeneration == generation else { return }
         switch result {
@@ -479,6 +498,12 @@ final class AccountWorkflow: Workflow {
           }
           self.finishWithError(error)
         case .success(let models):
+          // StoreKit named the storefront while this list was on its way; ask for its list.
+          guard storefront == self.workspace.dictionary["app_store_storefront", String.self]
+          else {
+            self.loadHostedModels(apiKey: apiKey, canReprovision: canReprovision)
+            return
+          }
           var seenModelIDs = Set<String>()
           var modelNames = [String: String]()
           let modelIDs = models.compactMap { model -> String? in

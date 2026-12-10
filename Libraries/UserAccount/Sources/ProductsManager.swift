@@ -61,6 +61,9 @@ public class ProductsManager {
   @Published public private(set) var renewalInfo: Product.SubscriptionInfo.RenewalInfo?
   @Published public private(set) var consumableTransactionUpdate: Transaction?
   public let localCodeTransactions = CurrentValueSubject<[Transaction], Never>([])
+  /// The country of the App Store storefront the app's purchases go through, as an ISO 3166-1
+  /// alpha-3 code such as "USA" or "CHN". nil until StoreKit names one.
+  public let storefrontCountryCode = CurrentValueSubject<String?, Never>(nil)
   private var transactionListener: Task<Void, Never>? = nil
   // We use too much async / await inside a class (as opposed to actor), it is hard to reason about the updates. Just lock every mutable properties.
   private let subscriptionsLock: DispatchQueue
@@ -279,6 +282,15 @@ extension ProductsManager {
     Task.detached { [weak self] in
       try await self?.fetchAllProducts()
       await self?.updateAutorenewableStatuses()
+    }
+    // The storefront follows the App Store account, which can change while the app runs.
+    Task.detached { [weak self] in
+      if let storefront = await Storefront.current {
+        self?.storefrontCountryCode.send(storefront.countryCode)
+      }
+      for await storefront in Storefront.updates {
+        self?.storefrontCountryCode.send(storefront.countryCode)
+      }
     }
   }
 

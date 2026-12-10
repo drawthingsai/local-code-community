@@ -179,6 +179,7 @@ final class SettingsWorkflow: Workflow {
   private var kagiAPIKeySubscription: Workspace.Subscription?
   private var braveAPIKeySubscription: Workspace.Subscription?
   private var remoteProviderSubscription: Workspace.Subscription?
+  private var storefrontSubscription: Workspace.Subscription?
   private var workspaceFolderWatcher: DispatchSourceFileSystemObject?
   private var projectHistoryManager: ProjectHistoryManager?
   private var projectHistoryProject: SQLiteWorkspace?
@@ -699,6 +700,15 @@ final class SettingsWorkflow: Workflow {
         self.viewController.isAccountBalanceAvailable =
           self.settingsSectionsController.remoteProvider == .localCode
           && self.accountWorkflow.isSignedIn
+      }
+    }
+    // The storefront decides which providers Where models run offers.
+    storefrontSubscription = workspace.dictionary.subscribe(
+      "app_store_storefront", of: String.self
+    ) { [weak self] value in
+      guard let self, case .updated = value else { return }
+      DispatchQueue.main.async {
+        self.settingsSectionsController.refreshRemoteProviderConfiguration()
       }
     }
   }

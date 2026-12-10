@@ -106,12 +106,17 @@ final class AccountClient {
     return perform(request, response: CreditSnapshot.self, completion: completion)
   }
 
+  /// `storefront` is the App Store storefront's country, which decides the models listed.
   @discardableResult
   func fetchHostedModels(
-    apiKey: String,
+    apiKey: String, storefront: String?,
     completion: @escaping (Result<[HostedModel], Error>) -> Void
   ) -> URLSessionDataTask {
-    var request = URLRequest(url: baseURL.appendingPathComponent("v1/models"))
+    var url = baseURL.appendingPathComponent("v1/models")
+    if let storefront {
+      url.append(queryItems: [URLQueryItem(name: "storefront", value: storefront)])
+    }
+    var request = URLRequest(url: url)
     request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
     return perform(request, response: ModelListResponse.self) { result in
       completion(result.map(\.data))

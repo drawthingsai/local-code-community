@@ -65,6 +65,7 @@ final class AccountClientTests: XCTestCase {
     AccountURLProtocol.handler = { request in
       XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer dk_key")
       if request.url?.path == "/v1/models" {
+        XCTAssertEqual(request.url?.query, "storefront=CHN")
         return .json(
           #"{"data":[{"id":"qwen/qwen3.8-27b","name":"Qwen 3.8 27B"},{"id":"qwen/qwen3.8-27b:free","name":"Qwen 3.8 27B (Free)"},{"id":"vendor/model"}]}"#
         )
@@ -84,7 +85,7 @@ final class AccountClientTests: XCTestCase {
           lifetimeSettledMicroUsd: 50, unit: "micro_usd"))
       snapshotExpectation.fulfill()
     }
-    client.fetchHostedModels(apiKey: "dk_key") { result in
+    client.fetchHostedModels(apiKey: "dk_key", storefront: "CHN") { result in
       XCTAssertEqual(
         try? result.get(),
         [

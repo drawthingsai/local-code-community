@@ -235,6 +235,15 @@ extension ChatWorkflow {
     }
   }
 
+  /// A provider the storefront no longer offers leaves as one signed out does, unless it's busy;
+  /// then the next thread opened passes it over.
+  func storefrontDidChange() {
+    guard chatInputController.sendState == .idle else { return }
+    for provider in RemoteProvider.allCases where !provider.isOffered(in: workspace) {
+      remoteProviderConfigurationDidChange(.removed, provider: provider)
+    }
+  }
+
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, didRequestSelect provider: RemoteProvider?, sourceView: UIView
   ) {

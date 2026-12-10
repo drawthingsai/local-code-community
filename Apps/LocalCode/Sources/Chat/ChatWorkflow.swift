@@ -141,6 +141,7 @@ final class ChatWorkflow: Workflow {
   private var messageZoomSubscription: Workspace.Subscription?
   private var chatWidthSubscription: Workspace.Subscription?
   private var workAttitudeSubscription: Workspace.Subscription?
+  private var storefrontSubscription: Workspace.Subscription?
   private var thinkingBudgetSubscription: Workspace.Subscription? = nil
   private var queuedItemSubscription: Workspace.Subscription?
   private var queuedItemsThreadId: Int64?
@@ -267,6 +268,12 @@ final class ChatWorkflow: Workflow {
         projectURL: nil, workspaceURL: settingsWorkflow.workspaceFolderURL))
     self.skillCatalog = skillCatalog
     let initialCodeAgentWrapper: CodeAgentWrapper?
+    // A saved provider the storefront no longer offers is passed over, as if none were saved.
+    if let value = workspace.dictionary["chat_backend", String.self],
+      RemoteProvider(rawValue: value)?.isOffered(in: workspace) == false
+    {
+      workspace.dictionary["chat_backend", String.self] = nil
+    }
     if let value = workspace.dictionary["chat_backend", String.self],
       let provider = RemoteProvider(rawValue: value)
     {
@@ -571,6 +578,12 @@ final class ChatWorkflow: Workflow {
       case .updated(let value):
         self.didWorkAttitudeChange(value)
       }
+    }
+    storefrontSubscription = workspace.dictionary.subscribe(
+      "app_store_storefront", of: String.self
+    ) { [weak self] value in
+      guard case .updated = value else { return }
+      DispatchQueue.main.async { self?.storefrontDidChange() }
     }
     if case .some(.local(_, let codeAgent)) = codeAgentWrapper, let codeAgent {
       let statistics = codeAgent.statistics
@@ -1789,8 +1802,15 @@ final class ChatWorkflow: Workflow {
     {
       didResolveThreadModel = true
       if let threadModel = thread.model {
-        if let remoteModel = parseRemoteThreadModelIdentifier(threadModel) {
-          remoteModel.provider.setModel(remoteModel.model, in: workspace)
+        // A thread saved with a provider the storefront no longer offers opens like one whose
+        // model the device cannot run.
+        if let remoteModel = parseRemoteThreadModelIdentifier(threadModel),
+          remoteModel.provider.isOffered(in: workspace)
+        {
+          // A model the provider no longer offers leaves the one selected now.
+          if remoteModel.provider.isModelOffered(remoteModel.model, in: workspace) {
+            remoteModel.provider.setModel(remoteModel.model, in: workspace)
+          }
           let remoteChatProvider = remoteChatProvider(for: remoteModel.provider)
           codeAgentWrapper = .remote(remoteChatProvider)
           workspace.dictionary["chat_backend", String.self] = remoteModel.provider.rawValue
@@ -1830,6 +1850,12 @@ final class ChatWorkflow: Workflow {
       }
     }
     if !didResolveThreadModel {
+      // A saved provider the storefront no longer offers is passed over, as if none were saved.
+      if let value = workspace.dictionary["chat_backend", String.self],
+        RemoteProvider(rawValue: value)?.isOffered(in: workspace) == false
+      {
+        workspace.dictionary["chat_backend", String.self] = nil
+      }
       if let value = workspace.dictionary["chat_backend", String.self],
         let provider = RemoteProvider(rawValue: value)
       {

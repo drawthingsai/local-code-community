@@ -45,6 +45,7 @@ final class OnboardingWorkflow: Workflow {
   private var state = OnboardingState()
   private var accountSubscription: AnyCancellable?
   private var modelSubscriptions = [Workspace.Subscription]()
+  private var storefrontSubscription: Workspace.Subscription?
   private var credentialObserver: NSObjectProtocol?
   private let modelClient = RemoteModelMetadataClient()
   private var modelRequest: RemoteRequestCancellable?
@@ -115,6 +116,12 @@ final class OnboardingWorkflow: Workflow {
       workspace.dictionary.subscribe("llm_model", of: String.self) { [weak self] _ in
         DispatchQueue.main.async { self?.refresh() }
       })
+    // The storefront decides which providers the list offers.
+    storefrontSubscription = workspace.dictionary.subscribe(
+      "app_store_storefront", of: String.self
+    ) { [weak self] _ in
+      DispatchQueue.main.async { self?.refresh() }
+    }
     credentialObserver = NotificationCenter.default.addObserver(
       forName: RemoteCredentialStore.didChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.refresh() }
@@ -154,9 +161,16 @@ final class OnboardingWorkflow: Workflow {
     viewController.signInErrorMessage = signInErrorMessage
   }
 
-  /// Derives the state from the account and saved credentials, which can change outside this
-  /// flow, and moves off a step that is no longer valid.
+  /// Derives the state from the account, the storefront and saved credentials, which can change
+  /// outside this flow, and moves off a selection or a step that is no longer valid.
   private func updateState() {
+    // The storefront can stop offering the provider selected. The selection goes back to the one
+    // the flow starts on, and the flow to the model step, whose Continue asks for a local model's
+    // download.
+    if case .remote(let provider) = state.selection, !provider.isOffered(in: workspace) {
+      state.selection = localModelSpecifications.isEmpty ? .remote(.localCode) : .local
+      if state.step != .welcome { state.step = .model }
+    }
     state.isAccountSignedIn = accountManager.isSignedIn
     state.isBotModeEnabled = workspace.dictionary["bot_mode", Bool.self] ?? false
     let account = provider?.account(in: workspace)
@@ -184,7 +198,7 @@ final class OnboardingWorkflow: Workflow {
     }
     return
       localOptions
-      + RemoteProvider.allCases.map { provider in
+      + RemoteProvider.allCases.filter { $0.isOffered(in: workspace) }.map { provider in
         let account = provider.account(in: workspace)
         let badge: String
         if provider == .localCode {

@@ -6,6 +6,13 @@ import UIKit
 private let compatibleContextWindowKey = "openai_compatible_context_window_tokens"
 private let compatibleMaximumOutputKey = "openai_compatible_maximum_output_tokens"
 
+/// China mainland requires a permit for a generative AI service, so on its storefront the app
+/// leaves out the providers and Cloud Compute models that have none. AccountWorkflow saves the
+/// storefront StoreKit names; until it names one, nothing is left out.
+private func isChinaMainlandStorefront(in workspace: SQLiteWorkspace) -> Bool {
+  workspace.dictionary["app_store_storefront", String.self] == "CHN"
+}
+
 private struct RemoteProviderAppConfiguration {
   var title: String
   var profileTitle: String
@@ -79,7 +86,26 @@ extension RemoteProvider {
     }
   }
 
+  /// Whether the app offers the provider on its App Store storefront. One it does not offer is
+  /// left out of every list, and its saved account is passed over, not removed.
+  func isOffered(in workspace: SQLiteWorkspace) -> Bool {
+    switch self {
+    case .openAI, .anthropic:
+      return !isChinaMainlandStorefront(in: workspace)
+    case .localCode, .openRouter, .openAICompatible:
+      return true
+    }
+  }
+
+  /// Whether the provider offers the model on the app's storefront. In China mainland Cloud
+  /// Compute offers only the models it lists there, even to a thread saved with another.
+  func isModelOffered(_ model: String, in workspace: SQLiteWorkspace) -> Bool {
+    guard self == .localCode, isChinaMainlandStorefront(in: workspace) else { return true }
+    return hasCachedModel(model, in: workspace)
+  }
+
   func account(in workspace: SQLiteWorkspace) -> RemoteProviderAccount? {
+    guard isOffered(in: workspace) else { return nil }
     let baseURL: URL
     if self == .localCode {
       baseURL = AccountRouterConfiguration.baseURL.appendingPathComponent(
