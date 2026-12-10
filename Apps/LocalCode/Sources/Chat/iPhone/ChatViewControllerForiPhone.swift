@@ -386,8 +386,11 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       make.leading.trailing.equalTo(projectHistoryCollectionView).inset(16)
     }
     projectHistoryCollectionView.addSubview(projectHistoryBottomCoverView)
+    // The cut is below the input's corners, where the input is as wide as the rows. Higher up it
+    // would show past the corners, and beside the queue. A continuous corner curves for one and a
+    // half times its 32pt radius.
     projectHistoryBottomCoverView.snp.makeConstraints { make in
-      make.top.equalTo(queuedItemsView.snp.top).offset(24)
+      make.top.equalTo(chatInputController.view.snp.top).offset(48)
       make.leading.trailing.bottom.equalTo(projectHistoryCollectionView.frameLayoutGuide)
     }
     if #unavailable(iOS 26.0) {
