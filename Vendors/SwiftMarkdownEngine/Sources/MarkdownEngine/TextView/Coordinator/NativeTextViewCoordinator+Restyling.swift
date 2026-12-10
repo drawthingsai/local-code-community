@@ -257,7 +257,13 @@
         }
       }
 
-      let tokens = parseState.tokens(for: text, edit: edit, registry: cachedExtensionRegistry)
+      var tokens = parseState.tokens(for: text, edit: edit, registry: cachedExtensionRegistry)
+      // The UIKit styler alone renders block LaTeX in a quote. Here it stays the quote's text:
+      // nothing that handles block LaTeX, such as keeping it on its own line, gets its token.
+      let nsText = text as NSString
+      if tokens.contains(where: { $0.quotedBlockLatexLines(in: nsText) != nil }) {
+        tokens.removeAll { $0.quotedBlockLatexLines(in: nsText) != nil }
+      }
       let tClassify = DispatchTime.now().uptimeNanoseconds
       var codeTokens: [MarkdownToken] = []
       var latexTokens: [MarkdownToken] = []

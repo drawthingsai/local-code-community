@@ -26,7 +26,10 @@ extension MarkdownStyler {
 
       attrs.append((token.range, [NSAttributedString.Key.spellingState: 0]))
 
-      guard token.standaloneParagraphRange(in: ctx.nsText) != nil else { continue }
+      // A block in a quote stays as its source here: the UIKit styler alone renders one.
+      guard token.standaloneParagraphRange(in: ctx.nsText) != nil,
+        token.quotedBlockLatexLines(in: ctx.nsText) == nil
+      else { continue }
 
       let latexFontSize = HeadingHelpers.latexFontSize(
         for: token, headings: [], baseFont: ctx.baseFont)  // block $$ is never inside a heading

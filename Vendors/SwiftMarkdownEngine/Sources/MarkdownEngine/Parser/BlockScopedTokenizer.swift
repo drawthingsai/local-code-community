@@ -180,6 +180,11 @@ extension MarkdownTokenizer {
     }
     lo = first
     hi = last
+    // A quote beside the changed blocks may be the rest of one the edit split, and display math
+    // pairs across a quote's lines: either rest can hold a formula where the whole had none,
+    // with no previous token to straddle the cut. Its tokens are not reused.
+    if lo > 0, blocks[lo - 1].kind == .blockquote { lo -= 1 }
+    if hi < blocks.count - 1, blocks[hi + 1].kind == .blockquote { hi += 1 }
 
     // Widen the window until no previous token straddles either cut (a block's extent can change in place).
     var expanded = true
@@ -254,13 +259,15 @@ extension MarkdownTokenizer {
         content.length > 0
         ? InlineParser.parse(ns, range: content, registry: registry)
         : []
-    } else if kind == .blockLatex {
-      // Block LaTeX is opaque too: a `\{` in it is math, not an escape. Inline markup only
-      // counts in the text a `$$…$$` that is not alone shares its line with.
+    } else if kind == .blockLatex || kind == .blockquote {
+      // Block LaTeX is opaque too, also in a quote: a `\{` in it is math, not an escape. Inline
+      // markup only counts in the text around it: a quote's other lines, and what a `$$…$$`
+      // that is not alone shares its line with.
       let ns = sub as NSString
       var nodes: [InlineNode] = []
       var cursor = 0
-      for math in blockLevel.map(\.range) + [NSRange(location: ns.length, length: 0)] {
+      let maths = blockLevel.filter { $0.kind == .blockLatex }.map(\.range)
+      for math in maths + [NSRange(location: ns.length, length: 0)] {
         if math.location > cursor {
           nodes += InlineParser.parse(
             ns, range: NSRange(location: cursor, length: math.location - cursor),

@@ -64,6 +64,118 @@ struct ASTPipelineTests {
     #expect(token.standaloneParagraphRange(in: ns) != nil)
   }
 
+  @Test(#"\[ … \] on a quote's lines is a block LaTeX token, opaque and alone on its lines"#)
+  func quotedBracketBlockLatexToken() throws {
+    let text = "> If\n> \\[\n> a\\,b > *c*\n> \\]\n> then *d*.\n"
+    let ns = text as NSString
+    let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
+
+    // A token for each of the quote's lines, then the math, then the inline tokens outside it.
+    #expect(
+      tokens.map(\.kind)
+        == [.blockquote, .blockquote, .blockquote, .blockquote, .blockquote, .blockLatex, .italic])
+    let token = try #require(tokens.first { $0.kind == .blockLatex })
+    #expect(ns.substring(with: token.range) == "\\[\n> a\\,b > *c*\n> \\]")
+    #expect(ns.substring(with: token.contentRange) == "\n> a\\,b > *c*\n> ")
+    #expect(token.markerRanges.map { ns.substring(with: $0) } == ["\\[", "\\]"])
+    // The math is the token's lines after their markers; a `>` further in is math.
+    let lines = try #require(token.quotedBlockLatexLines(in: ns))
+    #expect(lines.map { ns.substring(with: $0) }.joined() == "\na\\,b > *c*\n")
+    #expect(token.standaloneParagraphRange(in: ns) == ns.range(of: "> \\[\n> a\\,b > *c*\n> \\]\n"))
+  }
+
+  @Test("$$ … $$ on a quote's lines is a block LaTeX token, at any depth of quote")
+  func quotedDollarBlockLatexToken() throws {
+    for text in ["> $$\n> x^2\n> $$\n", ">> $$\n> > x^2\n>> $$", "> $$x^2$$"] {
+      let ns = text as NSString
+      let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
+
+      #expect(tokens.filter { $0.kind != .blockquote }.map(\.kind) == [.blockLatex], "\(text)")
+      let token = try #require(tokens.last)
+      let lines = try #require(token.quotedBlockLatexLines(in: ns))
+      #expect(
+        lines.map { ns.substring(with: $0) }.joined()
+          .trimmingCharacters(in: .whitespacesAndNewlines) == "x^2", "\(text)")
+    }
+  }
+
+  @Test("in a quote, math beside text or left open stays text")
+  func quotedBlockLatexNeedsItsOwnLines() {
+    for text in [
+      "> $$x$$ and more", "> see $$x$$", "> \\[\n> x\nnot quoted\n> \\]", "> \\[ x \\] and more",
+      // Open in a quote in the quote, which ends before the delimiter of the outer one.
+      "> > $$\n> > x\n> $$",
+    ] {
+      let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
+      #expect(!tokens.contains { $0.kind == .blockLatex }, "\(text)")
+    }
+  }
+
+  @Test("a line of quoted math loses as many markers as its first line has, and no more")
+  func quotedBlockLatexKeepsALeadingGreaterThan() throws {
+    for (text, math) in [
+      ("> $$\n> x\n> > 0\n> $$", "x\n> 0"),
+      ("> > \\[\n> > x\n> > > 0\n> > \\]", "x\n> 0"),
+      (">  > $$\n>  > x\n>  > $$", "x"),
+    ] {
+      let ns = text as NSString
+      let tokens = MarkdownTokenizer.parseTokensViaAST(in: text).filter { $0.kind == .blockLatex }
+
+      #expect(tokens.count == 1, "\(text)")
+      let lines = try #require(tokens.first?.quotedBlockLatexLines(in: ns))
+      #expect(
+        lines.map { ns.substring(with: $0) }.joined()
+          .trimmingCharacters(in: .whitespacesAndNewlines) == math, "\(text)")
+    }
+  }
+
+  @Test("a quote's lines for math end where the block parser's do")
+  func quotedBlockLatexAcrossLineAndParagraphSeparators() throws {
+    for separator in ["\n", "\r\n", "\u{2028}", "\u{2029}"] {
+      // The second line is the outer quote's, so the inner quote ends before its `$$` closes.
+      let open = ["> > $$", "> visible", "> > $$"].joined(separator: separator)
+      #expect(
+        !MarkdownTokenizer.parseTokensViaAST(in: open).contains { $0.kind == .blockLatex },
+        "\(separator.debugDescription)")
+
+      let text = ["> $$", "> x", "> $$"].joined(separator: separator)
+      let ns = text as NSString
+      let token = try #require(
+        MarkdownTokenizer.parseTokensViaAST(in: text).first { $0.kind == .blockLatex })
+      let lines = try #require(token.quotedBlockLatexLines(in: ns))
+      #expect(
+        lines.map { ns.substring(with: $0) }.joined()
+          .trimmingCharacters(in: .whitespacesAndNewlines) == "x",
+        "\(separator.debugDescription)")
+    }
+  }
+
+  @Test("quoted math with text after a line separator is not alone in its paragraph")
+  func quotedBlockLatexBesideTextInItsParagraph() throws {
+    // U+2028 ends a line for the parser but not a paragraph, which is what gets hidden.
+    for (text, paragraph) in [
+      ("> $$x$$\n> next", "> $$x$$\n"), ("> $$x$$\u{2028}next", nil),
+      ("before\u{2028}> $$x$$", nil),
+    ] as [(String, String?)] {
+      let ns = text as NSString
+      let token = try #require(
+        MarkdownTokenizer.parseTokensViaAST(in: text).first { $0.kind == .blockLatex })
+
+      #expect(
+        token.standaloneParagraphRange(in: ns).map { ns.substring(with: $0) } == paragraph,
+        "\(text)")
+    }
+  }
+
+  @Test("block LaTeX outside a quote has no quoted lines, also when a line of it starts with >")
+  func blockLatexOutsideAQuote() throws {
+    let text = "\\[\na\n> b\n\\]"
+    let token = try #require(MarkdownTokenizer.parseTokensViaAST(in: text).first)
+
+    #expect(token.kind == .blockLatex)
+    #expect(token.quotedBlockLatexLines(in: text as NSString) == nil)
+  }
+
   @Test(#"\(math\) is an inline LaTeX token whose content is the math alone"#)
   func parenthesizedLatexToken() throws {
     let text = "so \\( a\\,b \\) holds"

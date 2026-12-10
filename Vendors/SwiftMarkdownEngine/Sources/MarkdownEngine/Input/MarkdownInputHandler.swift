@@ -56,10 +56,12 @@ enum MarkdownInputHandler {
     if let blockLatexTokens {
       resolvedTokens = blockLatexTokens
     } else {
+      // Not one in a quote, which is the quote's text here (see `parsedDocument(for:edit:)`).
+      let text = textView.string as NSString
       resolvedTokens = MarkdownTokenizer.parseTokensViaAST(
         in: textView.string,
         registry: (textView as? NativeTextView)?.configuration.extensionRegistry ?? .empty
-      ).filter { $0.kind == .blockLatex }
+      ).filter { $0.kind == .blockLatex && $0.quotedBlockLatexLines(in: text) == nil }
     }
     return handleBlockAutoWrap(
       textView: textView, affectedCharRange: affectedCharRange,

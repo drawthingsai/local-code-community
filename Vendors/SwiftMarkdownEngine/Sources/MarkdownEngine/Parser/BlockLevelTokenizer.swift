@@ -159,6 +159,110 @@ enum BlockLevelTokenizer {
       if nextStart <= lineStart { break }
       lineStart = nextStart
     }
+    // Display math among the lines comes after the lines' tokens, so its styling is the later one.
+    if s.range(of: "\\[").location != NSNotFound || s.range(of: "$$").location != NSNotFound {
+      // Its lines are the block parser's, which end at a line or paragraph separator too.
+      var lines: [(start: Int, end: Int)] = []
+      var location = 0
+      while location < len {
+        let line = s.lineRange(for: NSRange(location: location, length: 0))
+        lines.append((line.location, NSMaxRange(line)))
+        location = NSMaxRange(line)
+      }
+      tokens += quotedBlockLatex(in: s, lines: lines)
+    }
+    return tokens
+  }
+
+  /// Where the `>` that starts a quote's line ends, with the space after it, or nil when the line
+  /// from `lineStart` to `contentEnd` is not a quote's. This is one level of quote: the line of a
+  /// quote in a quote has another marker after this one.
+  static func quoteMarkerEnd(in s: NSString, lineStart: Int, contentEnd: Int) -> Int? {
+    var i = lineStart
+    var indent = 0
+    while i < contentEnd, indent < 3, isWS(s.character(at: i)) {
+      i += 1
+      indent += 1
+    }
+    guard i < contentEnd, s.character(at: i) == gt else { return nil }
+    i += 1
+    if i < contentEnd, isWS(s.character(at: i)) { i += 1 }
+    return i
+  }
+
+  /// Display math in a quote: `\[ … \]` or `$$ … $$` on lines of its own, by the rules for one
+  /// outside a quote, read off the quote's lines without their markers. `lines` are the quote's
+  /// lines in `s`, each from where its marker starts to the end of its line break.
+  ///
+  /// A token starts after its quote's markers and spans those of each of its lines after the
+  /// first (see `MarkdownToken.quotedBlockLatexLines`). Only one marker goes for a level of quote,
+  /// so in `> $$`, `> x`, `> > 0`, `> $$` the second `>` of the third line is math. A quote in the
+  /// quote is read the same way, one level in, and math there ends with that quote. A `$$ … $$`
+  /// beside text stays text, as it was.
+  private static func quotedBlockLatex(in s: NSString, lines: [(start: Int, end: Int)])
+    -> [MarkdownToken]
+  {
+    // The quote without its markers, and where each of its lines starts there and in `s`.
+    let content = NSMutableString()
+    var contentLines: [(start: Int, source: Int, end: Int)] = []
+    for line in lines {
+      let source = quoteMarkerEnd(in: s, lineStart: line.start, contentEnd: line.end) ?? line.start
+      contentLines.append((content.length, source, line.end))
+      content.append(s.substring(with: NSRange(location: source, length: line.end - source)))
+    }
+    guard
+      content.range(of: "\\[").location != NSNotFound
+        || content.range(of: "$$").location != NSNotFound
+    else { return [] }
+    func source(_ location: Int) -> Int {
+      // The last line that starts at or before the location.
+      var low = 0
+      var high = contentLines.count - 1
+      while low < high {
+        let middle = (low + high + 1) / 2
+        if contentLines[middle].start <= location { low = middle } else { high = middle - 1 }
+      }
+      return contentLines[low].source + location - contentLines[low].start
+    }
+    func source(_ range: NSRange) -> NSRange {
+      // An end at the start of a line is after that line's marker, so the math up to a closing
+      // delimiter that starts its line reaches the delimiter, as it does outside a quote.
+      let start = source(range.location)
+      return NSRange(location: start, length: source(NSMaxRange(range)) - start)
+    }
+    var tokens: [MarkdownToken] = []
+    var lineIndex = 0
+    for block in BlockParser.computeBlocks(content as String) {
+      if block.kind == .blockLatex {
+        let blockText = content.substring(with: block.range) as NSString
+        let math = blockLatex(in: blockText)
+        guard math.count == 1, let token = math.first else { continue }
+        let beside =
+          blockText.substring(to: token.range.location)
+          + blockText.substring(from: NSMaxRange(token.range))
+        guard beside.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+        func shifted(_ range: NSRange) -> NSRange {
+          source(NSRange(location: range.location + block.range.location, length: range.length))
+        }
+        tokens.append(
+          MarkdownToken(
+            kind: .blockLatex, range: shifted(token.range),
+            contentRange: shifted(token.contentRange),
+            markerRanges: token.markerRanges.map(shifted)))
+      } else if block.kind == .blockquote {
+        var quoted: [(start: Int, end: Int)] = []
+        while lineIndex < contentLines.count, contentLines[lineIndex].start < block.range.location {
+          lineIndex += 1
+        }
+        while lineIndex < contentLines.count,
+          contentLines[lineIndex].start < NSMaxRange(block.range)
+        {
+          quoted.append((contentLines[lineIndex].source, contentLines[lineIndex].end))
+          lineIndex += 1
+        }
+        tokens += quotedBlockLatex(in: s, lines: quoted)
+      }
+    }
     return tokens
   }
 

@@ -861,7 +861,10 @@
         return
       }
 
-      let latexContent = text.substring(with: token.contentRange)
+      // In a quote, the token spans the quote's marker on each of its lines after the first,
+      // which is not math.
+      let mathRanges = token.quotedBlockLatexLines(in: text) ?? [token.contentRange]
+      let latexContent = mathRanges.map { text.substring(with: $0) }.joined()
         .trimmingCharacters(in: .whitespacesAndNewlines)
       let latexFontSize = latexFontSize(
         for: token, tokens: tokens, baseFont: baseFont, configuration: configuration)
@@ -880,7 +883,7 @@
       paragraph.paragraphSpacing = configuration.blockLatex.paragraphSpacing
       paragraph.minimumLineHeight = max(paragraph.minimumLineHeight, entry.size.height)
 
-      let anchorLocation = firstVisibleContentLocation(in: token.contentRange, text: text)
+      let anchorLocation = firstVisibleContentLocation(in: mathRanges, text: text)
       guard anchorLocation != NSNotFound else {
         addMarkers(for: token, to: result, color: configuration.theme.mutedText)
         return
@@ -1025,16 +1028,16 @@
       return baseFont.pointSize
     }
 
-    private static func firstVisibleContentLocation(in range: NSRange, text: NSString) -> Int {
-      guard range.length > 0 else { return NSNotFound }
-      for offset in 0..<range.length {
-        let location = range.location + offset
-        let scalar = UnicodeScalar(text.character(at: location))
-        if let scalar, !CharacterSet.whitespacesAndNewlines.contains(scalar) {
-          return location
+    private static func firstVisibleContentLocation(in ranges: [NSRange], text: NSString) -> Int {
+      for range in ranges {
+        for location in range.location..<NSMaxRange(range) {
+          let scalar = UnicodeScalar(text.character(at: location))
+          if let scalar, !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            return location
+          }
         }
       }
-      return range.location
+      return ranges.first { $0.length > 0 }?.location ?? NSNotFound
     }
 
     private static func addMarkers(

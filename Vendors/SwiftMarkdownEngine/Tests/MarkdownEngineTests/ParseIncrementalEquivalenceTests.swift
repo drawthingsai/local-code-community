@@ -45,6 +45,9 @@ struct ParseIncrementalEquivalenceTests {
     "$$", "E = mc^2", "$$",
     "\\[", "a^2 + b^2 = c^2", "\\]",
     "\\[ x = \\{1\\} \\]",
+    "> \\[\n> a \\le \\|b\\|\n> \\]",
+    "> $$\n> x^2\n> $$",
+    "> $$", "> $$x$$", "> > $$", "> words",
     "Inline \\(x^2\\) and $a\\,b$ math, and arr\\[0\\].",
     "A [[Wiki Link]] and ==highlight== and ~~strike~~.",
     "Inline $x^2$ latex and an ![[embed.png]] image.",
@@ -52,7 +55,7 @@ struct ParseIncrementalEquivalenceTests {
   ]
 
   private static let editSnippets = [
-    "x", "ab", " ", "\n", "`", "``", "```", "$", "$$", "**", "- ", "# ",
+    "x", "ab", " ", "\n", "`", "``", "```", "$", "$$", "**", "- ", "# ", "> ",
     "\\[", "\\]", "\\(", "\\)", "\\",
     "| c |", "[[N]]", "\n\n", "word and more",
   ]
@@ -112,6 +115,36 @@ struct ParseIncrementalEquivalenceTests {
         "seed \(seed) step \(step): incremental tokens diverged (edit at \(loc), removed \(removeLen), inserted \(insert.debugDescription))"
       )
       if incremental != full { return }  // stop at first divergence, keep output readable
+    }
+  }
+
+  @Test func splittingAQuoteRetokenizesBothRests() {
+    for (before, marker, after) in [
+      // The first `$$` pairs with the last line's, which has text beside it: no formula. Taking
+      // the marker off a line between them leaves the last line a formula in a quote of its own.
+      (
+        "> $$\n> several words\n> middle\n> more words\n> $$x$$", "> middle",
+        "> $$\n> several words\n middle\n> more words\n> $$x$$"
+      ),
+      // Here the pair held `\[x\]`, which the quote before the edit is left with. The marker
+      // is indented, so the edit is not at the end of that quote.
+      (
+        "> $$\n> \\[x\\]\n   > middle\n> $$ tail", "> middle",
+        "> $$\n> \\[x\\]\n    middle\n> $$ tail"
+      ),
+    ] {
+      let edit = ParseEditDescriptor(
+        editedRange: NSRange(location: (before as NSString).range(of: marker).location, length: 0),
+        delta: -1)
+      for edit in [edit, nil] {
+        let state = DocumentParseState()
+        let tokens = dump(state.tokens(for: before, edit: nil))
+        #expect(!tokens.contains { $0.hasPrefix("blockLatex") })
+        let incremental = dump(state.tokens(for: after, edit: edit))
+
+        #expect(incremental == groundTruth(after))
+        #expect(incremental.contains { $0.hasPrefix("blockLatex") })
+      }
     }
   }
 
