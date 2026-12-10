@@ -58,6 +58,18 @@
 
 "show_archived_threads" = "Show archived threads";
 
+"archive_directory" = "Archive directory";
+
+"unarchive_directory" = "Unarchive directory";
+
+"show_archived_directories" = "Show archived directories";
+
+"archive_bot" = "Archive bot";
+
+"unarchive_bot" = "Unarchive bot";
+
+"show_archived_bots" = "Show archived bots";
+
 "delete_thread_dot" = "Delete thread...";
 
 "delete_thread" = "Delete thread";

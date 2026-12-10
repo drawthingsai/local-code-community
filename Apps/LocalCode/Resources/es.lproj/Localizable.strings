@@ -63,6 +63,18 @@
 
 "show_archived_threads" = "Mostrar conversaciones archivadas";
 
+"archive_directory" = "Archivar directorio";
+
+"unarchive_directory" = "Desarchivar directorio";
+
+"show_archived_directories" = "Mostrar directorios archivados";
+
+"archive_bot" = "Archivar bot";
+
+"unarchive_bot" = "Desarchivar bot";
+
+"show_archived_bots" = "Mostrar bots archivados";
+
 "delete_thread_dot" = "Eliminar conversación...";
 
 "delete_thread" = "Eliminar conversación";

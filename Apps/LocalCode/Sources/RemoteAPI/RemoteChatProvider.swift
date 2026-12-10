@@ -279,6 +279,11 @@ final class RemoteChatProvider {
     conversations[id]?.metrics
   }
 
+  /// The conversations a turn runs in.
+  var activeConversations: [ProjectThreadIdentifier] {
+    conversations.filter { $0.value.isActive }.map(\.key)
+  }
+
   func hasActiveConversations(projectPath: String? = nil) -> Bool {
     conversations.contains { id, conversation in
       (projectPath == nil || id.projectPath == projectPath)

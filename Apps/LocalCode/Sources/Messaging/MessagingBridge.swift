@@ -18,6 +18,7 @@ struct MessagingThread: Equatable {
   let title: String
   let status: Status
   let lastMessage: String?
+  /// Archived, or in an archived project.
   let isArchived: Bool
 }
 

@@ -58,6 +58,18 @@
 
 "show_archived_threads" = "Archivierte Threads anzeigen";
 
+"archive_directory" = "Verzeichnis archivieren";
+
+"unarchive_directory" = "Archivierung des Verzeichnisses aufheben";
+
+"show_archived_directories" = "Archivierte Verzeichnisse anzeigen";
+
+"archive_bot" = "Bot archivieren";
+
+"unarchive_bot" = "Archivierung des Bots aufheben";
+
+"show_archived_bots" = "Archivierte Bots anzeigen";
+
 "delete_thread_dot" = "Thread löschen...";
 
 "delete_thread" = "Thread löschen";

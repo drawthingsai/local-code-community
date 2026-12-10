@@ -8,12 +8,20 @@ protocol ProjectSectionHeaderViewDelegate: AnyObject {
   func projectSectionHeaderViewDidSelectDelete(_ headerView: ProjectSectionHeaderView)
   func projectSectionHeaderViewDidSelectReveal(_ headerView: ProjectSectionHeaderView)
   func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView, didSetArchived isArchived: Bool,
+    forProjectAt projectPath: String)
+  func projectSectionHeaderView(
     _ headerView: ProjectSectionHeaderView,
     showsArchivedThreadsForProjectAt projectPath: String
   ) -> Bool
   func projectSectionHeaderView(
     _ headerView: ProjectSectionHeaderView, didSetShowsArchivedThreads showsArchivedThreads: Bool,
     forProjectAt projectPath: String)
+  func projectSectionHeaderViewShowsArchivedProjects(_ headerView: ProjectSectionHeaderView)
+    -> Bool
+  func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView,
+    didSetShowsArchivedProjects showsArchivedProjects: Bool)
   func projectSectionHeaderView(
     _ headerView: ProjectSectionHeaderView, hasBrowserData completion: @escaping (Bool) -> Void)
   func projectSectionHeaderViewDidSelectClearBrowserData(_ headerView: ProjectSectionHeaderView)
@@ -32,14 +40,17 @@ final class ProjectSectionHeaderView: UICollectionReusableView {
 
   private(set) var projectPath: String?
 
-  func configure(
-    projectPath: String, title: String, canModify: Bool, revealTitle: String,
+  /// The root project can't be renamed, archived or deleted, and is where the archived ones are
+  /// shown from.
+  func set(
+    projectPath: String, title: String, isRootProject: Bool, isArchived: Bool, revealTitle: String,
     isBotModeEnabled: Bool
   ) {
     self.projectPath = projectPath
     titleLabel.text = title
-    imageView.image = UIImage(named: isBotModeEnabled ? "monkey-filled-16" : "folder-filled-16")?
-      .withRenderingMode(.alwaysTemplate)
+    imageView.image = UIImage(
+      named: isArchived ? "archive-16" : isBotModeEnabled ? "monkey-filled-16" : "folder-filled-16"
+    )?.withRenderingMode(.alwaysTemplate)
     var actions: [UIMenuElement] = [
       UIAction(
         title: revealTitle,
@@ -49,7 +60,7 @@ final class ProjectSectionHeaderView: UICollectionReusableView {
         self.delegate?.projectSectionHeaderViewDidSelectReveal(self)
       }
     ]
-    if canModify {
+    if !isRootProject {
       actions.append(
         UIAction(
           title: LocalizedString.forKey(
@@ -58,6 +69,18 @@ final class ProjectSectionHeaderView: UICollectionReusableView {
         ) { [weak self] _ in
           guard let self else { return }
           self.delegate?.projectSectionHeaderViewDidSelectRename(self)
+        })
+      actions.append(
+        UIAction(
+          title: LocalizedString.forKey(
+            isBotModeEnabled
+              ? (isArchived ? "unarchive_bot" : "archive_bot")
+              : (isArchived ? "unarchive_directory" : "archive_directory")),
+          image: UIImage(systemName: "archivebox")
+        ) { [weak self] _ in
+          guard let self else { return }
+          self.delegate?.projectSectionHeaderView(
+            self, didSetArchived: !isArchived, forProjectAt: projectPath)
         })
     }
     // Checked while the project shows its archived threads, so the menu asks each time it opens.
@@ -80,6 +103,28 @@ final class ProjectSectionHeaderView: UICollectionReusableView {
           }
         ])
       })
+    if isRootProject {
+      // Checked while the archived projects are shown, so the menu asks each time it opens.
+      actions.append(
+        UIDeferredMenuElement.uncached { [weak self] completion in
+          guard let self, let delegate = self.delegate else {
+            completion([])
+            return
+          }
+          let showsArchivedProjects = delegate.projectSectionHeaderViewShowsArchivedProjects(self)
+          completion([
+            UIAction(
+              title: LocalizedString.forKey(
+                isBotModeEnabled ? "show_archived_bots" : "show_archived_directories"),
+              image: UIImage(systemName: "archivebox"), state: showsArchivedProjects ? .on : .off
+            ) { [weak self] _ in
+              guard let self else { return }
+              self.delegate?.projectSectionHeaderView(
+                self, didSetShowsArchivedProjects: !showsArchivedProjects)
+            }
+          ])
+        })
+    }
     // Shown only once the project's browsers have saved data, so the menu asks each time it
     // opens.
     actions.append(
@@ -136,7 +181,7 @@ final class ProjectSectionHeaderView: UICollectionReusableView {
           ])
         }
       })
-    if canModify {
+    if !isRootProject {
       actions.append(
         UIAction(
           title: LocalizedString.forKey(

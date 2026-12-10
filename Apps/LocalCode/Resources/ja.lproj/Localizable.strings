@@ -58,6 +58,18 @@
 
 "show_archived_threads" = "アーカイブした会話を表示";
 
+"archive_directory" = "ディレクトリをアーカイブ";
+
+"unarchive_directory" = "ディレクトリのアーカイブを解除";
+
+"show_archived_directories" = "アーカイブしたディレクトリを表示";
+
+"archive_bot" = "ボットをアーカイブ";
+
+"unarchive_bot" = "ボットのアーカイブを解除";
+
+"show_archived_bots" = "アーカイブしたボットを表示";
+
 "delete_thread_dot" = "会話を削除...";
 
 "delete_thread" = "会話を削除";

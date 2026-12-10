@@ -13,12 +13,18 @@ protocol ProjectControllerDelegate: AnyObject {
   func projectController(
     _ controller: ProjectController, didSelectDeleteProject projectPath: String)
   func projectController(
+    _ controller: ProjectController, didSetArchived isArchived: Bool,
+    forProjectAt projectPath: String)
+  func projectController(
     _ controller: ProjectController, didSelectRenameThread thread: ProjectController.Thread)
   func projectController(
     _ controller: ProjectController, didSelectDeleteThread thread: ProjectController.Thread)
   func projectController(
     _ controller: ProjectController, canArchiveThread thread: ProjectController.Thread
   ) -> Bool
+  /// The threads cloud turns run in, which their status doesn't show.
+  func projectControllerActiveRemoteConversations(_ controller: ProjectController)
+    -> [ProjectThreadIdentifier]
   func projectController(
     _ controller: ProjectController, didSetArchived isArchived: Bool,
     for thread: ProjectController.Thread)
@@ -151,8 +157,13 @@ final class ProjectController {
   private(set) var threads = [Thread]()
   /// The threads listed under their projects, which Recents doesn't change.
   var listedThreads: [Thread] {
-    threads.filter { isListed($0, isRecent: false) }
+    let projectPaths = Set(listedProjectPaths())
+    return threads.filter {
+      projectPaths.contains($0.projectPath) && isListed($0, isRecent: false)
+    }
   }
+  /// The projects listed, which leaves out the archived ones unless they are shown, open or
+  /// running.
   var projects: [(path: String, title: String)] {
     orderedProjectPaths().map {
       (
@@ -185,8 +196,16 @@ final class ProjectController {
   var selectedThread: Thread? {
     didSet {
       guard selectedThread != oldValue else { return }
-      // An archived thread may be listed only while it is open.
-      if (oldValue?.archivedAt ?? 0) != 0 || (selectedThread?.archivedAt ?? 0) != 0 {
+      // An archived thread may be listed only while it is open, and so may an archived project.
+      // The project's listing follows which thread is open, not what that thread's row shows.
+      let isAnotherThread =
+        oldValue?.projectPath != selectedThread?.projectPath
+        || oldValue?.threadId != selectedThread?.threadId
+      if (oldValue?.archivedAt ?? 0) != 0 || (selectedThread?.archivedAt ?? 0) != 0
+        || (isAnotherThread
+          && ((oldValue.map { archivedProjectPaths.contains($0.projectPath) } ?? false)
+            || (selectedThread.map { archivedProjectPaths.contains($0.projectPath) } ?? false)))
+      {
         applyThreadsSnapshot(animated: true)
       } else {
         applySelectedThread()
@@ -194,6 +213,23 @@ final class ProjectController {
     }
   }
   private var projectPathsShowingArchivedThreads = Set<String>()
+  /// The root's archived projects, by their paths as `threads` spells them.
+  var archivedProjectPaths = Set<String>() {
+    didSet {
+      guard archivedProjectPaths != oldValue, isViewLoaded else { return }
+      applyThreadsSnapshot(animated: true)
+      // A project still listed keeps its header, which shows whether it is archived.
+      let changedProjectPaths = archivedProjectPaths.symmetricDifference(oldValue)
+      for case let header as ProjectSectionHeaderView in collectionView.visibleSupplementaryViews(
+        ofKind: UICollectionView.elementKindSectionHeader)
+      {
+        guard let projectPath = header.projectPath, changedProjectPaths.contains(projectPath)
+        else { continue }
+        setHeader(header, projectPath: projectPath)
+      }
+    }
+  }
+  private var showsArchivedProjects = false
   var workspaceFolder: String? {
     didSet {
       guard workspaceFolder != oldValue else { return }
@@ -397,12 +433,7 @@ final class ProjectController {
           withReuseIdentifier: ProjectSectionHeaderView.reusableIdentifier,
           for: indexPath) as! ProjectSectionHeaderView
       header.delegate = self
-      header.configure(
-        projectPath: projectPath,
-        title: Self.displayTitle(
-          forProjectPath: projectPath, rootProjectPath: self.threads.first?.projectPath),
-        canModify: indexPath.section != 0,
-        revealTitle: Self.revealTitle, isBotModeEnabled: self.isBotModeEnabled)
+      self.setHeader(header, projectPath: projectPath)
       return header
     }
 
@@ -463,13 +494,55 @@ final class ProjectController {
     applyThreadsSnapshot(animated: animated)
   }
 
-  /// Archived threads are listed where their project shows them, which Recents doesn't follow. The
-  /// open one and those running are listed anyway.
+  private func setHeader(_ header: ProjectSectionHeaderView, projectPath: String) {
+    header.set(
+      projectPath: projectPath,
+      title: Self.displayTitle(
+        forProjectPath: projectPath, rootProjectPath: threads.first?.projectPath),
+      isRootProject: displayingSections.first == .project(path: projectPath),
+      isArchived: archivedProjectPaths.contains(projectPath),
+      revealTitle: Self.revealTitle, isBotModeEnabled: isBotModeEnabled)
+  }
+
+  /// Archived threads are listed where their project shows them, which Recents doesn't follow, and
+  /// Recents leaves out the threads of archived projects too. The open one and those running are
+  /// listed anyway. A cloud turn doesn't show in its thread's status; Recents adds those from
+  /// `activeRemoteThreadIds`.
   private func isListed(_ thread: Thread, isRecent: Bool) -> Bool {
-    thread.archivedAt == 0 || thread.status == .inProgress
+    thread.status == .inProgress
       || (thread.projectPath == selectedThread?.projectPath
         && thread.threadId == selectedThread?.threadId)
-      || (!isRecent && projectPathsShowingArchivedThreads.contains(thread.projectPath))
+      || (isRecent
+        ? thread.archivedAt == 0 && !archivedProjectPaths.contains(thread.projectPath)
+        : thread.archivedAt == 0
+          || projectPathsShowingArchivedThreads.contains(thread.projectPath))
+  }
+
+  /// The threads of archived projects that cloud turns run in, by project. Asked once for a
+  /// snapshot rather than for each thread. A cloud turn names its project by its resolved path, so
+  /// each archived project's path is resolved, and only while one runs.
+  private func activeRemoteThreadIds() -> [String: Set<Int64>] {
+    guard !archivedProjectPaths.isEmpty,
+      let conversations = delegate?.projectControllerActiveRemoteConversations(self),
+      !conversations.isEmpty
+    else { return [:] }
+    var threadIds = [String: Set<Int64>]()
+    for projectPath in archivedProjectPaths {
+      let resolvedProjectPath = ProjectThreadIdentifier(
+        projectURL: URL(fileURLWithPath: projectPath, isDirectory: true), threadId: -1
+      ).projectPath
+      for conversation in conversations where conversation.projectPath == resolvedProjectPath {
+        threadIds[projectPath, default: []].insert(conversation.threadId)
+      }
+    }
+    return threadIds
+  }
+
+  /// A cloud turn may have ended, which no thread's status shows. An archived project it kept
+  /// listed can leave the list.
+  func remoteConversationsDidChange() {
+    guard !archivedProjectPaths.isEmpty else { return }
+    applyThreadsSnapshot(animated: true)
   }
 
   private func applyThreadsSnapshot(animated: Bool) {
@@ -484,11 +557,13 @@ final class ProjectController {
     if isRecentThreadsSelected {
       displayingSections = [.recents]
       snapshot.appendSections([.recents])
+      let activeRemoteThreadIds = activeRemoteThreadIds()
       // The welcome thread is a built-in workspace item, not a recent conversation.
       snapshot.appendItems(
         threads.filter {
           !$0.newThread && $0.threadId != OnboardingState.threadIdentifier
-            && isListed($0, isRecent: true)
+            && (isListed($0, isRecent: true)
+              || activeRemoteThreadIds[$0.projectPath]?.contains($0.threadId) == true)
         }.sorted(by: isMoreRecent).map {
           ProjectItem(thread: $0, isRecent: true)
         }, toSection: .recents)
@@ -579,12 +654,26 @@ final class ProjectController {
     }
   }
 
-  private func orderedProjectPaths() -> [String] {
+  /// The projects to list, the root first. An archived one is listed only while the root shows
+  /// them, it is open, or one of its threads is running, be it a local turn or a cloud one.
+  private func listedProjectPaths() -> [String] {
     var projectPaths = [String]()
     var seenProjectPaths = Set<String>()
     for thread in threads where seenProjectPaths.insert(thread.projectPath).inserted {
       projectPaths.append(thread.projectPath)
     }
+    guard !showsArchivedProjects, !archivedProjectPaths.isEmpty else { return projectPaths }
+    let runningProjectPaths = Set(
+      threads.filter { $0.status == .inProgress }.map(\.projectPath)
+    ).union(activeRemoteThreadIds().keys)
+    return projectPaths.filter {
+      !archivedProjectPaths.contains($0) || $0 == selectedThread?.projectPath
+        || runningProjectPaths.contains($0)
+    }
+  }
+
+  private func orderedProjectPaths() -> [String] {
+    let projectPaths = listedProjectPaths()
     guard let rootProjectPath = projectPaths.first else { return [] }
     return projectPaths.sorted { lhs, rhs in
       if (lhs == rootProjectPath) != (rhs == rootProjectPath) {
@@ -767,6 +856,13 @@ extension ProjectController: ProjectSectionHeaderViewDelegate {
   }
 
   func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView, didSetArchived isArchived: Bool,
+    forProjectAt projectPath: String
+  ) {
+    delegate?.projectController(self, didSetArchived: isArchived, forProjectAt: projectPath)
+  }
+
+  func projectSectionHeaderView(
     _ headerView: ProjectSectionHeaderView,
     showsArchivedThreadsForProjectAt projectPath: String
   ) -> Bool {
@@ -782,6 +878,20 @@ extension ProjectController: ProjectSectionHeaderViewDelegate {
     } else {
       projectPathsShowingArchivedThreads.remove(projectPath)
     }
+    applyThreadsSnapshot(animated: true)
+  }
+
+  func projectSectionHeaderViewShowsArchivedProjects(_ headerView: ProjectSectionHeaderView)
+    -> Bool
+  {
+    showsArchivedProjects
+  }
+
+  func projectSectionHeaderView(
+    _ headerView: ProjectSectionHeaderView,
+    didSetShowsArchivedProjects showsArchivedProjects: Bool
+  ) {
+    self.showsArchivedProjects = showsArchivedProjects
     applyThreadsSnapshot(animated: true)
   }
 

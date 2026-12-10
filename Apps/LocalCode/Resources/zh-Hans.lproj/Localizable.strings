@@ -63,6 +63,18 @@
 
 "show_archived_threads" = "显示已归档的对话";
 
+"archive_directory" = "归档目录";
+
+"unarchive_directory" = "取消归档目录";
+
+"show_archived_directories" = "显示已归档的目录";
+
+"archive_bot" = "归档机器人";
+
+"unarchive_bot" = "取消归档机器人";
+
+"show_archived_bots" = "显示已归档的机器人";
+
 "delete_thread_dot" = "删除对话...";
 
 "delete_thread" = "删除对话";

@@ -789,6 +789,8 @@ final class ChatWorkflow: Workflow {
         resources.projectURL.stopAccessingSecurityScopedResource()
       }
     }
+    // The drawer lists an archived project while a cloud turn runs in it, and not after.
+    settingsWorkflow.remoteConversationsDidChange()
   }
 
   private func claimRetiringProjectResources(projectPath: String) -> (
@@ -3035,9 +3037,13 @@ extension ChatWorkflow: ProjectBarControllerDelegate {
             itemIdentifier: .identifier(project.path), title: .title(project.title),
             backgroundColor: .clear, detail: project.path,
             thumbnail: .image(
-              (isPhone
-                ? #imageLiteral(resourceName: "folder-filled-24")
-                : #imageLiteral(resourceName: "folder-filled-16")).withTintColor(
+              (settingsWorkflow.archivedProjectPaths.contains(project.path)
+                ? (isPhone
+                  ? #imageLiteral(resourceName: "archive-24")
+                  : #imageLiteral(resourceName: "archive-16"))
+                : (isPhone
+                  ? #imageLiteral(resourceName: "folder-filled-24")
+                  : #imageLiteral(resourceName: "folder-filled-16"))).withTintColor(
                   .secondaryText, renderingMode: .alwaysOriginal)),
             isList: true, thumbnailSize: isPhone ? 24 : 16,
             titleWeight: isPhone ? .medium : .semibold, startsGroup: isPhone && index > 0)))
@@ -4415,11 +4421,18 @@ extension ChatWorkflow: BrowserWorkflowDelegate {
 /// screen and goes out as if typed there, waiting in the thread's queue while a turn runs.
 extension ChatWorkflow: MessagingBridgeDelegate {
   func messagingBridgeThreads(_ bridge: MessagingBridge) -> [MessagingThread] {
-    // The drawer's projects and threads spell each project's path the same way.
+    // Titled as the drawer titles its projects. Its own list of them leaves out the archived ones.
+    let projectThreads = settingsWorkflow.projectThreads
     let titles = Dictionary(
-      settingsWorkflow.projects.map { ($0.path, $0.title) },
-      uniquingKeysWith: { first, _ in first })
-    return settingsWorkflow.projectThreads.filter { $0.threadId >= 0 }.sorted {
+      uniqueKeysWithValues: Set(projectThreads.map(\.projectPath)).map {
+        (
+          $0,
+          ProjectController.displayTitle(
+            forProjectPath: $0, rootProjectPath: projectThreads.first?.projectPath)
+        )
+      })
+    let archivedProjectPaths = settingsWorkflow.archivedProjectPaths
+    return projectThreads.filter { $0.threadId >= 0 }.sorted {
       $0.updatedAt > $1.updatedAt
     }.map { thread in
       let identifier = ProjectThreadIdentifier(thread: thread)
@@ -4435,7 +4448,7 @@ extension ChatWorkflow: MessagingBridgeDelegate {
         projectTitle: titles[thread.projectPath]
           ?? URL(fileURLWithPath: thread.projectPath).lastPathComponent,
         title: thread.title ?? "", status: status, lastMessage: thread.lastMessage,
-        isArchived: thread.archivedAt != 0)
+        isArchived: thread.archivedAt != 0 || archivedProjectPaths.contains(thread.projectPath))
     }
   }
 

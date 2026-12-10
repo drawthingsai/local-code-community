@@ -58,6 +58,18 @@
 
 "show_archived_threads" = "Hiện cuộc trò chuyện đã lưu trữ";
 
+"archive_directory" = "Lưu trữ thư mục";
+
+"unarchive_directory" = "Bỏ lưu trữ thư mục";
+
+"show_archived_directories" = "Hiện thư mục đã lưu trữ";
+
+"archive_bot" = "Lưu trữ bot";
+
+"unarchive_bot" = "Bỏ lưu trữ bot";
+
+"show_archived_bots" = "Hiện bot đã lưu trữ";
+
 "delete_thread_dot" = "Xóa cuộc trò chuyện...";
 
 "delete_thread" = "Xóa cuộc trò chuyện";

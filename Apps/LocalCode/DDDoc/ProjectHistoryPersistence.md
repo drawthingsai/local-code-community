@@ -163,6 +163,18 @@ is shut down when the workflow switches projects or terminates. Project
 discovery and inactive-thread rename operations open an existing project
 database temporarily and close it after reading or updating it.
 
+The workspace root lists its archived projects in
+`<root>/.localc/projectignore`: the names of its own folders, one per line,
+matched exactly. Without the file it has none, and the file is removed with
+its last name. A name with a line break in it can't be listed, so that folder
+can't be archived. Archiving a project changes nothing in its folder or its
+database, so it can be done while its threads run. The drawer leaves an
+archived project out, and Recents its threads, unless the project is open or
+one of its threads is running; the root's menu can show the archived ones
+again. Renaming, deleting and creating a project in the app keep the list in
+step. Other names in it, such as those of folders since removed, are left
+alone.
+
 The per-project workspace dictionary stores navigation state under
 `selected_thread_identifier`. A valid thread ID selects that conversation,
 `-1` selects the new-thread draft, and a missing or stale ID resolves to the

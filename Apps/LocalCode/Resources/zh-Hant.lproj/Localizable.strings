@@ -63,6 +63,18 @@
 
 "show_archived_threads" = "顯示已封存的對話";
 
+"archive_directory" = "封存目錄";
+
+"unarchive_directory" = "取消封存目錄";
+
+"show_archived_directories" = "顯示已封存的目錄";
+
+"archive_bot" = "封存機器人";
+
+"unarchive_bot" = "取消封存機器人";
+
+"show_archived_bots" = "顯示已封存的機器人";
+
 "delete_thread_dot" = "刪除對話...";
 
 "delete_thread" = "刪除對話";

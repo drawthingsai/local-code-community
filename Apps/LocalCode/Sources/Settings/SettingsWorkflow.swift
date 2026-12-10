@@ -38,6 +38,9 @@ protocol SettingsWorkflowDelegate: AnyObject {
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, isRemoteConversationActiveFor thread: ProjectController.Thread
   ) -> Bool
+  /// The threads cloud turns run in, across projects.
+  func settingsWorkflowActiveRemoteConversations(_ workflow: SettingsWorkflow)
+    -> [ProjectThreadIdentifier]
   func settingsWorkflow(_ workflow: SettingsWorkflow, willDeleteProjectAt url: URL)
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, hasBrowserDataForProjectAt url: URL,
@@ -765,6 +768,11 @@ final class SettingsWorkflow: Workflow {
     projectsController.threads
   }
 
+  /// The root's archived projects, by their paths as `projectThreads` spells them.
+  var archivedProjectPaths: Set<String> {
+    projectsController.archivedProjectPaths
+  }
+
   /// Those of `projectThreads` the drawer lists under their projects.
   var listedProjectThreads: [ProjectController.Thread] {
     projectsController.listedThreads
@@ -1142,6 +1150,14 @@ final class SettingsWorkflow: Workflow {
                 projectHistoryManager: isOpenProject ? self.projectHistoryManager : nil),
               at: index)
           }
+          if isFirstProject {
+            // Read here rather than with the folders, so that a project archived since they were
+            // listed stays archived.
+            let archivedProjectNames = Set(
+              self.archivedProjectNames(inWorkspaceAt: workspaceFolderURL))
+            self.projectsController.archivedProjectPaths = Set(
+              folderURLs.filter { archivedProjectNames.contains($0.lastPathComponent) }.map(\.path))
+          }
           self.projectsController.setThreads(
             self.threadsWithWelcomeThread(threads), animated: true)
           self.updateActiveProjectSelection()
@@ -1188,6 +1204,47 @@ final class SettingsWorkflow: Workflow {
         projectPath: threads[index].projectPath, threadId: OnboardingState.threadIdentifier,
         title: LocalizedString.forKey("welcome_to_local_code")), at: index)
     return threads
+  }
+
+  /// The root's archived projects: the folder names in its `.localc/projectignore`, one per line.
+  /// Without the file it has none.
+  private func archivedProjectNames(inWorkspaceAt workspaceURL: URL) -> [String] {
+    let url = workspaceURL.appendingPathComponent(".localc/projectignore", isDirectory: false)
+    return ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(
+      whereSeparator: \.isNewline
+    ).map(String.init)
+  }
+
+  /// Changes the names of the root's archived projects, and returns whether its file holds the
+  /// result. The file is removed with its last name.
+  @discardableResult
+  private func updateArchivedProjectNames(_ body: (inout [String]) -> Void) -> Bool {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let workspaceURL = workspaceFolderURL
+    let didStartAccessing = workspaceURL.startAccessingSecurityScopedResource()
+    defer {
+      if didStartAccessing {
+        workspaceURL.stopAccessingSecurityScopedResource()
+      }
+    }
+    let names = archivedProjectNames(inWorkspaceAt: workspaceURL)
+    var updatedNames = names
+    body(&updatedNames)
+    guard updatedNames != names else { return true }
+    let metadataURL = workspaceURL.appendingPathComponent(".localc", isDirectory: true)
+    let url = metadataURL.appendingPathComponent("projectignore", isDirectory: false)
+    do {
+      if updatedNames.isEmpty {
+        try FileManager.default.removeItem(at: url)
+      } else {
+        try FileManager.default.createDirectory(at: metadataURL, withIntermediateDirectories: true)
+        try Data((updatedNames.joined(separator: "\n") + "\n").utf8).write(
+          to: url, options: .atomic)
+      }
+    } catch {
+      return false
+    }
+    return true
   }
 
   private func openExistingProjectWorkspace(at projectURL: URL) -> SQLiteWorkspace? {
@@ -1312,6 +1369,12 @@ final class SettingsWorkflow: Workflow {
   func selectActivitiesTab() {
     dispatchPrecondition(condition: .onQueue(.main))
     workspace.dictionary["settings_selected_index", Int.self] = 3
+  }
+
+  /// A cloud turn may have ended; an archived project it kept listed can leave the list.
+  func remoteConversationsDidChange() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    projectsController.remoteConversationsDidChange()
   }
 
   /// A browser tab opened, closed, or changed; Activities lists the tabs again.
@@ -1455,6 +1518,14 @@ final class SettingsWorkflow: Workflow {
       presentCannotRenameAlert()
       return
     }
+    // An archived project stays archived under its new name. The name of an archived folder since
+    // gone would archive this one.
+    updateArchivedProjectNames { names in
+      names.removeAll { $0 == newName }
+      if let index = names.firstIndex(of: oldURL.lastPathComponent) {
+        names[index] = newName
+      }
+    }
     if selectedProjectURL.map({ isSameProjectURL($0, oldURL) }) ?? false {
       delegate?.settingsWorkflow(self, didSelectProjectAt: newURL)
     }
@@ -1491,6 +1562,10 @@ final class SettingsWorkflow: Workflow {
         continue
       }
       createdProjects.append((url: url, templateName: project.templateName))
+    }
+    // The name of an archived folder since gone would hide the new project.
+    updateArchivedProjectNames { names in
+      names.removeAll { name in createdProjects.contains { $0.url.lastPathComponent == name } }
     }
     updateProjects()
     // The projects are usable right away, and stay empty if their templates can't be downloaded.
@@ -1538,6 +1613,8 @@ final class SettingsWorkflow: Workflow {
       presentCannotCreateDirectoryAlert()
       return
     }
+    // The name of an archived folder since gone would hide the new project.
+    updateArchivedProjectNames { names in names.removeAll { $0 == name } }
     // Recents lists no project without threads, so the new one is revealed among all projects.
     workspace.dictionary["settings_recent_threads_selected", Bool.self] = false
     createdProjectURL = newURL
@@ -1776,6 +1853,10 @@ extension SettingsWorkflow: ProjectControllerDelegate {
               UIAlertAction(title: LocalizedString.forKey("ok"), style: .default))
             self.viewController.present(errorAlertController, animated: true)
           } else {
+            // Left listed, its name would archive a folder later created with it.
+            self.updateArchivedProjectNames { names in
+              names.removeAll { $0 == directoryURL.lastPathComponent }
+            }
             self.updateProjects()
           }
         }
@@ -1785,6 +1866,30 @@ extension SettingsWorkflow: ProjectControllerDelegate {
     alertController.addAction(
       UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
     viewController.present(alertController, animated: true)
+  }
+
+  /// Archiving a project only lists its folder's name in the root, so it can be done while its
+  /// threads run. The list refreshes without reading the projects again.
+  func projectController(
+    _ controller: ProjectController, didSetArchived isArchived: Bool,
+    forProjectAt projectPath: String
+  ) {
+    let name = URL(fileURLWithPath: projectPath, isDirectory: true).lastPathComponent
+    // The list holds a name per line, so it can't hold one with a line break in it.
+    guard !name.contains(where: \.isNewline),
+      updateArchivedProjectNames({ names in
+        if !isArchived {
+          names.removeAll { $0 == name }
+        } else if !names.contains(name) {
+          names.append(name)
+        }
+      })
+    else { return }
+    if isArchived {
+      projectsController.archivedProjectPaths.insert(projectPath)
+    } else {
+      projectsController.archivedProjectPaths.remove(projectPath)
+    }
   }
 
   func projectController(
@@ -1815,6 +1920,12 @@ extension SettingsWorkflow: ProjectControllerDelegate {
     alertController.addAction(
       UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
     viewController.present(alertController, animated: true)
+  }
+
+  func projectControllerActiveRemoteConversations(_ controller: ProjectController)
+    -> [ProjectThreadIdentifier]
+  {
+    delegate?.settingsWorkflowActiveRemoteConversations(self) ?? []
   }
 
   /// A running turn writes its thread, which would undo the change.

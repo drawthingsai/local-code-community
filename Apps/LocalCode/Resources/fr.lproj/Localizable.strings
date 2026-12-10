@@ -58,6 +58,18 @@
 
 "show_archived_threads" = "Afficher les discussions archivées";
 
+"archive_directory" = "Archiver le dossier";
+
+"unarchive_directory" = "Désarchiver le dossier";
+
+"show_archived_directories" = "Afficher les dossiers archivés";
+
+"archive_bot" = "Archiver le bot";
+
+"unarchive_bot" = "Désarchiver le bot";
+
+"show_archived_bots" = "Afficher les bots archivés";
+
 "delete_thread_dot" = "Supprimer la discussion...";
 
 "delete_thread" = "Supprimer la discussion";

@@ -346,6 +346,12 @@ extension ChatWorkflow {
     return remoteChatProviders.values.contains { $0.isActive(id) }
   }
 
+  func settingsWorkflowActiveRemoteConversations(_ workflow: SettingsWorkflow)
+    -> [ProjectThreadIdentifier]
+  {
+    remoteChatProviders.values.flatMap(\.activeConversations)
+  }
+
   /// Returns whether the message was sent.
   @discardableResult
   func didTapSendRemote(_ prompt: String, imagePaths: [String] = []) -> Bool {
