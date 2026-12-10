@@ -234,6 +234,29 @@ struct BlockExtensionTests {
     #expect(BlockParser.computeBlocks(new).map(\.kind) == [.paragraph])
   }
 
+  @Test("joining a quote or a list to the next one bails to the full reparse")
+  func quoteAndListJoinBail() throws {
+    // The same gap as two paragraphs: the line break that goes takes the paragraph between two
+    // quotes (or two lists) into the first, and the window ends there, short of the second.
+    for (old, new, kind) in [
+      ("> a\nb\n> c\nd", "> ab\n> c\nd", BlockKind.blockquote),
+      ("- a\nb\n- c\nd", "- ab\n- c\nd", BlockKind.list),
+    ] {
+      let oldChars = Array(old.utf16)
+      let newChars = Array(new.utf16)
+      let oldBlocks = BlockParser.computeBlocks(old)
+      let diff = try #require(BlockParser.scanDiff(old: oldChars, new: newChars))
+      let spliced = BlockParser.incrementalParse(
+        oldChars: oldChars, oldBlocks: oldBlocks,
+        newChars: newChars, newNS: new as NSString, diff: diff
+      )
+      if let spliced {
+        #expect(spliced.blocks == BlockParser.computeBlocks(new))
+      }
+      #expect(BlockParser.computeBlocks(new).map(\.kind) == [kind, .paragraph])
+    }
+  }
+
   @Test("fence/content split agrees with block tiling on U+2028 line separators")
   func unicodeLineSeparatorGeometry() throws {
     // NSString.lineRange treats U+2028 as a terminator, so the block's

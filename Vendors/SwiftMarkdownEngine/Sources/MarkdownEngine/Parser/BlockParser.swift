@@ -262,13 +262,15 @@ enum BlockParser {
     if let last = reparsed.last, NSMaxRange(last.range) >= winEndNew {
       switch last.kind {
       case .fencedCode, .blockLatex, .ext: return nil
-      case .paragraph:
+      case .paragraph, .blockquote, .list:
         // The edit may have dissolved the separator that used to end
-        // this paragraph (backspace-joining two paragraphs): if the
-        // suffix ALSO starts with a paragraph, the two would need to
-        // MERGE — a full parse never yields adjacent paragraphs. The
-        // splice can't merge across the cut, so fall back.
-        if winLast + 1 < oldBlocks.count, oldBlocks[winLast + 1].kind == .paragraph {
+        // this block (backspace-joining two paragraphs, or a quote's
+        // line and the paragraph that kept it from the next quote): if
+        // the suffix ALSO starts with a block of this kind, the two
+        // would need to MERGE — a full parse never yields adjacent
+        // paragraphs, quotes or lists. The splice can't merge across
+        // the cut, so fall back.
+        if winLast + 1 < oldBlocks.count, oldBlocks[winLast + 1].kind == last.kind {
           return nil
         }
       default: break
