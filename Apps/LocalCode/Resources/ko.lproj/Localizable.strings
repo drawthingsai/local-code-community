@@ -2534,8 +2534,12 @@
 "remote_api_error" = "원격 API 오류";
 "remote_api_invalid_configuration" = "유효한 HTTPS API URL 또는 로컬 HTTP URL을 입력하세요.";
 "remote_api_key_required" = "이 기본 URL의 API 키를 입력하세요.";
-"remote_api_disclosure_title" = "원격 API를 사용하시겠습니까?";
-"remote_api_disclosure_message" = "프롬프트, 파일 내용 및 도구 출력이 구성된 제공업체로 전송될 수 있습니다. 원격 모델은 이 기기에 있는 Local Code의 도구를 호출할 수 있습니다. 데이터 처리 및 보존 정책은 제공업체마다 다릅니다.";
+"allow_sending_data_to_x" = "%@에 데이터를 보내도록 허용하시겠습니까?";
+"allow_sending_data_to_x_detail" = "메시지와 첨부 파일, 이 프로젝트의 지침, 저장된 메모리, 그리고 도구가 이 기기에서 읽거나 출력한 내용(파일 내용, 명령 결과 등)이 %@에 전송되며, 해당 서비스의 약관 및 개인정보 보호정책에 따라 처리됩니다. 모델은 이 기기에서 도구를 실행할 수도 있습니다.";
+"allow_sending_data_to_this_provider" = "이 제공업체에 데이터를 보내도록 허용하시겠습니까?";
+"allow_sending_data_to_this_provider_detail" = "메시지와 첨부 파일, 이 프로젝트의 지침, 저장된 메모리, 그리고 도구가 이 기기에서 읽거나 출력한 내용(파일 내용, 명령 결과 등)이 설정한 제공업체에 전송되며, 해당 제공업체의 약관 및 개인정보 보호정책에 따라 처리됩니다. 모델은 이 기기에서 도구를 실행할 수도 있습니다.";
+"allow" = "허용";
+"dont_allow" = "허용 안 함";
 "remote_api_tool_call" = "원격 도구 호출";
 "remote_context_used" = "사용 중인 컨텍스트(토큰)";
 "remote_context_free" = "사용 가능한 컨텍스트(토큰)";

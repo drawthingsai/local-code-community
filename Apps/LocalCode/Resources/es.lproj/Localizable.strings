@@ -2493,8 +2493,12 @@
 "remote_api_error" = "Error de API remota";
 "remote_api_invalid_configuration" = "Introduce una URL de API HTTPS válida o una URL HTTP local.";
 "remote_api_key_required" = "Introduce una clave de API para esta URL base.";
-"remote_api_disclosure_title" = "¿Usar API remota?";
-"remote_api_disclosure_message" = "Los mensajes, contenidos de archivos y resultados de herramientas pueden enviarse al proveedor configurado. El modelo remoto puede usar las herramientas de Local Code en este dispositivo. Las políticas de datos y retención varían según el proveedor.";
+"allow_sending_data_to_x" = "¿Permitir el envío de datos a %@?";
+"allow_sending_data_to_x_detail" = "Tus mensajes y archivos adjuntos, las instrucciones de este proyecto, tu memoria guardada y lo que las herramientas lean o generen en este dispositivo, como contenidos de archivos y resultados de comandos, se enviarán a %@ y se tratarán según sus términos y su política de privacidad. El modelo también puede ejecutar herramientas en este dispositivo.";
+"allow_sending_data_to_this_provider" = "¿Permitir el envío de datos a este proveedor?";
+"allow_sending_data_to_this_provider_detail" = "Tus mensajes y archivos adjuntos, las instrucciones de este proyecto, tu memoria guardada y lo que las herramientas lean o generen en este dispositivo, como contenidos de archivos y resultados de comandos, se enviarán al proveedor que configuraste y se tratarán según sus términos y su política de privacidad. El modelo también puede ejecutar herramientas en este dispositivo.";
+"allow" = "Permitir";
+"dont_allow" = "No permitir";
 "remote_api_tool_call" = "Llamada de herramienta remota";
 "remote_context_used" = "Contexto usado (tokens)";
 "remote_context_free" = "Contexto libre (tokens)";

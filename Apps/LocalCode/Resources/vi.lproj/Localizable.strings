@@ -2788,8 +2788,12 @@
 "remote_api_error" = "Lỗi API từ xa";
 "remote_api_invalid_configuration" = "Nhập URL API HTTPS hợp lệ hoặc URL HTTP cục bộ.";
 "remote_api_key_required" = "Nhập khóa API cho URL cơ sở này.";
-"remote_api_disclosure_title" = "Dùng API từ xa?";
-"remote_api_disclosure_message" = "Prompt, nội dung tệp và kết quả của công cụ có thể được gửi đến nhà cung cấp đã cấu hình. Mô hình từ xa có thể gọi các công cụ của Local Code trên thiết bị này. Chính sách xử lý và lưu giữ dữ liệu có thể khác nhau tùy nhà cung cấp.";
+"allow_sending_data_to_x" = "Cho phép gửi dữ liệu đến %@?";
+"allow_sending_data_to_x_detail" = "Tin nhắn và tệp đính kèm của bạn, hướng dẫn của dự án này, bộ nhớ đã lưu của bạn và những gì các công cụ đọc hoặc xuất ra trên thiết bị này, chẳng hạn như nội dung tệp và kết quả lệnh, sẽ được gửi đến %@ và được xử lý theo điều khoản và chính sách quyền riêng tư của họ. Mô hình cũng có thể chạy các công cụ trên thiết bị này.";
+"allow_sending_data_to_this_provider" = "Cho phép gửi dữ liệu đến nhà cung cấp này?";
+"allow_sending_data_to_this_provider_detail" = "Tin nhắn và tệp đính kèm của bạn, hướng dẫn của dự án này, bộ nhớ đã lưu của bạn và những gì các công cụ đọc hoặc xuất ra trên thiết bị này, chẳng hạn như nội dung tệp và kết quả lệnh, sẽ được gửi đến nhà cung cấp mà bạn đã thiết lập và được xử lý theo điều khoản và chính sách quyền riêng tư của họ. Mô hình cũng có thể chạy các công cụ trên thiết bị này.";
+"allow" = "Cho phép";
+"dont_allow" = "Không cho phép";
 "remote_api_tool_call" = "Lệnh gọi công cụ từ xa";
 "remote_context_used" = "Ngữ cảnh đã dùng (token)";
 "remote_context_free" = "Ngữ cảnh còn trống (token)";

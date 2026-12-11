@@ -2533,8 +2533,12 @@
 "remote_api_error" = "Remote-API-Fehler";
 "remote_api_invalid_configuration" = "Geben Sie eine gültige HTTPS-API-URL oder eine lokale HTTP-URL ein.";
 "remote_api_key_required" = "Geben Sie einen API-Schlüssel für diese Basis-URL ein.";
-"remote_api_disclosure_title" = "Remote-API verwenden?";
-"remote_api_disclosure_message" = "Prompts, Dateiinhalte und Tool-Ausgaben können an den konfigurierten Anbieter gesendet werden. Das Remote-Modell kann die Tools von Local Code auf diesem Gerät aufrufen. Datenverarbeitung und Aufbewahrung hängen vom Anbieter ab.";
+"allow_sending_data_to_x" = "Senden von Daten an %@ erlauben?";
+"allow_sending_data_to_x_detail" = "Ihre Nachrichten und Anhänge, die Anweisungen dieses Projekts, Ihre gespeicherten Erinnerungen und alles, was die Werkzeuge auf diesem Gerät lesen oder ausgeben, etwa Dateiinhalte und Befehlsergebnisse, werden an %@ gesendet und nach dessen Bedingungen und Datenschutzrichtlinie verarbeitet. Das Modell kann außerdem Werkzeuge auf diesem Gerät ausführen.";
+"allow_sending_data_to_this_provider" = "Senden von Daten an diesen Anbieter erlauben?";
+"allow_sending_data_to_this_provider_detail" = "Ihre Nachrichten und Anhänge, die Anweisungen dieses Projekts, Ihre gespeicherten Erinnerungen und alles, was die Werkzeuge auf diesem Gerät lesen oder ausgeben, etwa Dateiinhalte und Befehlsergebnisse, werden an den von Ihnen eingerichteten Anbieter gesendet und nach dessen Bedingungen und Datenschutzrichtlinie verarbeitet. Das Modell kann außerdem Werkzeuge auf diesem Gerät ausführen.";
+"allow" = "Erlauben";
+"dont_allow" = "Nicht erlauben";
 "remote_api_tool_call" = "Remote-Tool-Aufruf";
 "remote_context_used" = "Kontext verwendet (Token)";
 "remote_context_free" = "Kontext frei (Token)";

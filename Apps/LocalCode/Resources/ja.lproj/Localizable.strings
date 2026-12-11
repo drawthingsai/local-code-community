@@ -2531,8 +2531,12 @@
 "remote_api_error" = "リモート API エラー";
 "remote_api_invalid_configuration" = "有効な HTTPS API URL またはローカル HTTP URL を入力してください。";
 "remote_api_key_required" = "このベース URL の API キーを入力してください。";
-"remote_api_disclosure_title" = "リモート API を使用しますか？";
-"remote_api_disclosure_message" = "プロンプト、ファイル内容、ツール出力が設定したプロバイダーへ送信される場合があります。リモートモデルは、このデバイス上の Local Code のツールを呼び出せます。データ処理と保持方針はプロバイダーによって異なります。";
+"allow_sending_data_to_x" = "%@ へのデータ送信を許可しますか？";
+"allow_sending_data_to_x_detail" = "メッセージと添付ファイル、このプロジェクトの指示、保存されたメモリ、およびツールがこのデバイス上で読み取った内容や出力（ファイル内容やコマンドの結果など）が %@ に送信され、その利用規約とプライバシーポリシーに従って取り扱われます。モデルは、このデバイス上でツールを実行することもできます。";
+"allow_sending_data_to_this_provider" = "このプロバイダーへのデータ送信を許可しますか？";
+"allow_sending_data_to_this_provider_detail" = "メッセージと添付ファイル、このプロジェクトの指示、保存されたメモリ、およびツールがこのデバイス上で読み取った内容や出力（ファイル内容やコマンドの結果など）が、設定したプロバイダーに送信され、その利用規約とプライバシーポリシーに従って取り扱われます。モデルは、このデバイス上でツールを実行することもできます。";
+"allow" = "許可";
+"dont_allow" = "許可しない";
 "remote_api_tool_call" = "リモートツール呼び出し";
 "remote_context_used" = "使用中のコンテキスト（トークン）";
 "remote_context_free" = "空きコンテキスト（トークン）";

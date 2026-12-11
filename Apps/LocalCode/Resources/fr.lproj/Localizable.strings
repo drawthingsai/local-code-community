@@ -2533,8 +2533,12 @@
 "remote_api_error" = "Erreur de l’API distante";
 "remote_api_invalid_configuration" = "Saisissez une URL API HTTPS valide ou une URL HTTP locale.";
 "remote_api_key_required" = "Saisissez une clé API pour cette URL de base.";
-"remote_api_disclosure_title" = "Utiliser l’API distante ?";
-"remote_api_disclosure_message" = "Les invites, contenus de fichiers et résultats d’outils peuvent être envoyés au prestataire configuré. Le modèle distant peut appeler les outils de Local Code sur cet appareil. Les règles de traitement et de conservation varient selon le prestataire.";
+"allow_sending_data_to_x" = "Autoriser l’envoi de données à %@ ?";
+"allow_sending_data_to_x_detail" = "Vos messages et pièces jointes, les instructions de ce projet, votre mémoire enregistrée et ce que les outils lisent ou produisent sur cet appareil, comme le contenu de fichiers et les résultats de commandes, seront envoyés à %@ et traités selon ses conditions et sa politique de confidentialité. Le modèle peut aussi exécuter des outils sur cet appareil.";
+"allow_sending_data_to_this_provider" = "Autoriser l’envoi de données à ce prestataire ?";
+"allow_sending_data_to_this_provider_detail" = "Vos messages et pièces jointes, les instructions de ce projet, votre mémoire enregistrée et ce que les outils lisent ou produisent sur cet appareil, comme le contenu de fichiers et les résultats de commandes, seront envoyés au prestataire que vous avez configuré et traités selon ses conditions et sa politique de confidentialité. Le modèle peut aussi exécuter des outils sur cet appareil.";
+"allow" = "Autoriser";
+"dont_allow" = "Ne pas autoriser";
 "remote_api_tool_call" = "Appel d’outil distant";
 "remote_context_used" = "Contexte utilisé (jetons)";
 "remote_context_free" = "Contexte libre (jetons)";

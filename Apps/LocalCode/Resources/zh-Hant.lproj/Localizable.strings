@@ -2508,8 +2508,12 @@
 "remote_api_error" = "遠端 API 錯誤";
 "remote_api_invalid_configuration" = "請輸入有效的 HTTPS API 位址或本機 HTTP 位址。";
 "remote_api_key_required" = "請輸入此基礎 URL 的 API 金鑰。";
-"remote_api_disclosure_title" = "使用遠端 API？";
-"remote_api_disclosure_message" = "提示詞、檔案內容和工具輸出可能會傳送給所設定的服務供應商。遠端模型可以呼叫此裝置上 Local Code 的工具。資料處理和保留政策因供應商而異。";
+"allow_sending_data_to_x" = "允許向 %@ 傳送資料？";
+"allow_sending_data_to_x_detail" = "你的訊息和附件、此專案的指示、你儲存的記憶，以及工具在此裝置上讀取或輸出的內容（例如檔案內容和指令結果）將傳送給 %@，並依其條款和隱私政策處理。模型還可以在此裝置上執行工具。";
+"allow_sending_data_to_this_provider" = "允許向此供應商傳送資料？";
+"allow_sending_data_to_this_provider_detail" = "你的訊息和附件、此專案的指示、你儲存的記憶，以及工具在此裝置上讀取或輸出的內容（例如檔案內容和指令結果）將傳送給你所設定的供應商，並依其條款和隱私政策處理。模型還可以在此裝置上執行工具。";
+"allow" = "允許";
+"dont_allow" = "不允許";
 "remote_api_tool_call" = "遠端工具呼叫";
 "remote_context_used" = "已用上下文（權杖）";
 "remote_context_free" = "可用上下文（權杖）";

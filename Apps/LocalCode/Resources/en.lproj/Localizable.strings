@@ -2788,8 +2788,12 @@
 "remote_api_error" = "Remote API Error";
 "remote_api_invalid_configuration" = "Enter a valid HTTPS API URL, or a local HTTP URL.";
 "remote_api_key_required" = "Enter an API key for this base URL.";
-"remote_api_disclosure_title" = "Use Remote API?";
-"remote_api_disclosure_message" = "Prompts, file contents, and tool outputs may be sent to the configured provider. The remote model can invoke Local Code’s tools on this device. Provider data handling and retention policies may vary.";
+"allow_sending_data_to_x" = "Allow sending data to %@?";
+"allow_sending_data_to_x_detail" = "Your messages and attachments, this project’s instructions, your saved memory, and what the tools read or output on this device, such as file contents and command results, will be sent to %@ and handled under its terms and privacy policy. The model can also run tools on this device.";
+"allow_sending_data_to_this_provider" = "Allow sending data to this provider?";
+"allow_sending_data_to_this_provider_detail" = "Your messages and attachments, this project’s instructions, your saved memory, and what the tools read or output on this device, such as file contents and command results, will be sent to the provider you set up and handled under its terms and privacy policy. The model can also run tools on this device.";
+"allow" = "Allow";
+"dont_allow" = "Don’t allow";
 "remote_api_tool_call" = "Remote tool call";
 "remote_context_used" = "Context Used (Tokens)";
 "remote_context_free" = "Context Free (Tokens)";

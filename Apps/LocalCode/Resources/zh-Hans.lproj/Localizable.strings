@@ -2509,8 +2509,12 @@
 "remote_api_error" = "远程 API 错误";
 "remote_api_invalid_configuration" = "请输入有效的 HTTPS API 地址或本地 HTTP 地址。";
 "remote_api_key_required" = "请输入此基础 URL 的 API 密钥。";
-"remote_api_disclosure_title" = "使用远程 API？";
-"remote_api_disclosure_message" = "提示词、文件内容和工具输出可能会发送给所配置的服务提供商。远程模型可以调用此设备上 Local Code 的工具。数据处理和保留政策因提供商而异。";
+"allow_sending_data_to_x" = "允许向 %@ 发送数据？";
+"allow_sending_data_to_x_detail" = "你的消息和附件、此项目的指令、你保存的记忆，以及工具在此设备上读取或输出的内容（例如文件内容和命令结果）将发送给 %@，并按其条款和隐私政策处理。模型还可以在此设备上运行工具。";
+"allow_sending_data_to_this_provider" = "允许向此提供商发送数据？";
+"allow_sending_data_to_this_provider_detail" = "你的消息和附件、此项目的指令、你保存的记忆，以及工具在此设备上读取或输出的内容（例如文件内容和命令结果）将发送给你所配置的提供商，并按其条款和隐私政策处理。模型还可以在此设备上运行工具。";
+"allow" = "允许";
+"dont_allow" = "不允许";
 "remote_api_tool_call" = "远程工具调用";
 "remote_context_used" = "已用上下文（令牌）";
 "remote_context_free" = "可用上下文（令牌）";

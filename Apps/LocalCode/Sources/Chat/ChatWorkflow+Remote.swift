@@ -391,21 +391,35 @@ extension ChatWorkflow {
       presentedViewController.present(alertController, animated: true)
       return false
     }
-    guard workspace.dictionary["remote_api_disclosure_acknowledged", Bool.self] == true else {
+    // Each provider asks once, before the first message goes to it.
+    guard workspace.dictionary["remote_api_allowed_\(provider.rawValue)", Bool.self] == true else {
+      let title: String
+      let message: String
+      switch provider {
+      case .localCode, .openRouter, .openAI, .anthropic:
+        // Cloud Compute's title is a common noun in most languages; this one names Draw Things.
+        let recipient =
+          provider == .localCode
+          ? LocalizedString.forKey("cloud_compute_by_draw_things") : provider.title
+        title = LocalizedString.format(key: "allow_sending_data_to_x", recipient)
+        message = LocalizedString.format(key: "allow_sending_data_to_x_detail", recipient)
+      case .openAICompatible:
+        // The user typed this server in, and the API names no company to ask about.
+        title = LocalizedString.forKey("allow_sending_data_to_this_provider")
+        message = LocalizedString.forKey("allow_sending_data_to_this_provider_detail")
+      }
       let alertController = UIAlertController(
-        title: LocalizedString.forKey("remote_api_disclosure_title"),
-        message: LocalizedString.forKey("remote_api_disclosure_message"),
-        preferredStyle: .alert)
+        title: title, message: message, preferredStyle: .alert)
       alertController.addAction(
-        UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
+        UIAlertAction(title: LocalizedString.forKey("dont_allow"), style: .cancel))
       alertController.addAction(
-        UIAlertAction(title: LocalizedString.forKey("continue"), style: .default) {
+        UIAlertAction(title: LocalizedString.forKey("allow"), style: .default) {
           [weak self] _ in
           guard let self, case .some(.remote(let remoteChatProvider)) = self.codeAgentWrapper,
             remoteChatProvider.provider == provider
           else { return }
-          workspace.dictionary["remote_api_disclosure_acknowledged", Bool.self] = true
-          // The disclosure shows before the first remote send, which comes from the input.
+          workspace.dictionary["remote_api_allowed_\(provider.rawValue)", Bool.self] = true
+          // A message from the input stayed there while this asked.
           if didTapSendRemote(prompt, imagePaths: imagePaths) {
             setTextToEmpty()
           }
