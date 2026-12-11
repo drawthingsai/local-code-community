@@ -1,5 +1,6 @@
 import Dflat
 import Foundation
+import SQLite3
 import SQLiteDflat
 import XCTest
 
@@ -15,9 +16,7 @@ final class ProjectHistoryManagerTests: XCTestCase {
       "ProjectHistoryManagerTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(
       at: temporaryDirectory, withIntermediateDirectories: true)
-    workspace = SQLiteWorkspace(
-      filePath: temporaryDirectory.appendingPathComponent("metadata.sqlite3").path,
-      fileProtectionLevel: .noProtection)
+    workspace = makeWorkspace(at: temporaryDirectory.appendingPathComponent("metadata.sqlite3"))
   }
 
   override func tearDownWithError() throws {
@@ -26,6 +25,19 @@ final class ProjectHistoryManagerTests: XCTestCase {
     try? FileManager.default.removeItem(at: temporaryDirectory)
     temporaryDirectory = nil
     try super.tearDownWithError()
+  }
+
+  /// Creates a database in WAL mode and opens it. When Dflat creates the file itself, a read that
+  /// opens it while the first write switches it to WAL can fail that write with
+  /// `SQLITE_IOERR_LOCK`, and Dflat drops it. These tests are about the history, not that race.
+  private func makeWorkspace(at url: URL) -> SQLiteWorkspace {
+    var database: OpaquePointer?
+    XCTAssertEqual(
+      sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil),
+      SQLITE_OK)
+    XCTAssertEqual(sqlite3_exec(database, "PRAGMA journal_mode=WAL", nil, nil, nil), SQLITE_OK)
+    sqlite3_close(database)
+    return SQLiteWorkspace(filePath: url.path, fileProtectionLevel: .noProtection)
   }
 
   private func createThread(
@@ -876,8 +888,7 @@ final class ProjectHistoryManagerTests: XCTestCase {
     XCTAssertEqual(manager.queuedItems(threadId: moved.id).map(\.text), ["queued"])
 
     let destinationURL = temporaryDirectory.appendingPathComponent("destination.sqlite3")
-    var destinationWorkspace = SQLiteWorkspace(
-      filePath: destinationURL.path, fileProtectionLevel: .noProtection)
+    var destinationWorkspace = makeWorkspace(at: destinationURL)
     // Identifier 1 is taken in the destination, so the moved thread cannot keep its own.
     let existing = createThread(
       ProjectHistoryManager(project: destinationWorkspace), title: "Existing",
@@ -928,9 +939,8 @@ final class ProjectHistoryManagerTests: XCTestCase {
   func testMoveThreadIntoProjectWithoutThreads() throws {
     let manager = ProjectHistoryManager(project: workspace)
     let moved = createThread(manager, title: "Moved", model: "one.ckpt", tokens: [1])
-    let destinationWorkspace = SQLiteWorkspace(
-      filePath: temporaryDirectory.appendingPathComponent("destination.sqlite3").path,
-      fileProtectionLevel: .noProtection)
+    let destinationWorkspace = makeWorkspace(
+      at: temporaryDirectory.appendingPathComponent("destination.sqlite3"))
     defer { destinationWorkspace.shutdown(flags: .truncate) }
     let destination = ProjectHistoryManager(project: destinationWorkspace)
 
@@ -950,9 +960,8 @@ final class ProjectHistoryManagerTests: XCTestCase {
   func testMoveKeepsThreadThatChangesDuringTheMove() throws {
     let manager = ProjectHistoryManager(project: workspace)
     let thread = createThread(manager, title: "Thread", model: "one.ckpt", tokens: [1])
-    let destinationWorkspace = SQLiteWorkspace(
-      filePath: temporaryDirectory.appendingPathComponent("destination.sqlite3").path,
-      fileProtectionLevel: .noProtection)
+    let destinationWorkspace = makeWorkspace(
+      at: temporaryDirectory.appendingPathComponent("destination.sqlite3"))
     defer { destinationWorkspace.shutdown(flags: .truncate) }
     let destination = ProjectHistoryManager(project: destinationWorkspace)
 

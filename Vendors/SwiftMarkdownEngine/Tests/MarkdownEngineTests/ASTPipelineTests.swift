@@ -51,6 +51,26 @@ struct ASTPipelineTests {
     #expect(tokens.map(\.kind) == [.blockLatex, .bold])
   }
 
+  @Test(#"the \[ and \] of a block are found inside any white space around them"#)
+  func bracketBlockLatexInsideWhiteSpace() throws {
+    // A paragraph or line separator ends the line, and a no-break space may stand beside the
+    // delimiters as a space may.
+    for (leading, trailing) in [
+      ("", "\u{2029}next"), ("", "\u{2028}next"), ("", "\u{00A0}\nnext"), ("", " \t\r\nnext"),
+      ("\u{00A0}", "\nnext"), (" \u{00A0}\t", "\u{00A0}"),
+    ] {
+      let text = leading + "\\[x $$y$$\\]" + trailing
+      let ns = text as NSString
+      let tokens = MarkdownTokenizer.parseTokensViaAST(in: text).filter { $0.kind == .blockLatex }
+
+      #expect(tokens.count == 1, "\(text.debugDescription)")
+      let token = try #require(tokens.first)
+      #expect(ns.substring(with: token.range) == "\\[x $$y$$\\]", "\(text.debugDescription)")
+      #expect(ns.substring(with: token.contentRange) == "x $$y$$", "\(text.debugDescription)")
+      #expect(token.markerRanges.map { ns.substring(with: $0) } == ["\\[", "\\]"])
+    }
+  }
+
   @Test(#"a \[ … \] block token covers the delimiters and holds the math"#)
   func bracketBlockLatexToken() throws {
     let text = "   \\[\n   a = b\n   \\]\n"

@@ -380,18 +380,15 @@ enum BlockLevelTokenizer {
 
   private static func blockLatex(in s: NSString) -> [MarkdownToken] {
     let len = s.length
-    // `\[…\]`: the block parser makes this block only when `\]` is the last thing in it.
-    var start = 0
-    while start < len, isWS(s.character(at: start)) { start += 1 }
-    if start + 1 < len, s.character(at: start) == backslash, s.character(at: start + 1) == lbracket
+    // `\[…\]`: the block parser makes this block only when `\]` is the last thing in it. It
+    // reads both delimiters off lines it has trimmed of all white space, which is more than
+    // spaces, tabs and line breaks: a no-break space or a paragraph separator too.
+    let notWhiteSpace = CharacterSet.whitespacesAndNewlines.inverted
+    let start = s.rangeOfCharacter(from: notWhiteSpace).location
+    if start != NSNotFound, start + 1 < len, s.character(at: start) == backslash,
+      s.character(at: start + 1) == lbracket
     {
-      var end = len
-      while end > start,
-        isWS(s.character(at: end - 1)) || s.character(at: end - 1) == lf
-          || s.character(at: end - 1) == cr
-      {
-        end -= 1
-      }
+      let end = NSMaxRange(s.rangeOfCharacter(from: notWhiteSpace, options: .backwards))
       guard end - start >= 4 else { return [] }
       return [
         MarkdownToken(
