@@ -11,9 +11,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Local Code takes photos you attach to a message.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Local Code listens while you dictate a message.</string>
+	<string>Local Code listens while you dictate a message. Apple’s speech recognition turns your voice into text, on this device when your language supports it. The audio isn’t sent to any other service.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Local Code turns what you dictate into the text of your message.</string>
+	<string>Local Code uses Apple’s speech recognition to turn what you dictate into the text of your message, on this device when your language supports it. The audio isn’t sent to any other service.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Local Code finds, views, and organizes your photos and videos when you use the photos command.</string>
 	<key>CFBundleDevelopmentRegion</key>
