@@ -221,6 +221,7 @@
 "copy" = "복사";
 
 "copied_to_clipboard" = "클립보드에 복사됨";
+"copied" = "복사됨!";
 
 "move_image_canvas" = "캔버스에서 이미지 위치 이동 중";
 
@@ -501,8 +502,6 @@
 "vprediction_mismatch" = "V-예측 불일치";
 
 "vprediction_mixing_disallowed" = "V-예측이 활성화된 모델은 비활성화된 모델과 혼합할 수 없습니다.";
-
-"no_model_selected" = "모델이 선택되지 않았습니다";
 
 "two_models_required" = "혼합하려면 최소 두 개의 모델이 필요합니다.";
 
@@ -2526,8 +2525,6 @@
 "chat_completions_api_configuration_detail" = "Chat Completions API를 지원하는 서버에 연결합니다.";
 "cloud_compute_configuration_detail" = "로그인하여 Cloud Compute 크레딧, 자격 증명 및 호스팅 모델을 관리하세요.";
 "remote_api_not_configured" = "구성되지 않음";
-"sign_in_to_local_code" = "Local Code에 로그인";
-"remote_api_configured_model" = "구성됨 · %@";
 "base_api_url" = "API 기본 URL";
 "remote_api_key_placeholder" = "API 키(표시되지 않음)";
 "remove_api_key" = "API 키 제거";
@@ -2543,21 +2540,26 @@
 "remote_api_tool_call" = "원격 도구 호출";
 "remote_context_used" = "사용 중인 컨텍스트(토큰)";
 "remote_context_free" = "사용 가능한 컨텍스트(토큰)";
-"claude_api" = "Claude API";
 "claude_api_configuration_detail" = "Claude 모델 식별자와 Anthropic API 키를 입력하세요. 저장된 키를 유지하려면 키를 비워 두세요.";
 "claude_api_invalid_configuration" = "Claude 모델 식별자를 입력하세요.";
 "claude_api_key_required" = "Anthropic API 키를 입력하세요.";
-"openrouter_api" = "OpenRouter";
 "openrouter_api_configuration_detail" = "OpenRouter 모델 식별자(예: deepseek/deepseek-v4.1-flash)와 API 키를 입력하세요. 저장된 키를 유지하려면 키를 비워 두세요.";
 "openrouter_api_invalid_configuration" = "OpenRouter 모델 식별자를 입력하세요.";
 "openrouter_api_key_required" = "OpenRouter API 키를 입력하세요.";
 "remote_oauth_openai_action" = "ChatGPT로 로그인";
 "remote_oauth_anthropic_action" = "Claude로 로그인";
 "remote_oauth_openai_title" = "ChatGPT로 로그인";
-"remote_oauth_anthropic_title" = "Claude로 로그인";
 "remote_oauth_device_message" = "코드 %@가 복사되었습니다. 브라우저에서 로그인을 완료한 다음 Local Code로 돌아오세요.";
 "remote_oauth_anthropic_message" = "브라우저에서 로그인을 완료한 다음 인증 코드 또는 리디렉션 URL을 아래에 붙여넣으세요.";
 "remote_oauth_code_placeholder" = "인증 코드 또는 리디렉션 URL";
+"signed_into_x" = "%@에 로그인됨";
+"connected_to_x" = "%@에 연결됨";
+"one_time_code" = "일회용 코드";
+"waiting_for_browser_sign_in_detail" = "브라우저에서 로그인이 완료되기를 기다리는 중";
+"claude_account" = "Claude 계정";
+"claude_account_sign_in_detail" = "Claude 계정으로 로그인하세요. API 키는 필요하지 않습니다.";
+"anthropic_api_key_detail" = "Anthropic API 키를 입력하세요. 저장된 키를 유지하려면 키를 비워 두세요.";
+"authorization_code" = "인증 코드";
 "cloud_compute_by_draw_things" = "Cloud Compute(Draw Things 제공)";
 "account_balance" = "계정 잔액";
 "add_funds" = "충전";
@@ -2694,7 +2696,6 @@
 "remote_status_free_model_requests_not_exposed" = "무료 모델 남은 요청 수: OpenRouter 키 API에서 제공하지 않습니다.";
 "remote_status_unavailable" = "사용할 수 없음: %@";
 
-"openai_sign_in_provider" = "OpenAI";
 "openai_sign_in_configuration_detail" = "OpenAI 계정으로 로그인하세요. API 키나 사용자 정의 URL은 필요하지 않습니다.";
 "model_optional" = "모델 (선택 사항)";
 "welcome_dot" = "환영합니다...";

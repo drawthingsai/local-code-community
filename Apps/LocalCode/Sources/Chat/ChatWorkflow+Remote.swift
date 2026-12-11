@@ -32,6 +32,9 @@ extension ChatWorkflow {
   }
 
   private func select(_ remoteChatProvider: RemoteChatProvider) {
+    // One the storefront does not offer stops here, whoever asks: a sheet or a model selector
+    // that was up as the storefront changed still can.
+    guard remoteChatProvider.provider.isOffered(in: workspace) else { return }
     workspace.dictionary["chat_backend", String.self] = remoteChatProvider.provider.rawValue
     // Every pick of a provider comes here, first-time setup included once it's saved.
     workspace.dictionary["where_models_run_last_used", String.self] =
@@ -62,15 +65,22 @@ extension ChatWorkflow {
   }
 
   /// A phone opening a thread with no model it can run: it takes the first provider that can
-  /// answer of the last used, Cloud Compute, and the others; or Cloud Compute, with its sign-in.
-  /// An iPad or a Mac leaves the model unspecified instead.
+  /// answer of the last used, Cloud Compute, and the others, those checked under Where models run
+  /// before the rest; or Cloud Compute, with its sign-in. An iPad or a Mac leaves the model
+  /// unspecified instead.
   func selectCloudFallbackProvider() {
     let lastUsed = workspace.dictionary["where_models_run_last_used", String.self].flatMap(
       RemoteProvider.init(rawValue:))
-    // One that can answer now: set up with an account and a model.
+    let providers = [lastUsed, .localCode].compactMap { $0 } + RemoteProvider.allCases
+    let selectedModelSources = selectedModelSources
+    // One that can answer now: set up with an account and a model. Each is asked once, as asking
+    // reads the keychain.
+    var askedProviders = [RemoteProvider]()
     let provider =
-      ([lastUsed, .localCode].compactMap { $0 } + RemoteProvider.allCases).first {
-        $0.profile(in: workspace) != nil
+      (providers.filter { selectedModelSources.contains($0) } + providers).first {
+        guard !askedProviders.contains($0) else { return false }
+        askedProviders.append($0)
+        return $0.profile(in: workspace) != nil
       } ?? .localCode
     select(remoteChatProvider(for: provider))
   }
@@ -126,61 +136,75 @@ extension ChatWorkflow {
   func remoteModelSection(
     provider: RemoteProvider, models: [String]
   ) -> ItemDisplaySectionModel {
+    // One image for every row: a provider lists hundreds of models, and the section is made again
+    // whenever any list in the selector changes.
+    let thumbnail = ItemAcronymViewModelDisplayThumbnail.image(Self.modelImage(for: provider))
+    // A provider with no account has a row that signs in to it, in place of its models.
+    guard provider.account(in: workspace) != nil else {
+      let viewModel = ItemAcronymViewModel(
+        itemIdentifier: .identifier(provider),
+        title: .title(
+          LocalizedString.forKey(
+            provider == .openRouter || provider == .openAICompatible ? "connect" : "sign_in")),
+        backgroundColor: .secondaryFill, detail: "", thumbnail: thumbnail, isList: true,
+        thumbnailTintColor: .primaryText)
+      return ItemDisplaySectionModel(
+        identifier: .noSection,
+        items: [ItemDisplayCollectionViewCellViewModel.itemAcronymViewModel(viewModel)])
+    }
     let viewModels = models.map { model in
       let viewModel = ItemAcronymViewModel(
         itemIdentifier: .identifier(remoteThreadModelIdentifier(provider: provider, model: model)),
         title: .title(provider.modelDisplayName(model, in: workspace)),
         backgroundColor: .secondaryFill,
         // The provider is the same for every row, so a remote model has no detail to show.
-        detail: "",
-        thumbnail: .image(Self.modelImage(for: provider)),
-        isList: true, thumbnailTintColor: .primaryText)
+        detail: "", thumbnail: thumbnail, isList: true, thumbnailTintColor: .primaryText)
       return ItemDisplayCollectionViewCellViewModel.itemAcronymViewModel(viewModel)
     }
     return ItemDisplaySectionModel(identifier: .noSection, items: viewModels)
   }
 
+  /// Fetches the models of every provider at once, so one that is slow to answer holds up no
+  /// other, and fills each section in as its list arrives. Cloud Compute's list comes with the
+  /// account.
   func populateRemoteModels(
-    provider: RemoteProvider, modelSelectWorkflow: ItemSelectWorkflow
+    providers: [RemoteProvider], modelSelectWorkflow: ItemSelectWorkflow
   ) {
-    guard provider != .localCode, let account = provider.account(in: workspace) else { return }
-    remoteModelCatalogRequest = remoteModelMetadataClient.fetchModels(
-      accountEndpoint: account.endpoint, authorization: account.authorization
-    ) { [weak self, weak modelSelectWorkflow] result in
-      DispatchQueue.main.async {
-        guard let self, let modelSelectWorkflow,
-          self.modelSelectWorkflow === modelSelectWorkflow,
-          case .some(.remote(let remoteChatProvider)) = self.codeAgentWrapper,
-          remoteChatProvider.provider == provider,
-          case .success(let models) = result
-        else { return }
-        provider.setCachedModels(models, in: self.workspace)
-        modelSelectWorkflow.setViewModels(
-          [
-            self.remoteModelSection(
-              provider: provider, models: provider.cachedModels(in: self.workspace))
-          ], flag: nil)
-        if let identifier = self.remoteChatProviderIdentifier {
-          modelSelectWorkflow.selectItem(at: .identifier(identifier))
+    remoteModelCatalogRequests = providers.compactMap { provider in
+      guard provider != .localCode, let account = provider.account(in: workspace) else {
+        return nil
+      }
+      return remoteModelMetadataClient.fetchModels(
+        accountEndpoint: account.endpoint, authorization: account.authorization
+      ) { [weak self, weak modelSelectWorkflow] result in
+        DispatchQueue.main.async {
+          guard let self, let modelSelectWorkflow,
+            self.modelSelectWorkflow === modelSelectWorkflow,
+            case .success(let models) = result
+          else { return }
+          // A list that comes back as it was leaves the selector alone: setting its rows again
+          // scrolls back to the model in use.
+          let cachedModels = provider.cachedModels(in: self.workspace)
+          provider.setCachedModels(models, in: self.workspace)
+          guard provider.cachedModels(in: self.workspace) != cachedModels else { return }
+          modelSelectWorkflow.setViewModels(self.modelSelectorSections(), flag: nil)
+          if let identifier = self.remoteChatProviderIdentifier {
+            modelSelectWorkflow.selectItem(at: .identifier(identifier))
+          }
         }
       }
     }
   }
 
-  private func selectRemoteProvider(_ provider: RemoteProvider, sourceView: UIView) {
-    guard chatInputController.sendState == .idle
-    else { return }
-    if provider == .localCode {
-      let remoteChatProvider = remoteChatProvider(for: provider)
-      select(remoteChatProvider)
-      settingsWorkflow.refreshRemoteProviderConfiguration()
-      return
-    }
-    if provider.account(in: workspace) != nil {
-      select(remoteChatProvider(for: provider))
-      settingsWorkflow.refreshRemoteProviderConfiguration()
-    } else {
-      presentRemoteProviderConfiguration(provider, sourceView: sourceView)
+  /// What Where models run has checked, in its order; nil is On Device. The one in use counts
+  /// whatever is saved, as a thread opens with the provider of its model.
+  var selectedModelSources: [RemoteProvider?] {
+    let providers: [RemoteProvider?] =
+      [nil] + RemoteProvider.allCases.filter { $0.isOffered(in: workspace) }.map(Optional.some)
+    return providers.filter {
+      let source = $0?.rawValue ?? "on_device"
+      return workspace.dictionary["where_models_run_\(source)", Bool.self] == true
+        || workspace.dictionary["chat_backend", String.self] == $0?.rawValue
     }
   }
 
@@ -192,22 +216,46 @@ extension ChatWorkflow {
         from: presentedViewController, sourceView: sourceView ?? projectBarController.view)
       return
     }
-    RemoteProviderConfiguration.present(
-      provider, workspace: workspace, on: presentedViewController
-    ) { [weak self] change in
-      guard let self else { return }
-      guard chatInputController.sendState == .idle else { return }
-      remoteProviderConfigurationDidChange(change, provider: provider)
+    if provider == .openAICompatible {
+      RemoteProviderConfiguration.present(
+        provider, workspace: workspace, on: presentedViewController
+      ) { [weak self] change in
+        self?.remoteProviderConfigurationDidChange(change, provider: provider)
+      }
+      return
     }
+    guard remoteProviderConfigurationWorkflow == nil else { return }
+    let remoteProviderConfigurationWorkflow = RemoteProviderConfigurationWorkflow(
+      provider: provider, workspace: workspace, modelIsOptional: false)
+    remoteProviderConfigurationWorkflow.delegate = self
+    presentedViewController.present(
+      remoteProviderConfigurationWorkflow.viewControllable, animated: true
+    ) {
+      remoteProviderConfigurationWorkflow.didPresentRemoteProviderConfigurationView()
+    }
+    self.remoteProviderConfigurationWorkflow = remoteProviderConfigurationWorkflow
   }
 
-  /// A provider saved picks it, unless it's busy; one removed leaves for a local model.
+  /// A provider saved leaves the model in use as it is. It is picked only as the one in use
+  /// already, to take what was saved, or with no model in use, and not when it's busy. One removed
+  /// leaves for a local model.
   private func remoteProviderConfigurationDidChange(
     _ change: RemoteProviderConfigurationChange, provider: RemoteProvider
   ) {
     settingsWorkflow.refreshRemoteProviderConfiguration()
+    // The rows show what was saved either way. A turn that started behind the sheet keeps the
+    // provider it has.
+    guard chatInputController.sendState == .idle else { return }
     switch change {
     case .saved:
+      switch codeAgentWrapper {
+      case .some(.local):
+        return
+      case .some(.remote(let remoteChatProvider)):
+        guard remoteChatProvider.provider == provider else { return }
+      case nil:
+        break
+      }
       let remoteChatProvider = remoteChatProvider(for: provider)
       guard !remoteChatProvider.hasActiveConversations() else { return }
       select(remoteChatProvider)
@@ -238,32 +286,48 @@ extension ChatWorkflow {
   /// A provider the storefront no longer offers leaves as one signed out does, unless it's busy;
   /// then the next thread opened passes it over.
   func storefrontDidChange() {
-    guard chatInputController.sendState == .idle else { return }
     for provider in RemoteProvider.allCases where !provider.isOffered(in: workspace) {
       remoteProviderConfigurationDidChange(.removed, provider: provider)
     }
+    // The model selector, if it's up, lists what the storefront offers now, after the above has
+    // settled what is in use.
+    modelSelectWorkflow?.setViewModels(modelSelectorSections(), flag: nil)
   }
 
+  /// Checks or unchecks a source under Where models run. The model selector lists the checked
+  /// ones, and picks which is in use.
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, didRequestSelect provider: RemoteProvider?, sourceView: UIView
   ) {
-    if let provider {
-      selectRemoteProvider(provider, sourceView: sourceView)
-    } else {
-      selectLocalProvider()
+    guard chatInputController.sendState == .idle else { return }
+    let sources = selectedModelSources
+    guard sources.contains(provider) else {
+      // The one in use was checked for being in use. It is saved, to stay checked with this one.
+      let source = workspace.dictionary["chat_backend", String.self] ?? "on_device"
+      workspace.dictionary["where_models_run_\(source)", Bool.self] = true
+      workspace.dictionary["where_models_run_\(provider?.rawValue ?? "on_device")", Bool.self] =
+        true
       settingsWorkflow.refreshRemoteProviderConfiguration()
+      return
     }
+    // The last one stays checked. Unchecking the one in use leaves for the first of the others.
+    guard let nextSource = sources.first(where: { $0 != provider }) else { return }
+    workspace.dictionary["where_models_run_\(provider?.rawValue ?? "on_device")", Bool.self] =
+      false
+    if workspace.dictionary["chat_backend", String.self] == provider?.rawValue {
+      if let nextSource {
+        select(remoteChatProvider(for: nextSource))
+      } else {
+        selectLocalProvider()
+      }
+    }
+    settingsWorkflow.refreshRemoteProviderConfiguration()
   }
 
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, didRequestConfigure provider: RemoteProvider,
     sourceView: UIView
   ) {
-    // Signed in, the row picks a model; the gear's menu has the account.
-    if provider == .localCode || provider.account(in: workspace) != nil {
-      didTapModelSelector(sourceView: sourceView)
-      return
-    }
     presentRemoteProviderConfiguration(provider, sourceView: sourceView)
   }
 
@@ -289,14 +353,13 @@ extension ChatWorkflow {
     }
   }
 
+  /// The model selector lists every checked provider, so this may change the one in use.
   func selectRemoteModel(_ model: String, provider: RemoteProvider) {
     guard chatInputController.sendState == .idle,
-      case .some(.remote(let remoteChatProvider)) = codeAgentWrapper,
-      remoteChatProvider.provider == provider,
       provider != .localCode || provider.hasCachedModel(model, in: workspace)
     else { return }
     provider.setModel(model, in: workspace)
-    select(remoteChatProvider)
+    select(remoteChatProvider(for: provider))
     settingsWorkflow.refreshRemoteProviderConfiguration()
   }
 
@@ -309,19 +372,16 @@ extension ChatWorkflow {
       localCodeProvider?.unload()
       closeIdleRemoteProjects()
     }
-    guard case .some(.remote(let remoteChatProvider)) = codeAgentWrapper,
-      remoteChatProvider.provider == .localCode
-    else { return }
+    // Cloud Compute's section is in the model selector whenever it is checked.
     if let modelSelectWorkflow {
-      modelSelectWorkflow.setViewModels(
-        [
-          remoteModelSection(
-            provider: .localCode, models: RemoteProvider.localCode.cachedModels(in: workspace))
-        ], flag: nil)
+      modelSelectWorkflow.setViewModels(modelSelectorSections(), flag: nil)
       if let identifier = remoteChatProviderIdentifier {
         modelSelectWorkflow.selectItem(at: .identifier(identifier))
       }
     }
+    guard case .some(.remote(let remoteChatProvider)) = codeAgentWrapper,
+      remoteChatProvider.provider == .localCode
+    else { return }
     remoteChatProvider.statusRequest?.request.cancel()
     remoteChatProvider.statusRequest = nil
     settingsWorkflow.setRemoteContextStatus(nil)
@@ -856,5 +916,19 @@ extension ChatWorkflow {
     // Measured after rendering, as updatePartialResult does: a render slower than the interval
     // otherwise makes every queued progress render too, and the main queue never drains.
     lastPartialResultRendered = CACurrentMediaTime()
+  }
+}
+
+extension ChatWorkflow: RemoteProviderConfigurationWorkflowDelegate {
+  func remoteProviderConfigurationWorkflow(
+    _ workflow: RemoteProviderConfigurationWorkflow,
+    didChange change: RemoteProviderConfigurationChange
+  ) {
+    remoteProviderConfigurationDidChange(change, provider: workflow.provider)
+  }
+
+  func didDismiss(workflow: RemoteProviderConfigurationWorkflow) {
+    guard workflow === remoteProviderConfigurationWorkflow else { return }
+    remoteProviderConfigurationWorkflow = nil
   }
 }

@@ -226,6 +226,7 @@
 "copy" = "复制";
 
 "copied_to_clipboard" = "已复制到剪贴板";
+"copied" = "已复制！";
 
 "move_image_canvas" = "在画布上重新定位图像。";
 
@@ -482,8 +483,6 @@
 "vprediction_mismatch" = "不同的 V-Prediction";
 
 "vprediction_mixing_disallowed" = "启用 v-prediction 的模型不能与关闭 v-prediction 的模型混合。";
-
-"no_model_selected" = "未选择模型";
 
 "two_models_required" = "至少需要两个模型才能混合。";
 
@@ -2501,8 +2500,6 @@
 "chat_completions_api_configuration_detail" = "连接到支持 Chat Completions API 的服务器。";
 "cloud_compute_configuration_detail" = "登录以管理 Cloud Compute 额度、凭据和托管模型。";
 "remote_api_not_configured" = "未配置";
-"sign_in_to_local_code" = "登录 Local Code";
-"remote_api_configured_model" = "已配置 · %@";
 "base_api_url" = "API 基础 URL";
 "remote_api_key_placeholder" = "API 密钥（不会显示）";
 "remove_api_key" = "移除 API 密钥";
@@ -2518,21 +2515,26 @@
 "remote_api_tool_call" = "远程工具调用";
 "remote_context_used" = "已用上下文（令牌）";
 "remote_context_free" = "可用上下文（令牌）";
-"claude_api" = "Claude API";
 "claude_api_configuration_detail" = "输入 Claude 模型标识和 Anthropic API 密钥。密钥留空可保留已保存的密钥。";
 "claude_api_invalid_configuration" = "请输入 Claude 模型标识。";
 "claude_api_key_required" = "请输入 Anthropic API 密钥。";
-"openrouter_api" = "OpenRouter";
 "openrouter_api_configuration_detail" = "输入 OpenRouter 模型标识符（例如 deepseek/deepseek-v4.1-flash）和 API 密钥。若要保留已保存的密钥，请将密钥留空。";
 "openrouter_api_invalid_configuration" = "请输入 OpenRouter 模型标识符。";
 "openrouter_api_key_required" = "请输入 OpenRouter API 密钥。";
 "remote_oauth_openai_action" = "使用 ChatGPT 登录";
 "remote_oauth_anthropic_action" = "使用 Claude 登录";
 "remote_oauth_openai_title" = "使用 ChatGPT 登录";
-"remote_oauth_anthropic_title" = "使用 Claude 登录";
 "remote_oauth_device_message" = "代码 %@ 已复制。请在浏览器中完成登录，然后返回 Local Code。";
 "remote_oauth_anthropic_message" = "请在浏览器中完成登录，然后在下方粘贴授权代码或重定向 URL。";
 "remote_oauth_code_placeholder" = "授权代码或重定向 URL";
+"signed_into_x" = "已登录 %@";
+"connected_to_x" = "已连接 %@";
+"one_time_code" = "一次性代码";
+"waiting_for_browser_sign_in_detail" = "正在等待浏览器中的登录完成";
+"claude_account" = "Claude 账户";
+"claude_account_sign_in_detail" = "使用 Claude 账户登录。无需 API 密钥。";
+"anthropic_api_key_detail" = "输入 Anthropic API 密钥。密钥留空可保留已保存的密钥。";
+"authorization_code" = "授权代码";
 "cloud_compute_by_draw_things" = "Cloud Compute（由 Draw Things 提供）";
 "account_balance" = "账户余额";
 "add_funds" = "充值";
@@ -2669,7 +2671,6 @@
 "remote_status_free_model_requests_not_exposed" = "免费模型剩余请求数：OpenRouter 密钥 API 未提供。";
 "remote_status_unavailable" = "不可用：%@";
 
-"openai_sign_in_provider" = "OpenAI";
 "openai_sign_in_configuration_detail" = "使用 OpenAI 账户登录。无需 API 密钥或自定义 URL。";
 "model_optional" = "模型（可选）";
 "welcome_dot" = "欢迎...";

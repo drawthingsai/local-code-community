@@ -226,6 +226,7 @@
 "copy" = "複製";
 
 "copied_to_clipboard" = "已複製至剪貼簿";
+"copied" = "已複製！";
 
 "move_image_canvas" = "在畫布上重新定位圖像。";
 
@@ -482,8 +483,6 @@
 "vprediction_mismatch" = "不同的V-預測";
 
 "vprediction_mixing_disallowed" = "不能將具有v-預測功能的模型與關閉v-預測功能的模型混合。";
-
-"no_model_selected" = "未選擇模型";
 
 "two_models_required" = "您需要至少兩個模型進行混合。";
 
@@ -2500,8 +2499,6 @@
 "chat_completions_api_configuration_detail" = "連線至支援 Chat Completions API 的伺服器。";
 "cloud_compute_configuration_detail" = "登入以管理 Cloud Compute 額度、憑證和託管模型。";
 "remote_api_not_configured" = "未設定";
-"sign_in_to_local_code" = "登入 Local Code";
-"remote_api_configured_model" = "已設定 · %@";
 "base_api_url" = "API 基礎 URL";
 "remote_api_key_placeholder" = "API 金鑰（不會顯示）";
 "remove_api_key" = "移除 API 金鑰";
@@ -2517,21 +2514,26 @@
 "remote_api_tool_call" = "遠端工具呼叫";
 "remote_context_used" = "已用上下文（權杖）";
 "remote_context_free" = "可用上下文（權杖）";
-"claude_api" = "Claude API";
 "claude_api_configuration_detail" = "輸入 Claude 模型識別碼和 Anthropic API 金鑰。金鑰留空可保留已儲存的金鑰。";
 "claude_api_invalid_configuration" = "請輸入 Claude 模型識別碼。";
 "claude_api_key_required" = "請輸入 Anthropic API 金鑰。";
-"openrouter_api" = "OpenRouter";
 "openrouter_api_configuration_detail" = "輸入 OpenRouter 模型識別碼（例如 deepseek/deepseek-v4.1-flash）和 API 金鑰。若要保留已儲存的金鑰，請將金鑰留空。";
 "openrouter_api_invalid_configuration" = "請輸入 OpenRouter 模型識別碼。";
 "openrouter_api_key_required" = "請輸入 OpenRouter API 金鑰。";
 "remote_oauth_openai_action" = "使用 ChatGPT 登入";
 "remote_oauth_anthropic_action" = "使用 Claude 登入";
 "remote_oauth_openai_title" = "使用 ChatGPT 登入";
-"remote_oauth_anthropic_title" = "使用 Claude 登入";
 "remote_oauth_device_message" = "代碼 %@ 已複製。請在瀏覽器中完成登入，然後返回 Local Code。";
 "remote_oauth_anthropic_message" = "請在瀏覽器中完成登入，然後在下方貼上授權代碼或重新導向 URL。";
 "remote_oauth_code_placeholder" = "授權代碼或重新導向 URL";
+"signed_into_x" = "已登入 %@";
+"connected_to_x" = "已連接 %@";
+"one_time_code" = "一次性代碼";
+"waiting_for_browser_sign_in_detail" = "正在等待瀏覽器中的登入完成";
+"claude_account" = "Claude 帳戶";
+"claude_account_sign_in_detail" = "使用 Claude 帳戶登入。無需 API 金鑰。";
+"anthropic_api_key_detail" = "輸入 Anthropic API 金鑰。金鑰留空可保留已儲存的金鑰。";
+"authorization_code" = "授權代碼";
 "cloud_compute_by_draw_things" = "Cloud Compute（由 Draw Things 提供）";
 "account_balance" = "帳戶餘額";
 "add_funds" = "儲值";
@@ -2668,7 +2670,6 @@
 "remote_status_free_model_requests_not_exposed" = "免費模型剩餘請求數：OpenRouter 金鑰 API 未提供。";
 "remote_status_unavailable" = "無法使用：%@";
 
-"openai_sign_in_provider" = "OpenAI";
 "openai_sign_in_configuration_detail" = "使用 OpenAI 帳戶登入。無需 API 金鑰或自訂 URL。";
 "model_optional" = "模型（可選）";
 "welcome_dot" = "歡迎...";

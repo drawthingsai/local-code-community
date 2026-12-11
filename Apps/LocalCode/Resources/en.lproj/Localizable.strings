@@ -511,8 +511,6 @@
 
 "vprediction_mixing_disallowed" = "Models with v-prediction on cannot be mixed with models with v-prediction off.";
 
-"no_model_selected" = "No Model Selected";
-
 "two_models_required" = "You need at least two models to mix.";
 
 "single_model_selected" = "Only 1 Model Selected";
@@ -2780,8 +2778,6 @@
 "chat_completions_api_configuration_detail" = "Connect to a server that supports the Chat Completions API.";
 "cloud_compute_configuration_detail" = "Sign in to manage Cloud Compute credit, credentials, and hosted models.";
 "remote_api_not_configured" = "Not Configured";
-"sign_in_to_local_code" = "Sign In to Local Code";
-"remote_api_configured_model" = "Configured · %@";
 "base_api_url" = "Base API URL";
 "remote_api_key_placeholder" = "API Key (not displayed)";
 "remove_api_key" = "Remove API Key";
@@ -2797,21 +2793,26 @@
 "remote_api_tool_call" = "Remote tool call";
 "remote_context_used" = "Context Used (Tokens)";
 "remote_context_free" = "Context Free (Tokens)";
-"claude_api" = "Claude API";
 "claude_api_configuration_detail" = "Enter the Claude model identifier and Anthropic API key. Leave the key blank to keep the existing saved key.";
 "claude_api_invalid_configuration" = "Enter a Claude model identifier.";
 "claude_api_key_required" = "Enter an Anthropic API key.";
-"openrouter_api" = "OpenRouter";
 "openrouter_api_configuration_detail" = "Enter an OpenRouter model identifier (for example, deepseek/deepseek-v4.1-flash) and API key. Leave the key blank to keep the existing saved key.";
 "openrouter_api_invalid_configuration" = "Enter an OpenRouter model identifier.";
 "openrouter_api_key_required" = "Enter an OpenRouter API key.";
 "remote_oauth_openai_action" = "Sign in with ChatGPT";
 "remote_oauth_anthropic_action" = "Sign in with Claude";
 "remote_oauth_openai_title" = "Sign in with ChatGPT";
-"remote_oauth_anthropic_title" = "Sign in with Claude";
 "remote_oauth_device_message" = "Code %@ has been copied. Complete sign-in in the browser, then return to Local Code.";
 "remote_oauth_anthropic_message" = "Complete sign-in in the browser, then paste the authorization code or redirect URL below.";
 "remote_oauth_code_placeholder" = "Authorization code or redirect URL";
+"signed_into_x" = "Signed into %@";
+"connected_to_x" = "Connected to %@";
+"one_time_code" = "One-time code";
+"waiting_for_browser_sign_in_detail" = "Waiting for sign-in to finish in the browser";
+"claude_account" = "Claude account";
+"claude_account_sign_in_detail" = "Sign in with your Claude account. No API key is needed.";
+"anthropic_api_key_detail" = "Enter an Anthropic API key. Leave the key blank to keep the existing saved key.";
+"authorization_code" = "Authorization code";
 "cloud_compute_by_draw_things" = "Cloud Compute (by Draw Things)";
 "account_balance" = "Account Balance";
 "add_funds" = "Add funds";
@@ -2966,7 +2967,6 @@
 "remote_status_free_model_requests_not_exposed" = "Free-model requests remaining: Not exposed by OpenRouter’s key API.";
 "remote_status_unavailable" = "Unavailable: %@";
 
-"openai_sign_in_provider" = "OpenAI";
 "openai_sign_in_configuration_detail" = "Sign in with your OpenAI account. No API key or custom URL is needed.";
 "model_optional" = "Model (optional)";
 "welcome_dot" = "Welcome...";

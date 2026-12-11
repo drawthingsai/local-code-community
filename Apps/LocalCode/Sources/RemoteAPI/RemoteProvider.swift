@@ -13,13 +13,12 @@ private func isChinaMainlandStorefront(in workspace: SQLiteWorkspace) -> Bool {
   workspace.dictionary["app_store_storefront", String.self] == "CHN"
 }
 
-private struct RemoteProviderAppConfiguration {
+struct RemoteProviderAppConfiguration {
   var title: String
   var profileTitle: String
   var modelDictionaryKey: String
   var modelsDictionaryKey: String
   var baseURLDictionaryKey: String?
-  var titleKey: String
   var detailKey: String
   var invalidKey: String
   var keyRequiredKey: String
@@ -36,7 +35,7 @@ extension RemoteProvider {
     LocalizedString.forKey(appConfiguration.detailKey)
   }
 
-  fileprivate var appConfiguration: RemoteProviderAppConfiguration {
+  var appConfiguration: RemoteProviderAppConfiguration {
     switch self {
     case .localCode:
       return RemoteProviderAppConfiguration(
@@ -44,7 +43,6 @@ extension RemoteProvider {
         profileTitle: LocalizedString.forKey("cloud_compute"),
         modelDictionaryKey: "localcode_model", modelsDictionaryKey: "localcode_models",
         baseURLDictionaryKey: nil,
-        titleKey: "cloud_compute",
         detailKey: "cloud_compute_configuration_detail",
         invalidKey: "remote_api_invalid_configuration",
         keyRequiredKey: "remote_api_key_required")
@@ -53,7 +51,7 @@ extension RemoteProvider {
         title: "OpenRouter", profileTitle: "OpenRouter",
         modelDictionaryKey: "openrouter_model", modelsDictionaryKey: "openrouter_models",
         baseURLDictionaryKey: nil,
-        titleKey: "openrouter_api", detailKey: "openrouter_api_configuration_detail",
+        detailKey: "openrouter_api_configuration_detail",
         invalidKey: "openrouter_api_invalid_configuration",
         keyRequiredKey: "openrouter_api_key_required")
     case .openAICompatible:
@@ -63,7 +61,6 @@ extension RemoteProvider {
         modelDictionaryKey: "openai_compatible_model",
         modelsDictionaryKey: "openai_compatible_models",
         baseURLDictionaryKey: "openai_compatible_base_url",
-        titleKey: "chat_completions_api",
         detailKey: "chat_completions_api_configuration_detail",
         invalidKey: "remote_api_invalid_configuration",
         keyRequiredKey: "remote_api_key_required")
@@ -72,7 +69,7 @@ extension RemoteProvider {
         title: "OpenAI", profileTitle: "OpenAI",
         modelDictionaryKey: "openai_model", modelsDictionaryKey: "openai_models",
         baseURLDictionaryKey: nil,
-        titleKey: "openai_sign_in_provider", detailKey: "openai_sign_in_configuration_detail",
+        detailKey: "openai_sign_in_configuration_detail",
         invalidKey: "remote_api_invalid_configuration",
         keyRequiredKey: "remote_api_key_required")
     case .anthropic:
@@ -80,7 +77,7 @@ extension RemoteProvider {
         title: "Anthropic", profileTitle: "Claude",
         modelDictionaryKey: "anthropic_model", modelsDictionaryKey: "anthropic_models",
         baseURLDictionaryKey: nil,
-        titleKey: "claude_api", detailKey: "claude_api_configuration_detail",
+        detailKey: "claude_api_configuration_detail",
         invalidKey: "claude_api_invalid_configuration",
         keyRequiredKey: "claude_api_key_required")
     }
@@ -152,16 +149,6 @@ extension RemoteProvider {
             compatibleMaximumOutputKey, Int.self]
             ?? RemoteModelLimits.openAICompatibleFallback.maximumOutputTokens)
         : .openAICompatibleFallback)
-  }
-
-  func configurationStatus(in workspace: SQLiteWorkspace) -> String {
-    guard account(in: workspace) != nil else {
-      return LocalizedString.forKey("remote_api_not_configured")
-    }
-    return LocalizedString.format(
-      key: "remote_api_configured_model",
-      model(in: workspace).map { modelDisplayName($0, in: workspace) }
-        ?? LocalizedString.forKey("no_model_selected"))
   }
 
   func modelDisplayName(_ model: String, in workspace: SQLiteWorkspace) -> String {
@@ -245,9 +232,10 @@ enum RemoteProviderConfigurationChange {
 }
 
 enum RemoteProviderConfiguration {
+  /// Cloud Compute's note, or the Chat Completions API's form. The other providers have
+  /// RemoteProviderConfigurationWorkflow's sheet.
   static func present(
     _ provider: RemoteProvider, workspace: SQLiteWorkspace, on viewController: UIViewController,
-    modelIsOptional: Bool = false,
     completion: @escaping (RemoteProviderConfigurationChange) -> Void
   ) {
     if provider == .localCode {
@@ -265,104 +253,23 @@ enum RemoteProviderConfiguration {
       workspace.dictionary[$0, String.self]
     }
     let currentAccount = provider.account(in: workspace)
-    if provider == .openAI {
-      let alertController = UIAlertController(
-        title: provider.title,
-        message: currentAccount == nil
-          ? provider.configurationDetail : provider.configurationStatus(in: workspace),
-        preferredStyle: .alert)
-      let signIn = UIAlertAction(
-        title: LocalizedString.forKey("remote_oauth_openai_action"), style: .default
-      ) { [weak viewController] _ in
-        guard let viewController else { return }
-        DispatchQueue.main.async {
-          RemoteOAuthLogin.present(provider: .openAI, on: viewController) { result in
-            switch result {
-            case .success(let credential):
-              do {
-                try RemoteCredentialStore.upsertOAuth(
-                  credential, account: RemoteProvider.openAI.defaultBaseURL!.absoluteString,
-                  provider: .openAI)
-                workspace.dictionary[configuration.modelsDictionaryKey, [String].self] = nil
-                completion(.saved)
-              } catch {
-                presentError(on: viewController, message: error.localizedDescription)
-              }
-            case .failure(let error):
-              presentError(on: viewController, message: error.localizedDescription)
-            }
-          }
-        }
-      }
-      alertController.addAction(signIn)
-      if let currentAccount {
-        alertController.addAction(
-          UIAlertAction(title: LocalizedString.forKey("sign_out"), style: .destructive) {
-            [weak viewController] _ in
-            guard let viewController else { return }
-            do {
-              try RemoteCredentialStore.delete(
-                account: currentAccount.endpoint.baseURL.absoluteString, provider: .openAI)
-              completion(.removed)
-            } catch {
-              presentError(on: viewController, message: error.localizedDescription)
-            }
-          })
-      }
-      alertController.addAction(
-        UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
-      alertController.preferredAction = signIn
-      viewController.present(alertController, animated: true)
-      return
-    }
     let hasEditableBaseURL = configuration.baseURLDictionaryKey != nil
-    let modelIsOptional = modelIsOptional || provider == .openAICompatible
-    let showsModelField = modelIsOptional || provider != .anthropic
-    let modelIndex = showsModelField ? (hasEditableBaseURL ? 1 : 0) : nil
-    let keyIndex = (hasEditableBaseURL ? 1 : 0) + (showsModelField ? 1 : 0)
-    let alertController: UIAlertController?
-    let compatibleForm: CompatibleAPIConfigurationViewController?
-    let formController: UIViewController
-    let fields: [UITextField]
-    if provider == .openAICompatible {
-      let form = CompatibleAPIConfigurationViewController()
-      form.baseURLField.text = currentBaseURL
-      form.modelField.text = currentModel
-      form.contextField.text = workspace.dictionary[compatibleContextWindowKey, Int.self].map(
-        String.init)
-      form.outputField.text = workspace.dictionary[compatibleMaximumOutputKey, Int.self].map(
-        String.init)
-      form.disconnectButton.isHidden = currentAccount == nil
-      fields = [
-        form.baseURLField, form.modelField, form.apiKeyField, form.contextField, form.outputField,
-      ]
-      compatibleForm = form
-      alertController = nil
-      formController = form
-    } else {
-      let alert = UIAlertController(
-        title: LocalizedString.forKey(configuration.titleKey),
-        message: provider.configurationDetail, preferredStyle: .alert)
-      if showsModelField {
-        alert.addTextField {
-          $0.placeholder = LocalizedString.forKey(modelIsOptional ? "model_optional" : "model")
-          $0.text = currentModel
-          $0.autocapitalizationType = .none
-          $0.autocorrectionType = .no
-        }
-      }
-      alert.addTextField {
-        $0.placeholder = LocalizedString.forKey("remote_api_key_placeholder")
-        $0.isSecureTextEntry = true
-        $0.textContentType = .password
-        $0.autocapitalizationType = .none
-        $0.autocorrectionType = .no
-      }
-      fields = alert.textFields ?? []
-      compatibleForm = nil
-      alertController = alert
-      formController = alert
-    }
+    let modelIsOptional = provider == .openAICompatible
+    let modelIndex = hasEditableBaseURL ? 1 : 0
+    let keyIndex = modelIndex + 1
+    let compatibleForm = CompatibleAPIConfigurationViewController()
+    compatibleForm.baseURLField.text = currentBaseURL
+    compatibleForm.modelField.text = currentModel
+    compatibleForm.contextField.text = workspace.dictionary[compatibleContextWindowKey, Int.self]
+      .map(String.init)
+    compatibleForm.outputField.text = workspace.dictionary[compatibleMaximumOutputKey, Int.self]
+      .map(String.init)
+    compatibleForm.disconnectButton.isHidden = currentAccount == nil
+    let fields = [
+      compatibleForm.baseURLField, compatibleForm.modelField, compatibleForm.apiKeyField,
+      compatibleForm.contextField, compatibleForm.outputField,
+    ]
+    let formController: UIViewController = compatibleForm
 
     let accountEndpointFromFields: () -> RemoteProviderAccountEndpoint? = {
       let baseURL: URL
@@ -377,8 +284,7 @@ enum RemoteProviderConfiguration {
       return try? RemoteProviderAccountEndpoint(provider: provider, baseURL: baseURL)
     }
     let endpointFromFields: () -> RemoteProviderEndpoint? = {
-      guard let modelIndex,
-        fields.indices.contains(modelIndex), let accountEndpoint = accountEndpointFromFields()
+      guard fields.indices.contains(modelIndex), let accountEndpoint = accountEndpointFromFields()
       else { return nil }
       let model = fields[modelIndex].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       return try? RemoteProviderEndpoint(
@@ -396,11 +302,7 @@ enum RemoteProviderConfiguration {
         workspace.dictionary[configuration.modelDictionaryKey, String.self] = nil
       }
       workspace.dictionary[configuration.modelsDictionaryKey, [String].self] = nil
-      if let compatibleForm {
-        compatibleForm.presentingViewController?.dismiss(animated: true) { completion(.saved) }
-      } else {
-        completion(.saved)
-      }
+      compatibleForm?.presentingViewController?.dismiss(animated: true) { completion(.saved) }
     }
 
     let save = { [weak formController, weak viewController] in
@@ -414,10 +316,9 @@ enum RemoteProviderConfiguration {
         return
       }
       let endpoint: RemoteProviderEndpoint?
-      if let modelIndex,
-        !modelIsOptional
-          || !(fields[modelIndex].text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ?? true)
+      if !modelIsOptional
+        || !(fields[modelIndex].text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          ?? true)
       {
         guard let configuredEndpoint = endpointFromFields() else {
           presentError(
@@ -504,50 +405,11 @@ enum RemoteProviderConfiguration {
         presentError(on: errorPresenter, message: error.localizedDescription)
       }
     }
-    if let compatibleForm {
-      compatibleForm.saveButton.addAction(UIAction { _ in save() }, for: .touchUpInside)
-      compatibleForm.cancelButton.addAction(
-        UIAction { [weak compatibleForm] _ in
-          compatibleForm?.dismiss(animated: true)
-        }, for: .touchUpInside)
-    } else if let alertController {
-      let saveAction = UIAlertAction(title: LocalizedString.forKey("save"), style: .default) { _ in
-        save()
-      }
-      alertController.addAction(saveAction)
-      alertController.preferredAction = saveAction
-    }
-    if provider == .anthropic, let alertController {
-      alertController.addAction(
-        UIAlertAction(
-          title: LocalizedString.forKey("remote_oauth_anthropic_action"), style: .default
-        ) {
-          [weak viewController] _ in
-          guard let viewController, let accountEndpoint = accountEndpointFromFields() else {
-            if let viewController {
-              presentError(
-                on: viewController, message: LocalizedString.forKey(configuration.invalidKey))
-            }
-            return
-          }
-          DispatchQueue.main.async {
-            RemoteOAuthLogin.present(provider: provider, on: viewController) { result in
-              switch result {
-              case .success(let credential):
-                do {
-                  try RemoteCredentialStore.upsertOAuth(
-                    credential, account: accountEndpoint.baseURL.absoluteString, provider: provider)
-                  persistConfiguration(accountEndpoint, nil)
-                } catch {
-                  presentError(on: viewController, message: error.localizedDescription)
-                }
-              case .failure(let error):
-                presentError(on: viewController, message: error.localizedDescription)
-              }
-            }
-          }
-        })
-    }
+    compatibleForm.saveButton.addAction(UIAction { _ in save() }, for: .touchUpInside)
+    compatibleForm.cancelButton.addAction(
+      UIAction { [weak compatibleForm] _ in
+        compatibleForm?.dismiss(animated: true)
+      }, for: .touchUpInside)
     if let currentAccount {
       let remove = { [weak formController, weak viewController] in
         guard let formController, let viewController else { return }
@@ -565,19 +427,8 @@ enum RemoteProviderConfiguration {
             message: error.localizedDescription)
         }
       }
-      if let compatibleForm {
-        compatibleForm.disconnectButton.addAction(UIAction { _ in remove() }, for: .touchUpInside)
-      } else if let alertController {
-        alertController.addAction(
-          UIAlertAction(
-            title: LocalizedString.forKey(
-              currentAccount.authorization.kind == .oauth ? "sign_out" : "remove_api_key"),
-            style: .destructive
-          ) { _ in remove() })
-      }
+      compatibleForm.disconnectButton.addAction(UIAction { _ in remove() }, for: .touchUpInside)
     }
-    alertController?.addAction(
-      UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
     viewController.present(formController, animated: true)
   }
 

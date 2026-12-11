@@ -162,7 +162,8 @@ final class ChatWorkflow: Workflow {
   /// ProjectController.Thread.
   private var projectSelectWorkflow: ItemSelectWorkflow?
   lazy var remoteModelMetadataClient = RemoteModelMetadataClient()
-  var remoteModelCatalogRequest: RemoteRequestCancellable?
+  var remoteModelCatalogRequests = [RemoteRequestCancellable]()
+  var remoteProviderConfigurationWorkflow: RemoteProviderConfigurationWorkflow?
   private var downloadController: DownloadController<LLMZoo>?
   private var cliDownloadControllers = [ProjectThreadIdentifier: CLIDownloadController]()
   private var finishingDownloadController: EmbeddedDownloadController?
@@ -982,32 +983,43 @@ final class ChatWorkflow: Workflow {
     return ItemDisplaySectionModel(identifier: .noSection, items: viewModels)
   }
 
+  /// The model selector's sections, one for each source checked under Where models run. A source
+  /// on its own lists its models without a header.
+  func modelSelectorSections() -> [ItemDisplaySectionModel] {
+    let sections = selectedModelSources.map { provider in
+      guard let provider else {
+        return ItemDisplaySectionModel(
+          identifier: .section(name: .key("on_device"), image: "cpu"),
+          items: Self.localModelSection(
+            selectedModel: selectedLLM, workspace: workspace,
+            userInterfaceIdiom: userInterfaceIdiom
+          ).items)
+      }
+      return ItemDisplaySectionModel(
+        identifier: .section(
+          name: .title(provider.title),
+          image: provider == .localCode ? "cloud-compute-16" : "cloud-16"),
+        items: remoteModelSection(
+          provider: provider, models: provider.cachedModels(in: workspace)
+        ).items)
+    }
+    guard sections.count == 1 else { return sections }
+    return [ItemDisplaySectionModel(identifier: .noSection, items: sections[0].items)]
+  }
+
   func didTapModelSelector(
     sourceView: UIView, permittedArrowDirections: UIPopoverArrowDirection = [.up, .down]
   ) {
-    remoteModelCatalogRequest?.cancel()
-    remoteModelCatalogRequest = nil
-    let selectedRemoteProvider: RemoteProvider?
-    let itemSectionModels: [ItemDisplaySectionModel]
-    if case .some(.remote(let remoteChatProvider)) = codeAgentWrapper {
-      let provider = remoteChatProvider.provider
-      selectedRemoteProvider = provider
-      itemSectionModels = [
-        remoteModelSection(provider: provider, models: provider.cachedModels(in: workspace))
-      ]
-    } else {
-      selectedRemoteProvider = nil
-      itemSectionModels = [
-        Self.localModelSection(
-          selectedModel: selectedLLM, workspace: workspace, userInterfaceIdiom: userInterfaceIdiom)
-      ]
-      // Rows show sizes known so far and fill in the rest as the lookups finish.
-      localModelSizeLoader.load(
-        itemSectionModels.flatMap(\.items).compactMap {
-          guard case .identifier(let file as String) = $0.itemIdentifier else { return nil }
-          return LLMZoo.specificationForModel(file)
-        })
-    }
+    for request in remoteModelCatalogRequests { request.cancel() }
+    remoteModelCatalogRequests = []
+    let itemSectionModels = modelSelectorSections()
+    // Rows show sizes known so far and fill in the rest as the lookups finish. Only a local
+    // model's row is a file with a specification.
+    localModelSizeLoader.load(
+      itemSectionModels.flatMap(\.items).compactMap {
+        guard case .identifier(let file as String) = $0.itemIdentifier else { return nil }
+        return LLMZoo.specificationForModel(file)
+      })
     let modelSelectWorkflow = ItemSelectWorkflow(
       userInterfaceIdiom: sourceView.traitCollection.userInterfaceIdiom, cellHeight: 32,
       minimumLineSpacing: 4, workspace: workspace, isSwitchDisplayed: false,
@@ -1029,16 +1041,18 @@ final class ChatWorkflow: Workflow {
     }
     presentedViewController.present(modelSelectWorkflow.viewControllable, animated: true)
     DispatchQueue.main.async {
-      if let identifier = self.remoteChatProviderIdentifier {
-        modelSelectWorkflow.selectItem(at: .identifier(identifier))
+      // A provider in use with no model picked yet has no row to mark, and the local model is
+      // not the one in use.
+      if case .some(.remote) = self.codeAgentWrapper {
+        if let identifier = self.remoteChatProviderIdentifier {
+          modelSelectWorkflow.selectItem(at: .identifier(identifier))
+        }
       } else if let selectedLLM = self.selectedLLM {
         modelSelectWorkflow.selectItem(at: .identifier(selectedLLM))
       }
     }
-    if let selectedRemoteProvider {
-      populateRemoteModels(
-        provider: selectedRemoteProvider, modelSelectWorkflow: modelSelectWorkflow)
-    }
+    populateRemoteModels(
+      providers: selectedModelSources.compactMap { $0 }, modelSelectWorkflow: modelSelectWorkflow)
   }
 
   /// Whether a turn, warmup, or download is reading or writing the model's files.
@@ -1102,13 +1116,7 @@ final class ChatWorkflow: Workflow {
         }
       }
       guard self.modelSelectWorkflow === workflow else { return }
-      workflow.setViewModels(
-        [
-          Self.localModelSection(
-            selectedModel: self.selectedLLM, workspace: self.workspace,
-            userInterfaceIdiom: self.userInterfaceIdiom)
-        ],
-        flag: nil)
+      workflow.setViewModels(self.modelSelectorSections(), flag: nil)
     }
     alertController.addAction(removeAction)
     alertController.addAction(
@@ -1269,6 +1277,11 @@ final class ChatWorkflow: Workflow {
     let canDownload = DeviceCapability.canDownloadLocalModel(
       specification, userInterfaceIdiom: userInterfaceIdiom)
     guard canDownload || LLMZoo.isModelDownloaded(specification, required: true) else { return }
+    // The selector lists local models beside a provider's, so this can leave a provider, whose
+    // context use goes with it: a model still to download has none to show in its place.
+    if case .some(.remote) = codeAgentWrapper {
+      settingsWorkflow.setRemoteContextStatus(nil)
+    }
     selectedLLM = file
     workspace.dictionary["chat_backend", String.self] = nil
     chatInputController.setModel(
@@ -2626,12 +2639,7 @@ extension ChatWorkflow: AgentSchedulerDelegate {
 extension ChatWorkflow: LocalModelSizeLoaderDelegate {
   func localModelSizeLoaderDidLoadSize(_ loader: LocalModelSizeLoader) {
     guard let modelSelectWorkflow else { return }
-    if case .some(.remote) = codeAgentWrapper { return }
-    modelSelectWorkflow.setViewModels(
-      [
-        Self.localModelSection(
-          selectedModel: selectedLLM, workspace: workspace, userInterfaceIdiom: userInterfaceIdiom)
-      ], flag: nil)
+    modelSelectWorkflow.setViewModels(modelSelectorSections(), flag: nil)
   }
 }
 
@@ -2663,9 +2671,16 @@ extension ChatWorkflow: ItemSelectWorkflowDelegate {
     }
     guard workflow === modelSelectWorkflow else { return }
     guard case .identifier(let identifier as String) = item else {
-      remoteModelCatalogRequest?.cancel()
-      remoteModelCatalogRequest = nil
-      workflow.viewControllable.dismiss(animated: true)
+      for request in remoteModelCatalogRequests { request.cancel() }
+      remoteModelCatalogRequests = []
+      // A provider with no account has a row that signs in to it.
+      if case .identifier(let provider as RemoteProvider) = item {
+        workflow.viewControllable.dismiss(animated: true) { [weak self] in
+          self?.presentRemoteProviderConfiguration(provider)
+        }
+      } else {
+        workflow.viewControllable.dismiss(animated: true)
+      }
       modelSelectWorkflow = nil
       return
     }
@@ -2677,8 +2692,8 @@ extension ChatWorkflow: ItemSelectWorkflowDelegate {
         self.selectLocalModel(file: identifier)
       }
     }
-    remoteModelCatalogRequest?.cancel()
-    remoteModelCatalogRequest = nil
+    for request in remoteModelCatalogRequests { request.cancel() }
+    remoteModelCatalogRequests = []
     modelSelectWorkflow = nil
   }
 
@@ -2737,8 +2752,8 @@ extension ChatWorkflow: ItemSelectWorkflowDelegate {
       return
     }
     guard workflow === modelSelectWorkflow else { return }
-    remoteModelCatalogRequest?.cancel()
-    remoteModelCatalogRequest = nil
+    for request in remoteModelCatalogRequests { request.cancel() }
+    remoteModelCatalogRequests = []
     modelSelectWorkflow = nil
   }
 }

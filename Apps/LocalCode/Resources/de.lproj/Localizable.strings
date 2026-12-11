@@ -221,6 +221,7 @@
 "copy" = "Kopieren";
 
 "copied_to_clipboard" = "In die Zwischenablage kopiert";
+"copied" = "Kopiert!";
 
 "move_image_canvas" = "Bild auf der Leinwand neu positionieren";
 
@@ -501,8 +502,6 @@
 "vprediction_mismatch" = "Unterschiedliche V-Vorhersage";
 
 "vprediction_mixing_disallowed" = "Modelle mit aktivierter V-Vorhersage dürfen nicht mit denen ohne gemischt werden.";
-
-"no_model_selected" = "Kein Modell ausgewählt";
 
 "two_models_required" = "Zum Mischen werden mindestens zwei Modelle benötigt";
 
@@ -2525,8 +2524,6 @@
 "chat_completions_api_configuration_detail" = "Mit einem Server verbinden, der die Chat Completions API unterstützt.";
 "cloud_compute_configuration_detail" = "Melden Sie sich an, um Guthaben, Anmeldedaten und gehostete Modelle für Cloud Compute zu verwalten.";
 "remote_api_not_configured" = "Nicht konfiguriert";
-"sign_in_to_local_code" = "Bei Local Code anmelden";
-"remote_api_configured_model" = "Konfiguriert · %@";
 "base_api_url" = "API-Basis-URL";
 "remote_api_key_placeholder" = "API-Schlüssel (nicht angezeigt)";
 "remove_api_key" = "API-Schlüssel entfernen";
@@ -2542,21 +2539,26 @@
 "remote_api_tool_call" = "Remote-Tool-Aufruf";
 "remote_context_used" = "Kontext verwendet (Token)";
 "remote_context_free" = "Kontext frei (Token)";
-"claude_api" = "Claude API";
 "claude_api_configuration_detail" = "Claude-Modellkennung und Anthropic-API-Schlüssel eingeben. Das Schlüsselfeld leer lassen, um den gespeicherten Schlüssel beizubehalten.";
 "claude_api_invalid_configuration" = "Eine Claude-Modellkennung eingeben.";
 "claude_api_key_required" = "Einen Anthropic-API-Schlüssel eingeben.";
-"openrouter_api" = "OpenRouter";
 "openrouter_api_configuration_detail" = "Geben Sie eine OpenRouter-Modellkennung (zum Beispiel deepseek/deepseek-v4.1-flash) und einen API-Schlüssel ein. Lassen Sie das Schlüsselfeld leer, um den gespeicherten Schlüssel beizubehalten.";
 "openrouter_api_invalid_configuration" = "Geben Sie eine OpenRouter-Modellkennung ein.";
 "openrouter_api_key_required" = "Geben Sie einen OpenRouter-API-Schlüssel ein.";
 "remote_oauth_openai_action" = "Mit ChatGPT anmelden";
 "remote_oauth_anthropic_action" = "Mit Claude anmelden";
 "remote_oauth_openai_title" = "Mit ChatGPT anmelden";
-"remote_oauth_anthropic_title" = "Mit Claude anmelden";
 "remote_oauth_device_message" = "Der Code %@ wurde kopiert. Schließen Sie die Anmeldung im Browser ab und kehren Sie dann zu Local Code zurück.";
 "remote_oauth_anthropic_message" = "Schließen Sie die Anmeldung im Browser ab und fügen Sie dann unten den Autorisierungscode oder die Weiterleitungs-URL ein.";
 "remote_oauth_code_placeholder" = "Autorisierungscode oder Weiterleitungs-URL";
+"signed_into_x" = "Bei %@ angemeldet";
+"connected_to_x" = "Mit %@ verbunden";
+"one_time_code" = "Einmalcode";
+"waiting_for_browser_sign_in_detail" = "Warten auf den Abschluss der Anmeldung im Browser";
+"claude_account" = "Claude-Konto";
+"claude_account_sign_in_detail" = "Melden Sie sich mit Ihrem Claude-Konto an. Es ist kein API-Schlüssel erforderlich.";
+"anthropic_api_key_detail" = "Anthropic-API-Schlüssel eingeben. Das Schlüsselfeld leer lassen, um den gespeicherten Schlüssel beizubehalten.";
+"authorization_code" = "Autorisierungscode";
 "cloud_compute_by_draw_things" = "Cloud Compute (von Draw Things)";
 "account_balance" = "Kontostand";
 "add_funds" = "Guthaben hinzufügen";
@@ -2693,7 +2695,6 @@
 "remote_status_free_model_requests_not_exposed" = "Verbleibende Anfragen an kostenlose Modelle: Wird von der Schlüssel-API von OpenRouter nicht bereitgestellt.";
 "remote_status_unavailable" = "Nicht verfügbar: %@";
 
-"openai_sign_in_provider" = "OpenAI";
 "openai_sign_in_configuration_detail" = "Melden Sie sich mit Ihrem OpenAI-Konto an. Es ist weder ein API-Schlüssel noch eine benutzerdefinierte URL erforderlich.";
 "model_optional" = "Modell (optional)";
 "welcome_dot" = "Willkommen...";

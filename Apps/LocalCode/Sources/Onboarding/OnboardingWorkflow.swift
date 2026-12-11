@@ -60,6 +60,7 @@ final class OnboardingWorkflow: Workflow {
   // the selected model.
   private var pendingLocalModel: String?
   private var signingInProvider: AccountManager.SignInProvider?
+  private var remoteProviderConfigurationWorkflow: RemoteProviderConfigurationWorkflow?
   private var signInErrorMessage: String?
   private var selectedLocalModel: LLMZoo.Specification? {
     let selectedFile = pendingLocalModel ?? workspace.dictionary["llm_model", String.self]
@@ -324,14 +325,26 @@ extension OnboardingWorkflow: OnboardingViewControllerDelegate {
 
   func onboardingDidRequestConnection(_ viewController: OnboardingViewController) {
     guard let provider else { return }
-    RemoteProviderConfiguration.present(
-      provider, workspace: workspace, on: viewController, modelIsOptional: true
-    ) { [weak self] _ in
-      guard let self else { return }
-      self.refresh()
-      self.loadModels()
-      self.delegate?.onboardingWorkflowDidUpdateRemoteProvider(self)
+    if provider == .localCode || provider == .openAICompatible {
+      RemoteProviderConfiguration.present(
+        provider, workspace: workspace, on: viewController
+      ) { [weak self] _ in
+        guard let self else { return }
+        self.refresh()
+        self.loadModels()
+        self.delegate?.onboardingWorkflowDidUpdateRemoteProvider(self)
+      }
+      return
     }
+    guard remoteProviderConfigurationWorkflow == nil else { return }
+    // The model is picked on the next step, so the sheet does not need one.
+    let remoteProviderConfigurationWorkflow = RemoteProviderConfigurationWorkflow(
+      provider: provider, workspace: workspace, modelIsOptional: true)
+    remoteProviderConfigurationWorkflow.delegate = self
+    viewController.present(remoteProviderConfigurationWorkflow.viewControllable, animated: true) {
+      remoteProviderConfigurationWorkflow.didPresentRemoteProviderConfigurationView()
+    }
+    self.remoteProviderConfigurationWorkflow = remoteProviderConfigurationWorkflow
   }
 
   func onboarding(_ viewController: OnboardingViewController, didSelectModel model: String) {
@@ -410,5 +423,21 @@ extension OnboardingWorkflow: OnboardingViewControllerDelegate {
   {
     workspace.dictionary["bot_mode", Bool.self] = isEnabled
     refresh()
+  }
+}
+
+extension OnboardingWorkflow: RemoteProviderConfigurationWorkflowDelegate {
+  func remoteProviderConfigurationWorkflow(
+    _ workflow: RemoteProviderConfigurationWorkflow,
+    didChange change: RemoteProviderConfigurationChange
+  ) {
+    refresh()
+    loadModels()
+    delegate?.onboardingWorkflowDidUpdateRemoteProvider(self)
+  }
+
+  func didDismiss(workflow: RemoteProviderConfigurationWorkflow) {
+    guard workflow === remoteProviderConfigurationWorkflow else { return }
+    remoteProviderConfigurationWorkflow = nil
   }
 }

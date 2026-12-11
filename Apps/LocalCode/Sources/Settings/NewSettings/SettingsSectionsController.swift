@@ -46,14 +46,6 @@ enum WorkAttitude: String, Codable, CaseIterable {
   }
 }
 
-/// The provider's row under Where Models Run, with its account for the gear's menu.
-private struct RemoteProviderConfigurationRow: Equatable {
-  var provider: RemoteProvider
-  var status: String
-  /// Nil while signed out.
-  var authenticationKind: RemoteAuthenticationKind?
-}
-
 /// From the gear's menu on a provider's row.
 enum RemoteAccountAction {
   /// Signs in again, or changes the key.
@@ -75,9 +67,11 @@ protocol SettingsSectionsControllerDelegate: AnyObject {
     _ controller: SettingsSectionsController, didSearchProviderChange provider: WebSearchProvider)
   func settingsSectionsController(
     _ controller: SettingsSectionsController, didChangeAPIKey apiKey: String)
+  /// A row of Where Models Run's menu, to check or uncheck. No provider is On Device.
   func settingsSectionsController(
     _ controller: SettingsSectionsController, didSelectRemoteProvider provider: RemoteProvider?,
     sourceView: UIView)
+  /// The capsule on a provider's row, which signs in to it.
   func settingsSectionsController(
     _ controller: SettingsSectionsController, didTapRemoteProvider provider: RemoteProvider,
     sourceView: UIView)
@@ -629,74 +623,94 @@ final class SettingsSectionsController {
     let providers: [RemoteProvider?] =
       [nil] + RemoteProvider.allCases.filter { $0.isOffered(in: workspace) }.map(Optional.some)
     let noProviderTitle = LocalizedString.forKey("on_device")
-    let provider = remoteProvider ?? .openRouter
-    let requiresHostedSignIn = remoteProvider == .localCode && !isHostedAccountSignedIn
-    var configurationItem = SettingsSectionItem(
-      settingsItems: [
-        // Signed in, the row picks the provider's model, and the gear has the account.
-        SettingsButtonItem(
-          value: RemoteProviderConfigurationRow(
-            provider: provider,
-            status: requiresHostedSignIn
-              ? LocalizedString.forKey("sign_in_to_local_code")
-              : provider.configurationStatus(in: workspace),
-            authenticationKind: provider == .localCode
-              ? nil : provider.account(in: workspace)?.authorization.kind),
-          buttonImage: UIImage(
-            systemName: requiresHostedSignIn ? "person.crop.circle" : "gearshape")?
-            .withRenderingMode(.alwaysTemplate),
-          buttonAction: { [weak self] sourceView, row in
-            guard let self else { return }
-            self.delegate?.settingsSectionsController(
-              self, didTapRemoteProvider: row.provider, sourceView: sourceView)
-          },
-          makeButtonsUI: { row, button in
-            button?.setTitle(row.status, for: .normal)
-          },
-          accessoryMenu: { [weak self] row in
-            guard let authenticationKind = row.authenticationKind else { return nil }
-            let configureTitle: String
-            if row.provider == .openAI {
-              configureTitle = LocalizedString.forKey("remote_oauth_openai_action")
-            } else if row.provider == .anthropic && authenticationKind == .oauth {
-              configureTitle = LocalizedString.forKey("remote_oauth_anthropic_action")
-            } else {
-              configureTitle = LocalizedString.forKey("api_key")
-            }
-            return UIMenu(
-              title: row.provider.title,
-              children: [
-                UIAction(title: configureTitle) { [weak self] _ in
-                  guard let self else { return }
-                  self.delegate?.settingsSectionsController(
-                    self, didRequest: .configure, forRemoteProvider: row.provider)
-                },
-                UIAction(
-                  title: LocalizedString.forKey(
-                    authenticationKind == .oauth ? "sign_out" : "remove_api_key"),
-                  attributes: .destructive
-                ) { [weak self] _ in
-                  guard let self else { return }
-                  self.delegate?.settingsSectionsController(
-                    self, didRequest: .signOut, forRemoteProvider: row.provider)
-                },
-              ])
-          })
-      ], title: provider.title, detail: provider.configurationDetail,
-      lookUpKey: "local_code_remote_provider_detail_hidden", individualSectionStyle: false,
-      workspace: workspace)
-    configurationItem.isHidden = remoteProvider == nil
+    // The one in use counts as checked whatever is saved, as a thread opens with the provider of
+    // its model.
+    let selectedProviders = providers.filter {
+      $0 == remoteProvider
+        || workspace.dictionary["where_models_run_\($0?.rawValue ?? "on_device")", Bool.self]
+          == true
+    }
+    // A section keeps the items it was made with, so every provider has a row, hidden until the
+    // provider is checked.
+    let statusItems: [any SettingsViewObservable] = RemoteProvider.allCases.map { provider in
+      // Cloud Compute's account is the app's. A hidden row asks for none: asking reads the
+      // keychain, and the section is made again whenever a setting changes.
+      let account =
+        provider == .localCode || !selectedProviders.contains(provider)
+        ? nil : provider.account(in: workspace)
+      let isConnected = provider == .localCode ? isHostedAccountSignedIn : account != nil
+      let title: String
+      if !isConnected {
+        title = provider.title
+      } else if account?.authorization.kind == .oauth {
+        title = LocalizedString.format(key: "signed_into_x", provider.title)
+      } else {
+        // The Chat Completions API names no server, so its row names the host.
+        title = LocalizedString.format(
+          key: "connected_to_x",
+          provider == .openAICompatible
+            ? account?.endpoint.baseURL.host ?? provider.title : provider.title)
+      }
+      // The gear's menu has the account, so Cloud Compute and a signed-out provider have none.
+      let accessoryMenu = (account?.authorization.kind).map { authenticationKind in
+        let configureTitle: String
+        if provider == .openAI {
+          configureTitle = LocalizedString.forKey("remote_oauth_openai_action")
+        } else if provider == .anthropic && authenticationKind == .oauth {
+          configureTitle = LocalizedString.forKey("remote_oauth_anthropic_action")
+        } else {
+          configureTitle = LocalizedString.forKey("api_key")
+        }
+        return UIMenu(
+          title: provider.title,
+          children: [
+            UIAction(title: configureTitle) { [weak self] _ in
+              guard let self else { return }
+              self.delegate?.settingsSectionsController(
+                self, didRequest: .configure, forRemoteProvider: provider)
+            },
+            UIAction(
+              title: LocalizedString.forKey(
+                authenticationKind == .oauth ? "sign_out" : "remove_api_key"),
+              attributes: .destructive
+            ) { [weak self] _ in
+              guard let self else { return }
+              self.delegate?.settingsSectionsController(
+                self, didRequest: .signOut, forRemoteProvider: provider)
+            },
+          ])
+      }
+      var item = SettingsProviderStatusItem(
+        title: title, isConnected: isConnected,
+        actionTitle: LocalizedString.forKey(
+          provider == .openRouter || provider == .openAICompatible ? "connect" : "sign_in"),
+        accessoryMenu: accessoryMenu,
+        buttonAction: { [weak self] sourceView in
+          guard let self else { return }
+          self.delegate?.settingsSectionsController(
+            self, didTapRemoteProvider: provider, sourceView: sourceView)
+        })
+      item.isHidden = !selectedProviders.contains(provider)
+      return item
+    }
     return SettingsSectionItem(
       settingsItems: [
         SettingsButtonItem(
-          value: remoteProvider,
+          value: selectedProviders,
           showsMenuAsPrimaryAction: true,
-          makeButtonsUI: { [weak self] selectedProvider, button in
+          makeButtonsUI: { [weak self] selectedProviders, button in
+            guard let self else { return }
+            // The item keeps this closure from when it was first made, so what is offered is asked
+            // for here: the storefront that decides it can arrive after that.
+            let offeredProviders: [RemoteProvider?] =
+              [nil]
+              + RemoteProvider.allCases.filter { $0.isOffered(in: self.workspace) }.map(
+                Optional.some)
             button?.menu = UIMenu(
-              children: providers.map { provider in
+              children: offeredProviders.map { provider in
                 UIAction(
                   title: provider?.title ?? noProviderTitle,
-                  state: selectedProvider == provider ? .on : .off
+                  state: selectedProviders.contains(provider) ? .on : .off
                 ) { [weak self, weak button] _ in
                   guard let self, let button else { return }
                   self.delegate?.settingsSectionsController(
@@ -704,10 +718,10 @@ final class SettingsSectionsController {
                 }
               })
             button?.setTitle(
-              selectedProvider?.title ?? noProviderTitle, for: .normal)
-          }),
-        configurationItem,
-      ], title: LocalizedString.forKey("where_models_run"),
+              selectedProviders.map { $0?.title ?? noProviderTitle }.joined(separator: ", "),
+              for: .normal)
+          })
+      ] + statusItems, title: LocalizedString.forKey("where_models_run"),
       detail: LocalizedString.forKey("where_models_run_detail"),
       lookUpKey: "local_code_provider_detail_hidden", workspace: workspace)
   }

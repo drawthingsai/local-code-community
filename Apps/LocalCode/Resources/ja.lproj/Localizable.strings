@@ -221,6 +221,7 @@
 "copy" = "コピー";
 
 "copied_to_clipboard" = "クリップボードにコピーしました";
+"copied" = "コピーしました！";
 
 "move_image_canvas" = "キャンバス上で画像を移動。";
 
@@ -501,8 +502,6 @@
 "vprediction_mismatch" = "異なるV-Prediction";
 
 "vprediction_mixing_disallowed" = "V-Predictionが有効なモデルは、無効なモデルと混合することはできません。";
-
-"no_model_selected" = "モデルが選択されていません";
 
 "two_models_required" = "混合するには少なくとも2つのモデルが必要です。";
 
@@ -2523,8 +2522,6 @@
 "chat_completions_api_configuration_detail" = "Chat Completions API 対応のサーバーに接続します。";
 "cloud_compute_configuration_detail" = "サインインして、Cloud Compute のクレジット、認証情報、ホスト型モデルを管理します。";
 "remote_api_not_configured" = "未設定";
-"sign_in_to_local_code" = "Local Codeにサインイン";
-"remote_api_configured_model" = "設定済み · %@";
 "base_api_url" = "API ベース URL";
 "remote_api_key_placeholder" = "API キー（表示されません）";
 "remove_api_key" = "API キーを削除";
@@ -2540,21 +2537,26 @@
 "remote_api_tool_call" = "リモートツール呼び出し";
 "remote_context_used" = "使用中のコンテキスト（トークン）";
 "remote_context_free" = "空きコンテキスト（トークン）";
-"claude_api" = "Claude API";
 "claude_api_configuration_detail" = "Claude のモデル識別子と Anthropic API キーを入力してください。保存済みのキーを維持するには空欄のままにします。";
 "claude_api_invalid_configuration" = "Claude のモデル識別子を入力してください。";
 "claude_api_key_required" = "Anthropic API キーを入力してください。";
-"openrouter_api" = "OpenRouter";
 "openrouter_api_configuration_detail" = "OpenRouterのモデル識別子（例: deepseek/deepseek-v4.1-flash）とAPIキーを入力してください。保存済みのキーを維持する場合は、キーを空欄のままにします。";
 "openrouter_api_invalid_configuration" = "OpenRouterのモデル識別子を入力してください。";
 "openrouter_api_key_required" = "OpenRouterのAPIキーを入力してください。";
 "remote_oauth_openai_action" = "ChatGPTでサインイン";
 "remote_oauth_anthropic_action" = "Claudeでサインイン";
 "remote_oauth_openai_title" = "ChatGPTでサインイン";
-"remote_oauth_anthropic_title" = "Claudeでサインイン";
 "remote_oauth_device_message" = "コード %@ をコピーしました。ブラウザでサインインを完了し、Local Codeに戻ってください。";
 "remote_oauth_anthropic_message" = "ブラウザでサインインを完了し、認可コードまたはリダイレクトURLを下に貼り付けてください。";
 "remote_oauth_code_placeholder" = "認可コードまたはリダイレクトURL";
+"signed_into_x" = "%@にサインイン済み";
+"connected_to_x" = "%@に接続済み";
+"one_time_code" = "ワンタイムコード";
+"waiting_for_browser_sign_in_detail" = "ブラウザでのサインインの完了を待っています";
+"claude_account" = "Claude アカウント";
+"claude_account_sign_in_detail" = "Claude アカウントでサインインします。API キーは不要です。";
+"anthropic_api_key_detail" = "Anthropic API キーを入力してください。保存済みのキーを維持するには空欄のままにします。";
+"authorization_code" = "認可コード";
 "cloud_compute_by_draw_things" = "Cloud Compute（Draw Things 提供）";
 "account_balance" = "アカウント残高";
 "add_funds" = "チャージ";
@@ -2691,7 +2693,6 @@
 "remote_status_free_model_requests_not_exposed" = "無料モデルの残りリクエスト数: OpenRouter のキー API では公開されていません。";
 "remote_status_unavailable" = "利用できません: %@";
 
-"openai_sign_in_provider" = "OpenAI";
 "openai_sign_in_configuration_detail" = "OpenAI アカウントでサインインします。API キーやカスタム URL は不要です。";
 "model_optional" = "モデル（任意）";
 "welcome_dot" = "ようこそ...";

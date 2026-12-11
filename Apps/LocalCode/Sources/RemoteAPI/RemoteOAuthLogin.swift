@@ -4,56 +4,6 @@ import RemoteAPI
 import SafariServices
 import UIKit
 
-enum RemoteOAuthLogin {
-  private static var openAILogin: OpenAIOAuthLogin?
-  private static var anthropicLogin: AnthropicOAuthLogin?
-
-  static func present(
-    provider: RemoteProvider, on viewController: UIViewController,
-    completion: @escaping (Result<RemoteOAuthCredential, Error>) -> Void
-  ) {
-    dispatchPrecondition(condition: .onQueue(.main))
-    switch provider {
-    case .openAI:
-      presentOpenAI(on: viewController, completion: completion)
-    case .anthropic:
-      presentAnthropic(on: viewController, completion: completion)
-    case .localCode, .openRouter, .openAICompatible:
-      completion(.failure(RemoteOAuthError.invalidAuthorizationResponse))
-    }
-  }
-
-  private static func presentOpenAI(
-    on viewController: UIViewController,
-    completion: @escaping (Result<RemoteOAuthCredential, Error>) -> Void
-  ) {
-    guard openAILogin == nil else { return }
-    let login = OpenAIOAuthLogin(viewController: viewController)
-    openAILogin = login
-    login.start { result in
-      openAILogin = nil
-      if let result { completion(result) }
-    }
-  }
-
-  private static func presentAnthropic(
-    on viewController: UIViewController,
-    completion: @escaping (Result<RemoteOAuthCredential, Error>) -> Void
-  ) {
-    do {
-      guard anthropicLogin == nil else { return }
-      let login = try AnthropicOAuthLogin(viewController: viewController)
-      anthropicLogin = login
-      login.start { result in
-        anthropicLogin = nil
-        if let result { completion(result) }
-      }
-    } catch {
-      completion(.failure(error))
-    }
-  }
-}
-
 private var shouldOpenOAuthInSystemBrowser: Bool {
   #if targetEnvironment(macCatalyst)
     return true
@@ -62,9 +12,10 @@ private var shouldOpenOAuthInSystemBrowser: Bool {
   #endif
 }
 
-private final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
+/// OpenAI's device sign-in: a one-time code for the sign-in sheet to show, then the browser to
+/// enter it in.
+final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
   private let viewController: UIViewController
-  private var alert: UIAlertController?
   private var browser: SFSafariViewController?
   private var task: Task<Void, Never>?
   private var completion: ((Result<RemoteOAuthCredential, Error>?) -> Void)?
@@ -73,20 +24,19 @@ private final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
     self.viewController = viewController
   }
 
-  func start(completion: @escaping (Result<RemoteOAuthCredential, Error>?) -> Void) {
-    self.completion = completion
+  func requestAuthorization(
+    completion: @escaping (Result<OpenAIDeviceAuthorization, Error>) -> Void
+  ) {
     task = Task { @MainActor [weak self] in
+      let result: Result<OpenAIDeviceAuthorization, Error>
       do {
-        let authorization = try await RemoteOAuth.requestOpenAIDeviceAuthorization()
-        try Task.checkCancellation()
-        guard let self, self.completion != nil else { return }
-        self.task = nil
-        self.presentCode(authorization)
-      } catch is CancellationError {
-        self?.finish(nil)
+        result = .success(try await RemoteOAuth.requestOpenAIDeviceAuthorization())
       } catch {
-        self?.finish(.failure(error))
+        result = .failure(error)
       }
+      guard let self, !Task.isCancelled else { return }
+      self.task = nil
+      completion(result)
     }
   }
 
@@ -98,32 +48,14 @@ private final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
     }
   }
 
-  private func presentCode(_ authorization: OpenAIDeviceAuthorization) {
-    UIPasteboard.general.string = authorization.userCode
-    let alert = UIAlertController(
-      title: LocalizedString.forKey("remote_oauth_openai_title"),
-      message: LocalizedString.format(
-        key: "remote_oauth_device_message", authorization.userCode),
-      preferredStyle: .alert)
-    alert.addAction(
-      UIAlertAction(title: LocalizedString.forKey("continue"), style: .default) {
-        [weak self, weak alert] _ in
-        guard let self else { return }
-        self.alert = nil
-        alert?.dismiss(animated: true) {
-          self.presentBrowser(authorization)
-        }
-      })
-    alert.addAction(
-      UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel) { [weak self] _ in
-        self?.finish(nil)
-      })
-    self.alert = alert
-    viewController.present(alert, animated: true)
-  }
-
-  private func presentBrowser(_ authorization: OpenAIDeviceAuthorization) {
-    guard completion != nil, browser == nil else { return }
+  /// Opens the browser for the code and waits for the sign-in. The result is nil when the browser
+  /// is closed first.
+  func presentBrowser(
+    _ authorization: OpenAIDeviceAuthorization,
+    completion: @escaping (Result<RemoteOAuthCredential, Error>?) -> Void
+  ) {
+    guard self.completion == nil, browser == nil else { return }
+    self.completion = completion
     if shouldOpenOAuthInSystemBrowser {
       UIApplication.shared.open(authorization.verificationURL) { [weak self] opened in
         guard !opened else { return }
@@ -151,6 +83,13 @@ private final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
     }
   }
 
+  /// Stops without a result.
+  func cancel() {
+    completion = nil
+    task?.cancel()
+    task = nil
+  }
+
   private func finish(_ result: Result<RemoteOAuthCredential, Error>?) {
     guard let completion else { return }
     self.completion = nil
@@ -161,23 +100,19 @@ private final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
       browser.dismiss(animated: true) {
         completion(result)
       }
-    } else if let alert {
-      self.alert = nil
-      alert.dismiss(animated: true) {
-        completion(result)
-      }
     } else {
       completion(result)
     }
   }
 }
 
-private final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegate {
+/// Anthropic's sign-in in the browser. Its redirect comes back here on its own; when it cannot,
+/// the sign-in sheet takes the code the page shows.
+final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegate {
   private let viewController: UIViewController
   private let authorization: RemoteOAuthAuthorization
   private let server: RemoteOAuthLoopbackServer
   private var browser: SFSafariViewController?
-  private var manualAlert: UIAlertController?
   private var exchangeTask: Task<Void, Never>?
   private var completion: ((Result<RemoteOAuthCredential, Error>?) -> Void)?
   private var isExchanging = false
@@ -222,9 +157,7 @@ private final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegat
     browser = nil
     guard !isExchanging else { return }
     server.cancel()
-    controller.dismiss(animated: true) {
-      self.presentManualEntry()
-    }
+    controller.dismiss(animated: true)
   }
 
   private func presentBrowser() {
@@ -245,34 +178,8 @@ private final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegat
     }
   }
 
-  private func presentManualEntry() {
-    guard completion != nil, !isExchanging else { return }
-    let alert = UIAlertController(
-      title: LocalizedString.forKey("remote_oauth_anthropic_title"),
-      message: LocalizedString.forKey("remote_oauth_anthropic_message"),
-      preferredStyle: .alert)
-    alert.addTextField {
-      $0.placeholder = LocalizedString.forKey("remote_oauth_code_placeholder")
-      $0.autocapitalizationType = .none
-      $0.autocorrectionType = .no
-    }
-    alert.addAction(
-      UIAlertAction(title: LocalizedString.forKey("continue"), style: .default) {
-        [weak self, weak alert] _ in
-        guard let input = alert?.textFields?.first?.text,
-          !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return }
-        self?.exchange(input)
-      })
-    alert.addAction(
-      UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel) { [weak self] _ in
-        self?.finish(nil)
-      })
-    manualAlert = alert
-    viewController.present(alert, animated: true)
-  }
-
-  private func exchange(_ input: String) {
+  /// Takes the redirect, or the code or redirect URL pasted from the browser.
+  func exchange(_ input: String) {
     guard completion != nil, !isExchanging else { return }
     isExchanging = true
     server.cancel()
@@ -299,13 +206,15 @@ private final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegat
       browser.dismiss(animated: true) {
         completion(result)
       }
-    } else if let manualAlert {
-      self.manualAlert = nil
-      manualAlert.dismiss(animated: true) {
-        completion(result)
-      }
     } else {
       completion(result)
     }
+  }
+
+  /// Stops without a result.
+  func cancel() {
+    completion = nil
+    server.cancel()
+    exchangeTask?.cancel()
   }
 }
