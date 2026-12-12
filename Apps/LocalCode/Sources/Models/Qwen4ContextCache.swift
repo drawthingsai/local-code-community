@@ -1,0 +1,287 @@
+import Foundation
+import LLM
+import NNC
+import ProjectHistoryManager
+
+/// QSA layers store their key/value, indexer and pooled rows in fixed 4,096-token slices, which
+/// every checkpoint stride shares. Gated DeltaNet states and the PLE convolution rows cannot be
+/// rewound, so each checkpoint also stores a snapshot of them with the cache's rotary position
+/// delta, and a restore resumes at the latest checkpoint that has one.
+public final class Qwen4ContextCache: ContextCache {
+  // A multiple of the indexer's 4-token pools, so each slice holds whole pools.
+  static let checkpointStorageStride = 4_096
+  /// How often the generator saves a snapshot, a multiple of `checkpointStorageStride`.
+  public let checkpointStride: Int
+  private let storePath: String?
+  // Model Speed restores without saving, so checkpoint writes stay out of its timings.
+  private let isReadOnly: Bool
+  private let maximumRestoredTokenLength: Int
+  /// How many tokens the latest restore brought back, or nil before any restore.
+  public private(set) var restoredTokenLength: Int?
+
+  public init(projectPath: String?, checkpointStride: Int) {
+    precondition(
+      checkpointStride > 0 && checkpointStride.isMultiple(of: Self.checkpointStorageStride))
+    self.checkpointStride = checkpointStride
+    storePath = contextCacheStorePath(projectPath: projectPath)
+    isReadOnly = false
+    maximumRestoredTokenLength = .max
+  }
+
+  public init(
+    storePath: String, checkpointStride: Int, isReadOnly: Bool, maximumRestoredTokenLength: Int
+  ) {
+    precondition(
+      checkpointStride > 0 && checkpointStride.isMultiple(of: Self.checkpointStorageStride))
+    self.checkpointStride = checkpointStride
+    self.storePath = storePath
+    self.isReadOnly = isReadOnly
+    self.maximumRestoredTokenLength = maximumRestoredTokenLength
+  }
+
+  func saveSuspension(_ data: Data, threadId: Int64) {
+    guard let storePath else { return }
+    var tensor = Tensor<UInt8>(.CPU, .C(data.count))
+    tensor.withUnsafeMutableBytes { destination in
+      data.withUnsafeBytes { destination.copyMemory(from: $0) }
+    }
+    DynamicGraph().openStore(storePath, flags: []) { store in
+      store.withTransaction {
+        store.write("suspension/\(threadId)/state", tensor: tensor)
+      }
+    }
+  }
+
+  func loadSuspension(threadId: Int64) -> Data? {
+    guard let storePath, FileManager.default.fileExists(atPath: storePath) else { return nil }
+    let result = DynamicGraph().openStore(storePath, flags: .readOnly) { store -> Data? in
+      guard let stored = store.read("suspension/\(threadId)/state", kind: .CPU) else {
+        return nil
+      }
+      return Tensor<UInt8>(stored).withUnsafeBytes { Data($0) }
+    }
+    guard case .success(let data) = result else { return nil }
+    return data
+  }
+
+  func removeSuspension(threadId: Int64) {
+    guard let storePath else { return }
+    removeContextCacheSuspension(storePath: storePath, threadId: threadId)
+  }
+
+  func restore(
+    graph: DynamicGraph, tokens: [Int32], configuration: Qwen4ModelConfiguration,
+    kvCache: inout Qwen4TextGenerator.KVCache, hasher: inout ContextCachePrefixHasher,
+    embeddingSpans: [EmbedSpan] = []
+  ) -> Int {
+    restoredTokenLength = 0
+    let stride = Self.checkpointStorageStride
+    guard let storePath, FileManager.default.fileExists(atPath: storePath),
+      tokens.count > stride, kvCache.capacity >= tokens.count
+    else { return 0 }
+    let heads = configuration.keyValueHeads
+    let width = 2 * configuration.headDim
+    let indexerWidth = configuration.indexerHeadDim
+    let poolRows = stride / configuration.indexerPool
+    let attentionLayers = (0..<configuration.layers).filter {
+      !configuration.isLinearAttentionLayer($0)
+    }
+    var evictionManager: Qwen4ContextCacheEvictionManager? = nil
+    let result = graph.openStore(storePath, flags: .readOnly) { store -> Int in
+      // At least one token stays to prefill, for the logits of the next.
+      let lastSegmentEnd =
+        (min(tokens.count - 1, maximumRestoredTokenLength) / stride) * stride
+      var segmentHasher = hasher
+      var snapshot: (end: Int, key: String, hasher: ContextCachePrefixHasher)?
+      var sliceKeys = [String]()
+      for segmentEnd in Swift.stride(from: stride, through: lastSegmentEnd, by: stride) {
+        let hash: String = segmentHasher.hash(
+          tokens: tokens, to: segmentEnd, embeddingSpans: embeddingSpans)
+        let key = "\(hash)/qwen4"
+        sliceKeys.append(key)
+        var slices = [
+          (keyValues: Tensor<Float16>, indexer: Tensor<Float16>, pooled: Tensor<Float16>)
+        ]()
+        for layer in attentionLayers {
+          guard let keyValues = store.read("\(key)/kv/\(layer)", kind: .CPU),
+            keyValues.dataType == .Float16, Array(keyValues.shape) == [1, stride, heads, width],
+            let indexer = store.read("\(key)/indexer/\(layer)", kind: .CPU),
+            indexer.dataType == .Float16, Array(indexer.shape) == [1, stride, 1, indexerWidth],
+            let pooled = store.read("\(key)/pooled/\(layer)", kind: .CPU),
+            pooled.dataType == .Float16, Array(pooled.shape) == [poolRows, indexerWidth]
+          else { break }
+          slices.append(
+            (Tensor<Float16>(keyValues), Tensor<Float16>(indexer), Tensor<Float16>(pooled)))
+        }
+        guard slices.count == attentionLayers.count else { break }
+        let start = segmentEnd - stride
+        for (layer, slice) in zip(attentionLayers, slices) {
+          var keyValues = kvCache.layers[layer].keyValues!
+          keyValues[0..<1, start..<segmentEnd, 0..<heads, 0..<width] = graph.variable(
+            slice.keyValues.toGPU(0))
+          var indexer = kvCache.layers[layer].indexer!
+          indexer[0..<1, start..<segmentEnd, 0..<1, 0..<indexerWidth] = graph.variable(
+            slice.indexer.toGPU(0))
+          var pooled = kvCache.layers[layer].pooled!
+          pooled[
+            (start / configuration.indexerPool)..<(segmentEnd / configuration.indexerPool),
+            0..<indexerWidth] = graph.variable(slice.pooled.toGPU(0))
+        }
+        if let marker = store.read("\(key)/snapshot", kind: .CPU), marker.dataType == .Int32,
+          Array(marker.shape) == [1], Tensor<Int32>(marker)[0] == Int32(segmentEnd)
+        {
+          snapshot = (segmentEnd, key, segmentHasher)
+        }
+      }
+      guard let snapshot else { return 0 }
+      let convShape = [1, configuration.linearConvKernel - 1, 1, configuration.linearConvDim]
+      let recurrentShape = [
+        1, configuration.linearValueHeads, configuration.linearHeadDim, configuration.linearHeadDim,
+      ]
+      let pleShape = [1, configuration.pleConvTaps - 1, 1, configuration.hcHiddenSize]
+      var states = [(layer: Int, conv: Tensor<Float16>, recurrent: Tensor<Float>)]()
+      for layer in 0..<configuration.layers where configuration.isLinearAttentionLayer(layer) {
+        guard let conv = store.read("\(snapshot.key)/conv/\(layer)", kind: .CPU),
+          conv.dataType == .Float16, Array(conv.shape) == convShape,
+          let recurrent = store.read("\(snapshot.key)/recurrent/\(layer)", kind: .CPU),
+          recurrent.dataType == .Float32, Array(recurrent.shape) == recurrentShape
+        else { return 0 }
+        states.append((layer, Tensor<Float16>(conv), Tensor<Float>(recurrent)))
+      }
+      guard let ple = store.read("\(snapshot.key)/ple", kind: .CPU), ple.dataType == .Float16,
+        Array(ple.shape) == pleShape,
+        let ropeDelta = store.read("\(snapshot.key)/rope_delta", kind: .CPU),
+        ropeDelta.dataType == .Int32, Array(ropeDelta.shape) == [1]
+      else { return 0 }
+      for state in states {
+        kvCache.layers[state.layer].convStates[0][
+          0..<1, 0..<convShape[1], 0..<1, 0..<convShape[3]] = graph.variable(state.conv.toGPU(0))
+        kvCache.layers[state.layer].recurrentStates[0][
+          0..<1, 0..<recurrentShape[1], 0..<recurrentShape[2], 0..<recurrentShape[3]] =
+          graph.variable(state.recurrent.toGPU(0))
+      }
+      kvCache.layers[configuration.pleLayer].pleStates[0][
+        0..<1, 0..<pleShape[1], 0..<1, 0..<pleShape[3]] = graph.variable(
+          Tensor<Float16>(ple).toGPU(0))
+      // Model Speed reads a store of its own and records nothing in it.
+      if !isReadOnly {
+        let manager = Qwen4ContextCacheEvictionManager(
+          storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+        manager.restore(
+          store: store,
+          context: Qwen4ContextCacheEvictionManager.Context(
+            keys: Array(sliceKeys.prefix(snapshot.end / stride))))
+        evictionManager = manager
+      }
+      kvCache.tokenLength = snapshot.end
+      kvCache.ropeDelta = Int(Tensor<Int32>(ropeDelta)[0])
+      // A checkpoint ends on a whole pool.
+      kvCache.openGroupPosition = nil
+      hasher = snapshot.hasher
+      return snapshot.end
+    }
+    evictionManager?.joined()
+    switch result {
+    case .success(let restoredLength):
+      restoredTokenLength = restoredLength
+      return restoredLength
+    case .failure:
+      return 0
+    }
+  }
+
+  /// Saves every slice up to `checkpointLength` not saved yet, then the snapshot there.
+  func save(
+    graph: DynamicGraph, tokens: [Int32], checkpointLength: Int,
+    configuration: Qwen4ModelConfiguration, kvCache: Qwen4TextGenerator.KVCache,
+    hasher: inout ContextCachePrefixHasher, embeddingSpans: [EmbedSpan] = []
+  ) {
+    let stride = Self.checkpointStorageStride
+    guard !isReadOnly, let storePath, checkpointLength > 0,
+      checkpointLength.isMultiple(of: stride), checkpointLength <= tokens.count,
+      checkpointLength == kvCache.tokenLength,
+      hasher.hashedTokenCount.isMultiple(of: stride),
+      hasher.hashedTokenCount <= checkpointLength
+    else { return }
+    let heads = configuration.keyValueHeads
+    let width = 2 * configuration.headDim
+    let indexerWidth = configuration.indexerHeadDim
+    let capacity = kvCache.capacity
+    graph.joined()
+    var nextHasher = hasher
+    let firstSliceEnd = nextHasher.hashedTokenCount + stride
+    // The slice the last save or restore ended at, which this save extends.
+    var context = Qwen4ContextCacheEvictionManager.Context()
+    if nextHasher.hashedTokenCount > 0 {
+      let hash: String = nextHasher.hash(
+        tokens: tokens, to: nextHasher.hashedTokenCount, embeddingSpans: embeddingSpans)
+      context.parentKey = "\(hash)/qwen4"
+    }
+    var evictionManager: Qwen4ContextCacheEvictionManager? = nil
+    let result = graph.openStore(storePath, flags: []) { store in
+      let existing = Set(store.keys)
+      store.withTransaction {
+        for end in Swift.stride(from: firstSliceEnd, through: checkpointLength, by: stride) {
+          let hash: String = nextHasher.hash(
+            tokens: tokens, to: end, embeddingSpans: embeddingSpans)
+          let key = "\(hash)/qwen4"
+          context.keys.append(key)
+          let start = end - stride
+          for (layerIndex, layer) in kvCache.layers.enumerated() {
+            guard let keyValues = layer.keyValues, let indexer = layer.indexer,
+              let pooled = layer.pooled
+            else { continue }
+            for (name, tensor, heads, width) in [
+              ("kv", keyValues, heads, width), ("indexer", indexer, 1, indexerWidth),
+            ] {
+              let tensorKey = "\(key)/\(name)/\(layerIndex)"
+              guard !existing.contains(tensorKey) else { continue }
+              let slice = tensor.reshaped(
+                .NHWC(1, stride, heads, width), offset: [0, start, 0, 0],
+                strides: [capacity * heads * width, heads * width, width, 1]
+              ).toCPU()
+              graph.joined()
+              store.write(tensorKey, tensor: slice.rawValue)
+            }
+            let pooledKey = "\(key)/pooled/\(layerIndex)"
+            if !existing.contains(pooledKey) {
+              let rows = stride / configuration.indexerPool
+              let slice = pooled.reshaped(
+                .WC(rows, indexerWidth), offset: [start / configuration.indexerPool, 0],
+                strides: [indexerWidth, 1]
+              ).toCPU()
+              graph.joined()
+              store.write(pooledKey, tensor: slice.rawValue)
+            }
+          }
+        }
+        let hash: String = nextHasher.hash(
+          tokens: tokens, to: checkpointLength, embeddingSpans: embeddingSpans)
+        let key = "\(hash)/qwen4"
+        for (layerIndex, layer) in kvCache.layers.enumerated() where !layer.convStates.isEmpty {
+          let conv = layer.convStates[0].toCPU()
+          let recurrent = layer.recurrentStates[0].toCPU()
+          graph.joined()
+          store.write("\(key)/conv/\(layerIndex)", tensor: conv.rawValue)
+          store.write("\(key)/recurrent/\(layerIndex)", tensor: recurrent.rawValue)
+          if !layer.pleStates.isEmpty {
+            let ple = layer.pleStates[0].toCPU()
+            graph.joined()
+            store.write("\(key)/ple", tensor: ple.rawValue)
+          }
+        }
+        store.write(
+          "\(key)/rope_delta", tensor: Tensor<Int32>([Int32(kvCache.ropeDelta)], .CPU, .C(1)))
+        // Written last: a snapshot counts only once all of its states are in.
+        store.write(
+          "\(key)/snapshot", tensor: Tensor<Int32>([Int32(checkpointLength)], .CPU, .C(1)))
+      }
+      let manager = Qwen4ContextCacheEvictionManager(
+        storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
+      manager.save(store: store, context: context)
+      evictionManager = manager
+    }
+    evictionManager?.joined()
+    if case .success = result { hasher = nextHasher }
+  }
+}

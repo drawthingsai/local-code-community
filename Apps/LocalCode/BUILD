@@ -37,6 +37,10 @@ exports_files([
     "Sources/Models/GLM5_3ContextCacheEvictionManager.swift",
     "Sources/Models/Inkling2MiniContextCacheEvictionManager.swift",
     "Sources/Models/Inkling2SmallContextCacheEvictionManager.swift",
+    "Sources/Models/Qwen3_5Image.swift",
+    "Sources/Models/Qwen4ContextCache.swift",
+    "Sources/Models/Qwen4ContextCacheEvictionManager.swift",
+    "Sources/Models/Qwen4TextGenerator.swift",
 ])
 
 dflatc(
@@ -767,6 +771,29 @@ swift_test(
         "//Libraries/DataModels",
         "//Libraries/ProjectHistoryManager",
         "//Libraries/SwiftDiffusion",
+        "//Libraries/SwiftLLM",
+        "//Libraries/Tokenizer",
+        "@dflat//:SQLiteDflat",
+        "@s4nnc//nnc",
+    ],
+)
+
+swift_test(
+    name = "Qwen4ContextCacheTests",
+    srcs = [
+        "Sources/Agent/TextGenerator.swift",
+        "Sources/Models/ContextCache.swift",
+        "Sources/Models/ContextCacheEvictionManager.swift",
+        "Sources/Models/Qwen3_5Image.swift",
+        "Sources/Models/Qwen4ContextCache.swift",
+        "Sources/Models/Qwen4ContextCacheEvictionManager.swift",
+        "Sources/Models/Qwen4TextGenerator.swift",
+        ":context_cache_schema",
+    ] + glob(["Tests/Qwen4ContextCacheTests/**/*.swift"]),
+    deps = [
+        "//Libraries/BinaryResources",
+        "//Libraries/DataModels",
+        "//Libraries/ProjectHistoryManager",
         "//Libraries/SwiftLLM",
         "//Libraries/Tokenizer",
         "@dflat//:SQLiteDflat",
