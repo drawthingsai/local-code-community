@@ -115,19 +115,20 @@ public struct Qwen4TextGenerator: TextGenerator {
     "<tts_text_bos_single>": 248_075, "<|audio_pad|>": 248_076,
   ]
 
-  // Qwen4 keeps Qwen3.5's BPE vocabulary, merges and split pattern. Every added token, as Hugging
-  // Face matches them in raw text.
+  // Qwen4 keeps Qwen3.5's BPE vocabulary, merges and split pattern, and tokenizes with tiktoken:
+  // the text is not normalized to NFC, and a piece that is in the vocabulary is one token. Every
+  // control token is matched in raw text.
   public static let unsafeTokenizer = TiktokenTokenizer(
     vocabulary: BinaryResources.vocab_qwen3_5_json, merges: BinaryResources.merges_qwen3_5_txt,
     specialTokens: specialTokens, unknownToken: "<|endoftext|>", startToken: "<|endoftext|>",
-    endToken: "<|im_end|>", pretokenizer: .qwen3_5)
+    endToken: "<|im_end|>", pretokenizer: .qwen4, ignoreMerges: true)
 
   // User and tool text cannot spell control tokens.
   public static let safeTokenizer = TiktokenTokenizer(
     vocabulary: BinaryResources.vocab_qwen3_5_json, merges: BinaryResources.merges_qwen3_5_txt,
     specialTokens: ["<|endoftext|>": 248_044], unknownToken: "<|endoftext|>",
-    startToken: "<|endoftext|>", endToken: "<|endoftext|>", pretokenizer: .qwen3_5,
-    splitSpecialTokens: true)
+    startToken: "<|endoftext|>", endToken: "<|endoftext|>", pretokenizer: .qwen4,
+    ignoreMerges: true, splitSpecialTokens: true)
 
   public var safeTokenizer: TiktokenTokenizer { Self.safeTokenizer }
 
