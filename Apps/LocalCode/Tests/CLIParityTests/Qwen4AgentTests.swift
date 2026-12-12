@@ -418,7 +418,7 @@ final class Qwen4AgentTests: XCTestCase {
         0: ToolResponse([.text("Viewed view.png"), .imageDigest(digest), .text("Done")]),
         1: ToolResponse(text: "Today"),
       ],
-      tokenizer: Qwen4TextGenerator.safeTokenizer,
+      tokenBudget: .max, tokenizer: Qwen4TextGenerator.safeTokenizer,
       environment: ProjectEnvironment(projectPath: directory.path))
     // Each result is a tool turn of its own, its parts joined without separators.
     let second = Qwen4CodeAgent.parse([.toolResults([.init(content: "Today", isError: false)])])
@@ -435,5 +435,143 @@ final class Qwen4AgentTests: XCTestCase {
           .init(content: "Today", isError: false),
         ])
       ])
+  }
+
+  func testToolResultsPastTheBudgetBecomePreviewsThenNotes() throws {
+    let output = (1...500).map {
+      "line \($0): a paper laptop unfolds from an open book beside a folder and a printout"
+    }.joined(separator: "\n")
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    // Room for one preview, which takes about 1,100 tokens, and not for a second.
+    let (tokens, spans) = Qwen4CodeAgent.toolResultTokens(
+      for: [
+        ToolCall(id: 0, request: .init(function: "bash", parameters: [:])),
+        ToolCall(id: 1, request: .init(function: "bash", parameters: [:])),
+      ],
+      responses: [0: ToolResponse(text: output), 1: ToolResponse(text: output)],
+      tokenBudget: 1_500, tokenizer: Qwen4TextGenerator.safeTokenizer, environment: environment)
+    XCTAssertTrue(spans.isEmpty)
+    XCTAssertLessThanOrEqual(tokens.count, 1_500)
+    guard case .toolResults(let results)? = Qwen4CodeAgent.parse(tokens).first else {
+      return XCTFail("Each result is a tool turn.")
+    }
+    XCTAssertEqual(results.count, 2)
+    // The note keeps where the result is, and doesn't ask for a call that already ran.
+    let path = try XCTUnwrap(environment.saveToolResponse(output))
+    XCTAssertEqual(results.first?.content.contains("Full tool response saved at \(path)."), true)
+    XCTAssertEqual(
+      results.last?.content,
+      "The call ran, but its result doesn't fit in the context. Its text is saved at \(path).")
+
+    // A read's preview says how to read less, and saves nothing.
+    let read = Qwen4CodeAgent.toolResultTokens(
+      for: [
+        ToolCall(
+          id: 0,
+          request: .init(
+            function: "read", parameters: ["path": .init(string: true, value: "notes.txt")]))
+      ],
+      responses: [0: ToolResponse(text: output)], tokenBudget: 1_500,
+      tokenizer: Qwen4TextGenerator.safeTokenizer, environment: environment)
+    XCTAssertLessThanOrEqual(read.tokens.count, 1_500)
+    guard case .toolResults(let readResults)? = Qwen4CodeAgent.parse(read.tokens).first else {
+      return XCTFail("Each result is a tool turn.")
+    }
+    XCTAssertEqual(readResults.count, 1)
+    XCTAssertEqual(
+      readResults.first?.content.contains(
+        "Re-read \"notes.txt\" with whole=false, a smaller max_lines, and start_line=1."), true)
+    XCTAssertEqual(readResults.first?.content.contains("saved at"), false)
+  }
+
+  func testToolResultsPastTheBudgetKeepShortOnesAndDropImages() throws {
+    let source = try writeImage("view.png", width: 512, height: 512)
+    let digest = try EmbedsFileStore(projectPath: directory.path).insert(filePath: source.path)
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    let calls = [
+      ToolCall(id: 0, request: .init(function: "bash", parameters: [:])),
+      ToolCall(id: 1, request: .init(function: "view", parameters: [:])),
+    ]
+    let responses: [Int32: ToolResponse] = [
+      0: ToolResponse(text: "OK"),
+      1: ToolResponse([.text("Image from a.png:"), .imageDigest(digest)]),
+    ]
+    let whole = Qwen4CodeAgent.toolResultTokens(
+      for: calls, responses: responses, tokenBudget: .max,
+      tokenizer: Qwen4TextGenerator.safeTokenizer, environment: environment)
+    XCTAssertEqual(whole.embedSpans.count, 1)
+    // A token short of room for the image, its result is the note: a preview would drop the image
+    // and say the whole result is saved.
+    let (tokens, spans) = Qwen4CodeAgent.toolResultTokens(
+      for: calls, responses: responses, tokenBudget: whole.tokens.count - 1,
+      tokenizer: Qwen4TextGenerator.safeTokenizer, environment: environment)
+    XCTAssertTrue(spans.isEmpty)
+    let path = try XCTUnwrap(environment.saveToolResponse("Image from a.png:"))
+    XCTAssertEqual(
+      tokens,
+      Qwen4CodeAgent.parse([
+        .toolResults([
+          .init(content: "OK", isError: false),
+          .init(
+            content:
+              "The call ran, but its result doesn't fit in the context. Its text is saved at \(path).",
+            isError: false),
+        ])
+      ]))
+    // With no room left, a result shorter than the note keeps its output, and the note doesn't
+    // take the room to say where the text is.
+    XCTAssertEqual(
+      Qwen4CodeAgent.toolResultTokens(
+        for: calls, responses: responses, tokenBudget: 0,
+        tokenizer: Qwen4TextGenerator.safeTokenizer, environment: environment
+      ).tokens,
+      Qwen4CodeAgent.parse([
+        .toolResults([
+          .init(content: "OK", isError: false),
+          .init(
+            content: "The call ran, but its result doesn't fit in the context.", isError: false),
+        ])
+      ]))
+  }
+
+  func testManyToolResultsStayWithinTheBudget() throws {
+    let page = (1...500).map {
+      "line \($0): a paper laptop unfolds from an open book beside a folder and a printout"
+    }.joined(separator: "\n")
+    // A read, then 120 calls whose results are each a little longer than the note.
+    var calls = [
+      ToolCall(
+        id: 0,
+        request: .init(
+          function: "read", parameters: ["path": .init(string: true, value: "notes.txt")]))
+    ]
+    var responses: [Int32: ToolResponse] = [0: ToolResponse(text: page)]
+    for id in Int32(1)...120 {
+      calls.append(ToolCall(id: id, request: .init(function: "bash", parameters: [:])))
+      responses[id] = ToolResponse(
+        text: "commit \(id): 3 files changed, 41 insertions(+), 7 deletions(-), and the tests pass")
+    }
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    // The results of the calls from `first` on.
+    func results(from first: Int, tokenBudget: Int) -> [Int32] {
+      Qwen4CodeAgent.toolResultTokens(
+        for: Array(calls[first...]), responses: responses, tokenBudget: tokenBudget,
+        tokenizer: Qwen4TextGenerator.safeTokenizer, environment: environment
+      ).tokens
+    }
+    // Room for a note per call and little more: every call keeps a turn, and they all fit.
+    let tokens = results(from: 0, tokenBudget: 3_000)
+    XCTAssertLessThanOrEqual(tokens.count, 3_000)
+    guard case .toolResults(let turns)? = Qwen4CodeAgent.parse(tokens).first else {
+      return XCTFail("Each result is a tool turn.")
+    }
+    XCTAssertEqual(turns.count, 121)
+    XCTAssertEqual(
+      turns.dropFirst().first?.content,
+      "commit 1: 3 files changed, 41 insertions(+), 7 deletions(-), and the tests pass")
+    XCTAssertEqual(turns.last?.content, "The call ran, but its result doesn't fit in the context.")
+    // With no room at all, the short results are notes, and take less than they did.
+    XCTAssertLessThan(
+      results(from: 1, tokenBudget: 0).count, results(from: 1, tokenBudget: .max).count)
   }
 }

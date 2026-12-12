@@ -939,9 +939,12 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
                 state.memoryContext = (state.memoryContext ?? MemoryContext()).replacing(memory)
               }
             }
+            // The results fit before the hard stop, so the summary after it keeps its room.
             (userTokens, userEmbedSpans) = Self.toolResultTokens(
-              for: toolCalls, responses: toolExecution.responses, tokenizer: safeTokenizer,
-              environment: environment)
+              for: toolCalls, responses: toolExecution.responses,
+              tokenBudget: Self.maximumTokenLengthToStop - systemTokens.count
+                - prefixTokens.count,
+              tokenizer: safeTokenizer, environment: environment)
             state.toolExecution = nil
             state.thisGeneration = nil
             if state.stopAfterTools { break }
@@ -1095,6 +1098,15 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
                 didFillContext = true
                 return .abort
               }
+              // The bridge turn's tool calls don't run, and past the hard stop it would leave the
+              // next summary no room. The message queued behind it counts, as it follows the turn.
+              if compactionState == .bridge, !didPause, !stoppedByUser,
+                contextTokens.count + tokens.count
+                  + (tokensToContinueAfterContextCheckpointCompaction?.count ?? 0)
+                  >= Self.maximumTokenLengthToStop
+              {
+                return .abort
+              }
               return DeepSeekGenerationContinuationState(decision)
             }
             let partialResult = CodeAgentResult(
@@ -1124,6 +1136,15 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
             }
             if decision == .abort {
               stoppedByUser = true
+              return .abort
+            }
+            // Compaction waits for a tool call to finish, but one that writes a long file can run
+            // on past the agent's window. Past the hard stop the turn compacts, mid-call or with
+            // its calls complete, and the continuation says they did not run.
+            if !isCompactionDisabled,
+              contextTokens.count + generated.count >= Self.maximumTokenLengthToStop
+            {
+              shouldTriggerCompaction = true
               return .abort
             }
             if toolCallParser.didCompleteToolCallBlock {
@@ -1190,10 +1211,11 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
             cachedTokenLength = generation.baseContextTokens.count + generation.outputTokens.count
           }
 
+          // A stop cuts the turn off, as the hard stop does a bridge turn.
           var forcedTerminalTokens = [Int32]()
           if stoppedForCompletedToolCalls {
             forcedTerminalTokens.append(Self.endOfSentenceToken)
-          } else if stoppedByUser || shouldTriggerCompaction {
+          } else if stoppedByUser || shouldTriggerCompaction || compactionState == .bridge {
             if thisThinkingBudget > 0
               && !generation.outputTokens.contains(Self.thinkEndToken)
             {
@@ -1287,7 +1309,7 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
 
           let toolCalls =
             !compactionState.isOn && latestParsed.parser.didCompleteToolCallBlock
-              && !stoppedByUser
+              && !stoppedByUser && !shouldTriggerCompaction
             ? latestParsed.parser.toolCalls : []
           if !toolCalls.isEmpty {
             state.thisGeneration = generation
@@ -1456,9 +1478,15 @@ extension DeepSeekGenerationContinuationState {
 }
 
 extension DeepSeek4CodeAgent {
+  /// Each call's result as its own <tool_result> block, in the order of the calls.
+  ///
+  /// The results fit in `tokenBudget` tokens, the room before the hard stop: one that doesn't fit
+  /// goes in as a preview, or as a note when that doesn't fit either. Every call keeps a block, and
+  /// a result leaves the calls after it room for their notes, so the results pass the budget only
+  /// when it has no room for a note per call. No result gets longer.
   static func toolResultTokens(
-    for toolCalls: [ToolCall], responses: [Int32: ToolResponse], tokenizer: TiktokenTokenizer,
-    environment: any CodeAgentEnvironment
+    for toolCalls: [ToolCall], responses: [Int32: ToolResponse], tokenBudget: Int,
+    tokenizer: TiktokenTokenizer, environment: any CodeAgentEnvironment
   ) -> (tokens: [Int32], embedSpans: [EmbedSpan]) {
     let (_, separatorTokens, _, _, _) = tokenizer.tokenize(
       text: "\n\n", truncation: false, maxLength: 0, paddingToken: nil,
@@ -1469,14 +1497,24 @@ extension DeepSeek4CodeAgent {
     let (_, toolResultEndTokens, _, _, _) = tokenizer.tokenize(
       text: "</tool_result>", truncation: false, maxLength: 0, paddingToken: nil,
       addSpecialTokens: false)
+    // The call ran, and running it again could repeat what it did, such as an append.
+    let note = "The call ran, but its result doesn't fit in the context."
+    let noteTokens = tokenizer.tokenize(text: note, addSpecialTokens: false).0
     var result = [Int32]()
     var embedSpans = [EmbedSpan]()
     for (index, toolCall) in toolCalls.enumerated() {
-      if index > 0 {
-        result += separatorTokens
-      }
+      // Every block after the first follows a separator.
+      let blockStartTokens = (index > 0 ? separatorTokens : []) + toolResultStartTokens
+      let noteBlock = blockStartTokens + noteTokens + toolResultEndTokens
+      // Each call after this one keeps room for its note, which follows a separator.
+      let callTokenBudget =
+        tokenBudget - (toolCalls.count - index - 1)
+        * (separatorTokens.count + toolResultStartTokens.count + noteTokens.count
+          + toolResultEndTokens.count)
       let response = responses[toolCall.id] ?? ToolResponse(text: "")
-      result += toolResultStartTokens
+      let resultStart = result.count
+      let embedSpanStart = embedSpans.count
+      result += blockStartTokens
       // The official encoding joins a tool result's text and image blocks with "\n\n".
       var hasBlock = false
       for part in response.content {
@@ -1521,6 +1559,54 @@ extension DeepSeek4CodeAgent {
         }
       }
       result += toolResultEndTokens
+      if result.count > callTokenBudget {
+        let original = Array(result[resultStart...])
+        let hasImages = embedSpans.count > embedSpanStart
+        result.removeSubrange(resultStart...)
+        embedSpans.removeSubrange(embedSpanStart...)
+        if !hasImages, original.count <= noteBlock.count {
+          // A result no longer than the note, such as an empty one, stays as it is.
+          result += original
+        } else {
+          let text = response.content.compactMap {
+            if case .text(let text) = $0 { return text } else { return nil }
+          }.joined(separator: "\n\n").replacingOccurrences(
+            of: "</tool_result>", with: "&lt;/tool_result>")
+          // A read's preview says how to read less instead; anything else keeps its text in a
+          // file, for the preview and for the note.
+          let isRead = toolCall.request.function == ToolsRegistry.Tool.read.rawValue
+          let savedPath = text.isEmpty || isRead ? nil : environment.saveToolResponse(text)
+          // A preview holds text alone, and says the whole result is saved, so one with images
+          // gets the note. Without room for an empty block, no preview fits.
+          let emptyBlockTokenCount = blockStartTokens.count + toolResultEndTokens.count
+          var previewTokens: [Int32]? = nil
+          if !hasImages, !text.isEmpty, result.count + emptyBlockTokenCount < callTokenBudget {
+            let bodyTokens = tokenizer.tokenize(text: text, addSpecialTokens: false).0
+            previewTokens =
+              isRead
+              ? previewedReadResponseTokens(
+                bodyTokens, request: toolCall.request, tokenizer: tokenizer)
+              : compactedToolResponseTokens(
+                bodyTokens, tokenizer: tokenizer, saveToolResponse: { _ in savedPath })
+          }
+          // The note says where the text is saved when that fits too.
+          let savedNoteBlock = savedPath.map {
+            blockStartTokens
+              + tokenizer.tokenize(
+                text: note + " Its text is saved at \($0).", addSpecialTokens: false
+              ).0 + toolResultEndTokens
+          }
+          if let previewTokens,
+            result.count + emptyBlockTokenCount + previewTokens.count <= callTokenBudget
+          {
+            result += blockStartTokens + previewTokens + toolResultEndTokens
+          } else if let savedNoteBlock, result.count + savedNoteBlock.count <= callTokenBudget {
+            result += savedNoteBlock
+          } else {
+            result += noteBlock
+          }
+        }
+      }
     }
     return (result, embedSpans)
   }

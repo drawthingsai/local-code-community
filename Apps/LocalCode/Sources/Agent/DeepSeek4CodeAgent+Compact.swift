@@ -4,8 +4,10 @@ import Tokenizer
 
 extension DeepSeek4CodeAgent {
   // Keep the active agent context below the model's full capacity so prefill and
-  // decoding remain acceptably fast.
+  // decoding remain acceptably fast. A turn that runs on, such as a tool call that writes a long
+  // file, stops short of it to leave the summary the reserve.
   static var maximumContextLength: Int { 512 * 1_024 }
+  static var maximumTokenLengthToStop: Int { maximumContextLength - minimumGenerationReserve }
   static var contextCheckpointCompactionTokenThreshold: Int { 416 * 1_024 }
   static var contextCheckpointCompactionHistoryTokenBudget: Int { 64 * 1_024 }
   static var minimumGenerationReserve: Int { 8_192 }

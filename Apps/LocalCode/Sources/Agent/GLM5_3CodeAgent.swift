@@ -890,9 +890,12 @@ public final class GLM5_3CodeAgent: CodeAgent {
                 state.memoryContext = (state.memoryContext ?? MemoryContext()).replacing(memory)
               }
             }
+            // The results fit before the hard stop, so the summary after it keeps its room.
             (userTokens, userEmbedSpans) = Self.toolResultTokens(
-              for: toolCalls, responses: toolExecution.responses, tokenizer: safeTokenizer,
-              environment: environment)
+              for: toolCalls, responses: toolExecution.responses,
+              tokenBudget: Self.maximumTokenLengthToStop - systemTokens.count
+                - prefixTokens.count,
+              tokenizer: safeTokenizer, environment: environment)
             isToolResultTurn = true
             state.toolExecution = nil
             state.thisGeneration = nil
@@ -1031,6 +1034,15 @@ public final class GLM5_3CodeAgent: CodeAgent {
                 didFillContext = true
                 return .abort
               }
+              // The bridge turn's tool calls don't run, and past the hard stop it would leave the
+              // next summary no room. The message queued behind it counts, as it follows the turn.
+              if compactionState == .bridge, !didPause, !stoppedByUser,
+                contextTokens.count + tokens.count
+                  + (tokensToContinueAfterContextCheckpointCompaction?.count ?? 0)
+                  >= Self.maximumTokenLengthToStop
+              {
+                return .abort
+              }
               return GLM5_3TextGenerator.ContinuationState(decision)
             }
             let partialResult = CodeAgentResult(
@@ -1059,6 +1071,15 @@ public final class GLM5_3CodeAgent: CodeAgent {
             }
             if decision == .abort {
               stoppedByUser = true
+              return .abort
+            }
+            // Compaction waits for a tool call to finish, but one that writes a long file can run
+            // to the end of the context. Past the hard stop the turn compacts mid-call, and the
+            // continuation says the call did not run.
+            if !isCompactionDisabled,
+              contextTokens.count + generated.count >= Self.maximumTokenLengthToStop
+            {
+              shouldTriggerCompaction = true
               return .abort
             }
             guard !isCompactionDisabled,
@@ -1133,8 +1154,9 @@ public final class GLM5_3CodeAgent: CodeAgent {
             kvCache = KVCache()
             cachedTokenLength = 0
           }
+          // A stop cuts the turn off, as the hard stop does a bridge turn.
           var forcedTerminalTokens = [Int32]()
-          if stoppedByUser || shouldTriggerCompaction {
+          if stoppedByUser || shouldTriggerCompaction || compactionState == .bridge {
             if thisThinkingBudget > 0,
               !generation.outputTokens.contains(Self.thinkEndToken),
               !generation.outputTokens.contains(Self.toolCallStartToken)
@@ -1401,14 +1423,28 @@ extension GLM5_3TextGenerator.ContinuationState {
 }
 
 extension GLM5_3CodeAgent {
+  /// Each call's result as its own <tool_response> block, in the order of the calls.
+  ///
+  /// The results fit in `tokenBudget` tokens, the room before the hard stop: one that doesn't fit
+  /// goes in as a preview, or as a note when that doesn't fit either. Every call keeps a block, and
+  /// a result leaves the calls after it room for their notes, so the results pass the budget only
+  /// when it has no room for a note per call. No result gets longer.
   static func toolResultTokens(
-    for toolCalls: [ToolCall], responses: [Int32: ToolResponse], tokenizer: TiktokenTokenizer,
-    environment: any CodeAgentEnvironment
+    for toolCalls: [ToolCall], responses: [Int32: ToolResponse], tokenBudget: Int,
+    tokenizer: TiktokenTokenizer, environment: any CodeAgentEnvironment
   ) -> (tokens: [Int32], embedSpans: [EmbedSpan]) {
+    // The call ran, and running it again could repeat what it did, such as an append.
+    let note = "The call ran, but its result doesn't fit in the context."
+    let noteBlock =
+      [154_845] + tokenizer.tokenize(text: note, addSpecialTokens: false).0 + [154_846]
     var result = [Int32]()
     var embedSpans = [EmbedSpan]()
-    for toolCall in toolCalls {
+    for (index, toolCall) in toolCalls.enumerated() {
+      // Each call after this one keeps room for its note.
+      let callTokenBudget = tokenBudget - (toolCalls.count - index - 1) * noteBlock.count
       let response = responses[toolCall.id] ?? ToolResponse(text: "")
+      let resultStart = result.count
+      let embedSpanStart = embedSpans.count
       result.append(154_845)
       // The template joins a result's text and image blocks without separators.
       for part in response.content {
@@ -1443,6 +1479,50 @@ extension GLM5_3CodeAgent {
         }
       }
       result.append(154_846)
+      if result.count > callTokenBudget {
+        let original = Array(result[resultStart...])
+        let hasImages = embedSpans.count > embedSpanStart
+        result.removeSubrange(resultStart...)
+        embedSpans.removeSubrange(embedSpanStart...)
+        if !hasImages, original.count <= noteBlock.count {
+          // A result no longer than the note, such as an empty one, stays as it is.
+          result += original
+        } else {
+          let text = response.content.compactMap {
+            if case .text(let text) = $0 { return text } else { return nil }
+          }.joined()
+          // A read's preview says how to read less instead; anything else keeps its text in a
+          // file, for the preview and for the note.
+          let isRead = toolCall.request.function == ToolsRegistry.Tool.read.rawValue
+          let savedPath = text.isEmpty || isRead ? nil : environment.saveToolResponse(text)
+          // A preview holds text alone, and says the whole result is saved, so one with images
+          // gets the note. Without room for an empty block, no preview fits.
+          var previewTokens: [Int32]? = nil
+          if !hasImages, !text.isEmpty, result.count + 2 < callTokenBudget {
+            let bodyTokens = tokenizer.tokenize(text: text, addSpecialTokens: false).0
+            previewTokens =
+              isRead
+              ? previewedReadResponseTokens(
+                bodyTokens, request: toolCall.request, tokenizer: tokenizer)
+              : compactedToolResponseTokens(
+                bodyTokens, tokenizer: tokenizer, saveToolResponse: { _ in savedPath })
+          }
+          // The note says where the text is saved when that fits too.
+          let savedNoteBlock = savedPath.map {
+            [154_845]
+              + tokenizer.tokenize(
+                text: note + " Its text is saved at \($0).", addSpecialTokens: false
+              ).0 + [154_846]
+          }
+          if let previewTokens, result.count + 2 + previewTokens.count <= callTokenBudget {
+            result += [154_845] + previewTokens + [154_846]
+          } else if let savedNoteBlock, result.count + savedNoteBlock.count <= callTokenBudget {
+            result += savedNoteBlock
+          } else {
+            result += noteBlock
+          }
+        }
+      }
     }
     return (result, embedSpans)
   }

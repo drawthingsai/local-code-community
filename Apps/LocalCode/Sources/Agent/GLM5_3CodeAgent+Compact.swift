@@ -5,8 +5,10 @@ import Tokenizer
 extension GLM5_3CodeAgent {
   // Keep the active agent context below the model's full capacity so prefill and
   // decoding remain acceptably fast, and under 200K tokens: longer sessions have been
-  // reported to degenerate into repetition.
+  // reported to degenerate into repetition. A turn that runs on, such as a tool call that writes a
+  // long file, stops short of it to leave the summary the reserve.
   static var maximumContextLength: Int { 192 * 1_024 }
+  static var maximumTokenLengthToStop: Int { maximumContextLength - minimumGenerationReserve }
   static var contextCheckpointCompactionTokenThreshold: Int { 156 * 1_024 }
   static var contextCheckpointCompactionHistoryTokenBudget: Int { 64 * 1_024 }
   static var minimumGenerationReserve: Int { 8_192 }

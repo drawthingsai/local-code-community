@@ -420,7 +420,8 @@ final class Qwen3_5MultimodalTests: XCTestCase {
       for: [call], responses: [1: response],
       environment: ProjectEnvironment(projectPath: directory.path))
     let deepSeek = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>.toolResultTokens(
-      for: [call], responses: [1: response], tokenizer: DeepSeek4_1TextGenerator.safeTokenizer,
+      for: [call], responses: [1: response], tokenBudget: .max,
+      tokenizer: DeepSeek4_1TextGenerator.safeTokenizer,
       environment: ProjectEnvironment(projectPath: directory.path))
     for (result, tokenizer) in [
       (qwen, Qwen3_5TextGenerator.safeTokenizer),
@@ -499,7 +500,8 @@ final class Qwen3_5MultimodalTests: XCTestCase {
       for: calls, responses: responses, environment: ProjectEnvironment(projectPath: directory.path)
     )
     let deepSeek = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>.toolResultTokens(
-      for: calls, responses: responses, tokenizer: DeepSeek4_1TextGenerator.safeTokenizer,
+      for: calls, responses: responses, tokenBudget: .max,
+      tokenizer: DeepSeek4_1TextGenerator.safeTokenizer,
       environment: ProjectEnvironment(projectPath: directory.path))
     for (result, pad) in [(qwen, Int32(248_056)), (deepSeek, Int32(129_264))] {
       XCTAssertEqual(result.embedSpans.count, 2)
@@ -527,7 +529,8 @@ final class Qwen3_5MultimodalTests: XCTestCase {
       for: [calls[0]], responses: [1: combined],
       environment: ProjectEnvironment(projectPath: directory.path))
     let combinedDeepSeek = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>.toolResultTokens(
-      for: [calls[0]], responses: [1: combined], tokenizer: DeepSeek4_1TextGenerator.safeTokenizer,
+      for: [calls[0]], responses: [1: combined], tokenBudget: .max,
+      tokenizer: DeepSeek4_1TextGenerator.safeTokenizer,
       environment: ProjectEnvironment(projectPath: directory.path))
     for (result, tokenizer) in [
       (combinedQwen, Qwen3_5TextGenerator.safeTokenizer),

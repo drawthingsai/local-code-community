@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import LLM
 import NNC
 import ProjectHistoryManager
@@ -7,9 +9,10 @@ import XCTest
 
 @testable import LocalCodeCLI
 
-/// Prefills one token per chunk and then generates `generatedTokens`, recording each decode. As
-/// the real generators do, pause keeps one pending prediction, abort returns only evaluated
-/// tokens, and a context that ends in end of sentence generates nothing.
+/// Prefills one token per chunk and then generates `generatedTokens`, or the recorder's next reply
+/// when it has any, recording each decode. As the real generators do, pause keeps one pending
+/// prediction, abort returns only evaluated tokens, and a context that ends in end of sentence
+/// generates nothing.
 private struct ScriptedDeepSeekGenerator: DeepSeekTextGenerator {
   struct KVCache: DeepSeekKVCache {
     var tokenLength = 0
@@ -26,6 +29,12 @@ private struct ScriptedDeepSeekGenerator: DeepSeekTextGenerator {
 
   final class Recorder {
     var decodes = [(tokenOffset: Int, contextTokens: [Int32])]()
+    /// One reply for each decode that generates, in place of `generatedTokens`.
+    var replies = [[Int32]]()
+    /// Tokens a step hands back, as a drafted verify hands back several.
+    var stepTokenCount = 1
+    /// How long the context of each decode that generated got.
+    var reachedContextLengths = [Int]()
   }
 
   static var version: LLMVersion { DeepSeek4TextGenerator.version }
@@ -66,16 +75,20 @@ private struct ScriptedDeepSeekGenerator: DeepSeekTextGenerator {
       }
     }
     guard contextTokens.last != Self.endOfSentenceToken else { return [] }
+    let reply = recorder.replies.isEmpty ? generatedTokens : recorder.replies.removeFirst()
     var generated = [Int32]()
-    for token in generatedTokens {
+    for token in reply {
       generated.append(token)
       kvCache.tokenLength += 1
+      guard generated.count.isMultiple(of: recorder.stepTokenCount) else { continue }
       switch continuationHandler(kvCache.tokenLength, kvCache.tokenLength, generated, statistics) {
-      case .continue: break
-      case .pause: return Array(generatedTokens.prefix(generated.count + 1))
-      case .abort: return generated
+      case .continue: continue
+      case .pause: return Array(reply.prefix(generated.count + 1))
+      case .abort: break
       }
+      break
     }
+    recorder.reachedContextLengths.append(kvCache.tokenLength)
     return generated
   }
 }
@@ -93,7 +106,8 @@ final class DeepSeek4AgentTests: XCTestCase {
   override func tearDownWithError() throws { try FileManager.default.removeItem(at: directory) }
 
   private func makeAgent(
-    generating generatedTokens: [Int32], recorder: ScriptedDeepSeekGenerator.Recorder
+    generating generatedTokens: [Int32], recorder: ScriptedDeepSeekGenerator.Recorder,
+    prefix: [Int32] = []
   ) -> DeepSeekAgent {
     let agent = DeepSeekAgent(
       textGenerator: ScriptedDeepSeekGenerator(
@@ -101,7 +115,7 @@ final class DeepSeek4AgentTests: XCTestCase {
       graph: DynamicGraph(), streamContext: StreamContext(.GPU(0)),
       unsafeTokenizer: ScriptedDeepSeekGenerator.unsafeTokenizer,
       safeTokenizer: ScriptedDeepSeekGenerator.safeTokenizer,
-      systemPromptTemplate: "You are a helpful assistant.")
+      systemPromptTemplate: "You are a helpful assistant.", prefixTokens: prefix)
     agent.thinkingBudget = 0
     return agent
   }
@@ -177,5 +191,252 @@ final class DeepSeek4AgentTests: XCTestCase {
       environment: ProjectEnvironment(projectPath: directory.path)
     ) { _, _ in .abort }
     XCTAssertEqual(recorder.decodes[nextIndex].tokenOffset, base.count + saved.count)
+  }
+
+  func testLongToolCallStopsShortOfTheWindowAndCompacts() throws {
+    let unsafe = ScriptedDeepSeekGenerator.unsafeTokenizer
+    func tokens(_ text: String) -> [Int32] {
+      unsafe.tokenize(text: text, addSpecialTokens: false).0
+    }
+    func reply(_ text: String) -> [Int32] {
+      tokens(text) + [ScriptedDeepSeekGenerator.endOfSentenceToken]
+    }
+    // A conversation that ends just below where compaction starts: a user turn and a long answer.
+    let answerTokenCount = DeepSeekAgent.contextCheckpointCompactionTokenThreshold - 4_096
+    let prefix =
+      [DeepSeekAgent.userToken] + textTokens("Hello") + [128_804]
+      + Array(repeating: try XCTUnwrap(textTokens(" page").first), count: answerTokenCount)
+      + [ScriptedDeepSeekGenerator.endOfSentenceToken]
+    // A write whose content runs past the end of the window, as one that writes a whole page can.
+    var write = tokens(
+      """
+      <｜DSML｜tool_calls>
+      <｜DSML｜invoke name="write">
+      <｜DSML｜parameter name="path" string="true">index.html</｜DSML｜parameter>
+      <｜DSML｜parameter name="content" string="true">
+      """)
+    let filler = tokens(#"<div class="page">"#)
+    while write.count < 120_000 { write += filler }
+    let recorder = ScriptedDeepSeekGenerator.Recorder()
+    recorder.replies = [write, reply("Summary."), reply("Continuing."), reply("Done.")]
+    recorder.stepTokenCount = 512
+    let agent = makeAgent(generating: [], recorder: recorder, prefix: prefix)
+    let result = agent.ask(
+      "Make the landing page.", isMemoryEnabled: false, threadId: 62,
+      environment: ProjectEnvironment(projectPath: directory.path)
+    ) { _, _ in .continue }
+
+    XCTAssertEqual(DeepSeekAgent.maximumTokenLengthToStop, 512 * 1_024 - 8_192)
+    // The write, the summary, the bridge turn, and the turn that continues.
+    XCTAssertEqual(recorder.reachedContextLengths.count, 4)
+    let stop = recorder.reachedContextLengths.first ?? 0
+    XCTAssertGreaterThanOrEqual(stop, DeepSeekAgent.maximumTokenLengthToStop)
+    XCTAssertLessThan(stop, DeepSeekAgent.maximumTokenLengthToStop + recorder.stepTokenCount)
+    XCTAssertLessThanOrEqual(
+      recorder.reachedContextLengths.max() ?? 0, DeepSeekAgent.maximumContextLength)
+    XCTAssertTrue(result.compacted)
+    XCTAssertTrue(result.toolCallHistory.isEmpty)
+    XCTAssertEqual(result.output.trimmingCharacters(in: .whitespacesAndNewlines), "Done.")
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent("index.html").path))
+  }
+
+  func testToolCallThatCompletesAtTheStopDoesNotRun() throws {
+    let unsafe = ScriptedDeepSeekGenerator.unsafeTokenizer
+    func tokens(_ text: String) -> [Int32] {
+      unsafe.tokenize(text: text, addSpecialTokens: false).0
+    }
+    func reply(_ text: String) -> [Int32] {
+      tokens(text) + [ScriptedDeepSeekGenerator.endOfSentenceToken]
+    }
+    let page = try XCTUnwrap(textTokens(" page").first)
+    let prefix =
+      [DeepSeekAgent.userToken] + textTokens("Hello") + [128_804]
+      + Array(
+        repeating: page, count: DeepSeekAgent.contextCheckpointCompactionTokenThreshold - 4_096)
+      + [ScriptedDeepSeekGenerator.endOfSentenceToken]
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    // Where the turn's reply starts, from a short reply to the same ask.
+    let probe = ScriptedDeepSeekGenerator.Recorder()
+    probe.replies = [reply("Hi.")]
+    _ = makeAgent(generating: [], recorder: probe, prefix: prefix).ask(
+      "Make the landing page.", isMemoryEnabled: false, threadId: 63, environment: environment
+    ) { _, _ in .continue }
+    let replyStart = try XCTUnwrap(probe.reachedContextLengths.first) - reply("Hi.").count
+    // A write that closes on the very step that reaches the stop.
+    let recorder = ScriptedDeepSeekGenerator.Recorder()
+    recorder.stepTokenCount = 512
+    let head = tokens(
+      """
+      <｜DSML｜tool_calls>
+      <｜DSML｜invoke name="write">
+      <｜DSML｜parameter name="path" string="true">index.html</｜DSML｜parameter>
+      <｜DSML｜parameter name="content" string="true">
+      """)
+    let tail = tokens(
+      """
+      </｜DSML｜parameter>
+      </｜DSML｜invoke>
+      </｜DSML｜tool_calls>
+      """)
+    let stepCount = (DeepSeekAgent.maximumTokenLengthToStop - replyStart + 511) / 512
+    let write =
+      head + Array(repeating: page, count: stepCount * 512 - head.count - tail.count) + tail
+    recorder.replies = [write, reply("Summary."), reply("Continuing."), reply("Done.")]
+    let result = makeAgent(generating: [], recorder: recorder, prefix: prefix).ask(
+      "Make the landing page.", isMemoryEnabled: false, threadId: 64, environment: environment
+    ) { _, _ in .continue }
+
+    // The whole call came out, and the turn compacts without running it.
+    XCTAssertEqual(recorder.reachedContextLengths.first, replyStart + write.count)
+    XCTAssertGreaterThanOrEqual(replyStart + write.count, DeepSeekAgent.maximumTokenLengthToStop)
+    XCTAssertEqual(recorder.reachedContextLengths.count, 4)
+    XCTAssertTrue(result.compacted)
+    XCTAssertTrue(result.toolCallHistory.isEmpty)
+    XCTAssertEqual(result.output.trimmingCharacters(in: .whitespacesAndNewlines), "Done.")
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent("index.html").path))
+  }
+
+  func testToolResultsPastTheBudgetBecomePreviewsThenNotes() throws {
+    typealias Agent = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>
+    let tokenizer = DeepSeek4_1TextGenerator.safeTokenizer
+    let output = (1...500).map {
+      "line \($0): a paper laptop unfolds from an open book beside a folder and a printout"
+    }.joined(separator: "\n")
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    // Room for one preview, which takes about 1,100 tokens, and not for a second.
+    let (tokens, spans) = Agent.toolResultTokens(
+      for: [
+        ToolCall(id: 0, request: .init(function: "bash", parameters: [:])),
+        ToolCall(id: 1, request: .init(function: "bash", parameters: [:])),
+      ],
+      responses: [0: ToolResponse(text: output), 1: ToolResponse(text: output)],
+      tokenBudget: 1_500, tokenizer: tokenizer, environment: environment)
+    XCTAssertTrue(spans.isEmpty)
+    XCTAssertLessThanOrEqual(tokens.count, 1_500)
+    let text = tokenizer.decode(tokens)
+    XCTAssertEqual(text.components(separatedBy: "<tool_result>").count, 3)
+    XCTAssertEqual(text.components(separatedBy: "Full tool response saved at").count, 2)
+    // The note keeps where the result is, and doesn't ask for a call that already ran.
+    let path = try XCTUnwrap(environment.saveToolResponse(output))
+    XCTAssertTrue(
+      text.hasSuffix(
+        "</tool_result>\n\n<tool_result>The call ran, but its result doesn't fit in the context. Its text is saved at \(path).</tool_result>"
+      ))
+
+    // A read's preview says how to read less, and saves nothing.
+    let read = Agent.toolResultTokens(
+      for: [
+        ToolCall(
+          id: 0,
+          request: .init(
+            function: "read", parameters: ["path": .init(string: true, value: "notes.txt")]))
+      ],
+      responses: [0: ToolResponse(text: output)], tokenBudget: 1_500, tokenizer: tokenizer,
+      environment: environment)
+    XCTAssertLessThanOrEqual(read.tokens.count, 1_500)
+    let readText = tokenizer.decode(read.tokens)
+    XCTAssertEqual(readText.components(separatedBy: "<tool_result>").count, 2)
+    XCTAssertTrue(
+      readText.contains(
+        "Re-read \"notes.txt\" with whole=false, a smaller max_lines, and start_line=1."))
+    XCTAssertFalse(readText.contains("saved at"))
+  }
+
+  func testToolResultsPastTheBudgetKeepShortOnesAndDropImages() throws {
+    typealias Agent = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>
+    let tokenizer = DeepSeek4_1TextGenerator.safeTokenizer
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let png = NSMutableData()
+    let destination = try XCTUnwrap(
+      CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+    XCTAssertTrue(CGImageDestinationFinalize(destination))
+    let digest = try EmbedsFileStore(projectPath: directory.path).insert(data: png as Data)
+    let calls = [
+      ToolCall(id: 0, request: .init(function: "bash", parameters: [:])),
+      ToolCall(id: 1, request: .init(function: "view", parameters: [:])),
+    ]
+    let responses: [Int32: ToolResponse] = [
+      0: ToolResponse(text: "OK"),
+      1: ToolResponse([.text("Image from a.png:"), .imageDigest(digest)]),
+    ]
+    // With room, the image is in its result.
+    let whole = Agent.toolResultTokens(
+      for: calls, responses: responses, tokenBudget: .max, tokenizer: tokenizer,
+      environment: environment)
+    XCTAssertEqual(whole.embedSpans.count, 1)
+    // A token short of room for the image, its result is the note: a preview would drop the image
+    // and say the whole result is saved.
+    let (tokens, spans) = Agent.toolResultTokens(
+      for: calls, responses: responses, tokenBudget: whole.tokens.count - 1, tokenizer: tokenizer,
+      environment: environment)
+    XCTAssertTrue(spans.isEmpty)
+    let path = try XCTUnwrap(environment.saveToolResponse("Image from a.png:"))
+    XCTAssertEqual(
+      tokenizer.decode(tokens),
+      "<tool_result>OK</tool_result>\n\n<tool_result>The call ran, but its result doesn't fit in the context. Its text is saved at \(path).</tool_result>"
+    )
+    // With no room left, a result shorter than the note keeps its output, and the note doesn't
+    // take the room to say where the text is.
+    XCTAssertEqual(
+      tokenizer.decode(
+        Agent.toolResultTokens(
+          for: calls, responses: responses, tokenBudget: 0, tokenizer: tokenizer,
+          environment: environment
+        ).tokens),
+      "<tool_result>OK</tool_result>\n\n<tool_result>The call ran, but its result doesn't fit in the context.</tool_result>"
+    )
+  }
+
+  func testManyToolResultsStayWithinTheBudget() throws {
+    typealias Agent = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>
+    let tokenizer = DeepSeek4_1TextGenerator.safeTokenizer
+    let page = (1...500).map {
+      "line \($0): a paper laptop unfolds from an open book beside a folder and a printout"
+    }.joined(separator: "\n")
+    // A read, then 120 calls whose results are each a little longer than the note.
+    var calls = [
+      ToolCall(
+        id: 0,
+        request: .init(
+          function: "read", parameters: ["path": .init(string: true, value: "notes.txt")]))
+    ]
+    var responses: [Int32: ToolResponse] = [0: ToolResponse(text: page)]
+    for id in Int32(1)...120 {
+      calls.append(ToolCall(id: id, request: .init(function: "bash", parameters: [:])))
+      responses[id] = ToolResponse(
+        text: "commit \(id): 3 files changed, 41 insertions(+), 7 deletions(-), and the tests pass")
+    }
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    // The results of the calls from `first` on.
+    func results(from first: Int, tokenBudget: Int) -> [Int32] {
+      Agent.toolResultTokens(
+        for: Array(calls[first...]), responses: responses, tokenBudget: tokenBudget,
+        tokenizer: tokenizer,
+        environment: environment
+      ).tokens
+    }
+    // Room for a note per call and little more: every call keeps a block, and they all fit.
+    let tokens = results(from: 0, tokenBudget: 3_000)
+    XCTAssertLessThanOrEqual(tokens.count, 3_000)
+    let text = tokenizer.decode(tokens)
+    XCTAssertEqual(text.components(separatedBy: "<tool_result>").count, 122)
+    XCTAssertTrue(
+      text.contains(
+        "<tool_result>commit 1: 3 files changed, 41 insertions(+), 7 deletions(-), and the tests pass</tool_result>"
+      ))
+    XCTAssertTrue(
+      text.hasSuffix(
+        "<tool_result>The call ran, but its result doesn't fit in the context.</tool_result>"))
+    // With no room at all, the short results are notes, and take less than they did.
+    XCTAssertLessThan(
+      results(from: 1, tokenBudget: 0).count, results(from: 1, tokenBudget: .max).count)
   }
 }

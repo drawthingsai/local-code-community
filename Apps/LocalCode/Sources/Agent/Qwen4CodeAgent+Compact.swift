@@ -4,8 +4,10 @@ import Tokenizer
 
 extension Qwen4CodeAgent {
   // The model reads a million tokens. The agent keeps to the 256K the text generator's caches
-  // are sized for, so prefill and decoding remain acceptably fast.
+  // are sized for, so prefill and decoding remain acceptably fast. A turn that runs on, such as a
+  // tool call that writes a long file, stops short of it to leave the summary the reserve.
   static var maximumContextLength: Int { 256 * 1_024 }
+  static var maximumTokenLengthToStop: Int { maximumContextLength - minimumGenerationReserve }
   static var contextCheckpointCompactionTokenThreshold: Int { 208 * 1_024 }
   static var contextCheckpointCompactionHistoryTokenBudget: Int { 64 * 1_024 }
   static var minimumGenerationReserve: Int { 8_192 }
