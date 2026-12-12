@@ -301,6 +301,14 @@ final class ChatWorkflow: Workflow {
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
           configuration: .qwen3_5_27B, tieEmbedding: false,
           chunkedPrefillMaxLength: chunkedPrefillMaxLength)
+      case .qwen_4_35b_a3b:
+        guard let ngram = specification.engram else {
+          preconditionFailure("Qwen 4 requires an n-gram companion")
+        }
+        textGenerator = Qwen4TextGenerator(
+          filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
+          ngramFilePath: LLMZoo.filePathForModelDownloaded(ngram),
+          chunkedPrefillMaxLength: chunkedPrefillMaxLength)
       case .glm_5_3_flash:
         textGenerator = GLM5_3TextGenerator(
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
@@ -759,6 +767,8 @@ final class ChatWorkflow: Workflow {
     switch codeAgent {
     case let codeAgent as Qwen3_5CodeAgent:
       codeAgent.reasoningEffort = .init(reasoningEffort)
+    case let codeAgent as Qwen4CodeAgent:
+      codeAgent.reasoningEffort = .init(reasoningEffort)
     case let codeAgent as DeepSeek4CodeAgent<DeepSeek4TextGenerator>:
       codeAgent.reasoningEffort = .init(reasoningEffort)
     case let codeAgent as DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>:
@@ -918,7 +928,7 @@ final class ChatWorkflow: Workflow {
 
   static func modelImage(for file: String?) -> UIImage {
     switch file.flatMap({ LLMZoo.specificationForModel($0) })?.version {
-    case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
+    case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, .qwen_4_35b_a3b:
       return #imageLiteral(resourceName: "qwen-20")
     case .deepseek_4_1_flash, .deepseek_4_flash:
       return #imageLiteral(resourceName: "deepseek-20")
@@ -1158,6 +1168,11 @@ final class ChatWorkflow: Workflow {
     case .qwen_3_5_27b:
       return Qwen3_5TextGenerator(
         filePath: filePath, configuration: .qwen3_5_27B, tieEmbedding: false,
+        chunkedPrefillMaxLength: chunkedPrefillMaxLength)
+    case .qwen_4_35b_a3b:
+      guard let ngram = specification.engram else { return nil }
+      return Qwen4TextGenerator(
+        filePath: filePath, ngramFilePath: LLMZoo.filePathForModelDownloaded(ngram),
         chunkedPrefillMaxLength: chunkedPrefillMaxLength)
     case .glm_5_3_flash:
       return GLM5_3TextGenerator(
@@ -2045,6 +2060,11 @@ final class ChatWorkflow: Workflow {
         DeepSeek4ContextCache(
           projectPath: projectURL.path, checkpointStride: textGenerator.checkpointStride
         ).loadSuspension(threadId: threadId) != nil
+    case let textGenerator as Qwen4TextGenerator:
+      hasPersistedSuspension =
+        Qwen4ContextCache(
+          projectPath: projectURL.path, checkpointStride: textGenerator.checkpointStride
+        ).loadSuspension(threadId: threadId) != nil
     case let textGenerator as GLM5_3TextGenerator:
       hasPersistedSuspension =
         GLM5_3ContextCache(
@@ -2173,6 +2193,8 @@ final class ChatWorkflow: Workflow {
         safeTokenizer = GLM5_3TextGenerator.safeTokenizer
       case .inkling_2_small, .inkling_2_mini:
         safeTokenizer = Inkling2SmallTextGenerator.safeTokenizer
+      case .qwen_4_35b_a3b:
+        safeTokenizer = Qwen4TextGenerator.safeTokenizer
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, nil:
         safeTokenizer = Qwen3_5TextGenerator.safeTokenizer
       }
@@ -2273,6 +2295,9 @@ final class ChatWorkflow: Workflow {
       case .inkling_2_small, .inkling_2_mini:
         safeTokenizer = Inkling2SmallTextGenerator.safeTokenizer
         toolCallSpecialTokens = [:]
+      case .qwen_4_35b_a3b:
+        safeTokenizer = Qwen4TextGenerator.safeTokenizer
+        toolCallSpecialTokens = Qwen3_5ToolCallParser.toolCallSpecialTokens
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, nil:
         safeTokenizer = Qwen3_5TextGenerator.safeTokenizer
         toolCallSpecialTokens = Qwen3_5ToolCallParser.toolCallSpecialTokens

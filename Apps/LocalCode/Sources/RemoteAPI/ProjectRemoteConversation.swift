@@ -26,6 +26,8 @@ struct ProjectRemoteConversation {
       switch specification.version {
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
         parseLogTokens = Qwen3_5CodeAgent.parse
+      case .qwen_4_35b_a3b:
+        parseLogTokens = Qwen4CodeAgent.parse
       case .deepseek_4_flash:
         parseLogTokens = DeepSeek4CodeAgent<DeepSeek4TextGenerator>.parse
       case .deepseek_4_1_flash:

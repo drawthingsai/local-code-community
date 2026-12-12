@@ -136,6 +136,8 @@ struct LocalAgentCLI: ParsableCommand {
         vocabularySize = DeepSeek4_1ModelConfiguration.deepSeekV4_1Flash.vocabularySize
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
         vocabularySize = Qwen3_5ModelConfiguration.qwen3_5_27B.vocabularySize
+      case .qwen_4_35b_a3b:
+        vocabularySize = Qwen4ModelConfiguration.qwen4_35BA3B.vocabularySize
       }
       guard restored.prefixTokens.allSatisfy({ $0 >= 0 && Int($0) < vocabularySize }) else {
         throw ValidationError("The saved conversation contains invalid token IDs for this model.")
@@ -195,6 +197,28 @@ struct LocalAgentCLI: ParsableCommand {
         safeTokenizer: Qwen3_5TextGenerator.safeTokenizer,
         systemPromptTemplate: SystemPromptTemplate.load(
           projectURL: directories.project, model: templateModel, template: systemPromptForQwen3_5),
+        reasoningEffort: .init(reasoningEffort), skillCatalog: catalog,
+        projectContext: projectContext, environmentContext: environment, prefixTokens: prefixTokens,
+        prefixEmbedSpans: prefixEmbedSpans)
+    case .qwen_4_35b_a3b:
+      guard let ngram = specification.engram else {
+        throw ValidationError("Qwen 4 requires an n-gram companion.")
+      }
+      let ngramPath = URL(fileURLWithPath: checkpoint).deletingLastPathComponent()
+        .appendingPathComponent(ngram).path
+      guard FileManager.default.fileExists(atPath: ngramPath, isDirectory: &isDirectory),
+        !isDirectory.boolValue
+      else {
+        throw ValidationError("N-gram companion does not exist: \(ngramPath)")
+      }
+      let generator = Qwen4TextGenerator(
+        filePath: checkpoint, ngramFilePath: ngramPath, chunkedPrefillMaxLength: chunkLength)
+      agent = Qwen4CodeAgent(
+        textGenerator: generator, graph: graph, streamContext: stream,
+        unsafeTokenizer: Qwen4TextGenerator.unsafeTokenizer,
+        safeTokenizer: Qwen4TextGenerator.safeTokenizer,
+        systemPromptTemplate: SystemPromptTemplate.load(
+          projectURL: directories.project, model: templateModel, template: systemPromptForQwen4),
         reasoningEffort: .init(reasoningEffort), skillCatalog: catalog,
         projectContext: projectContext, environmentContext: environment, prefixTokens: prefixTokens,
         prefixEmbedSpans: prefixEmbedSpans)
@@ -477,6 +501,7 @@ private final class LocalAgentTrace {
       }
       let restoredTokenLength =
         (agent as? GLM5_3CodeAgent)?.restoredTokenLength
+        ?? (agent as? Qwen4CodeAgent)?.restoredTokenLength
         ?? (agent as? Inkling2CodeAgent<Inkling2SmallTextGenerator>)?.restoredTokenLength
         ?? (agent as? Inkling2CodeAgent<Inkling2MiniTextGenerator>)?.restoredTokenLength ?? 0
       if restoredTokenLength > reportedRestoredTokenLength {

@@ -149,6 +149,8 @@ struct SpeedometerCLI: ParsableCommand {
         model: specification.file, contextLengths: contextLengths, graph: graph,
         streamContext: stream, storePath: storePath, libraryURL: libraryURL,
         thinkingBudget: thinkingBudget, deterministic: deterministic)
+    case .qwen_4_35b_a3b:
+      throw ValidationError("Model Speed is not available for Qwen 4 yet.")
     case .glm_5_3_flash:
       speedometer = GLM5_3Speedometer(
         // Without the drafter beside the checkpoint, decoding runs without DFlash2.

@@ -2129,6 +2129,8 @@ extension SettingsWorkflow: ProjectControllerDelegate {
       safeTokenizer = DeepSeek4_1TextGenerator.safeTokenizer
     case .glm_5_3_flash:
       safeTokenizer = GLM5_3TextGenerator.safeTokenizer
+    case .qwen_4_35b_a3b:
+      safeTokenizer = Qwen4TextGenerator.safeTokenizer
     case .inkling_2_small, .inkling_2_mini:
       safeTokenizer = Inkling2SmallTextGenerator.safeTokenizer
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, nil:
@@ -2251,6 +2253,8 @@ extension SettingsWorkflow: ProjectControllerDelegate {
         switch version {
         case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
           unsafeTokenizer = Qwen3_5TextGenerator.unsafeTokenizer
+        case .qwen_4_35b_a3b:
+          unsafeTokenizer = Qwen4TextGenerator.unsafeTokenizer
         case .deepseek_4_flash:
           unsafeTokenizer = DeepSeek4TextGenerator.unsafeTokenizer
         case .deepseek_4_1_flash:

@@ -158,6 +158,8 @@ enum RemoteConversationCodec {
     switch specification.version {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       return Qwen3_5TextGenerator.safeTokenizer.decode(tokens)
+    case .qwen_4_35b_a3b:
+      return Qwen4TextGenerator.safeTokenizer.decode(tokens)
     case .deepseek_4_flash:
       return DeepSeek4TextGenerator.safeTokenizer.decode(tokens)
     case .deepseek_4_1_flash:
@@ -175,6 +177,9 @@ enum RemoteConversationCodec {
     switch specification.version {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       decoded = Qwen3_5TextGenerator.safeTokenizer.decode(
+        tokens, specialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens)
+    case .qwen_4_35b_a3b:
+      decoded = Qwen4TextGenerator.safeTokenizer.decode(
         tokens, specialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens)
     case .deepseek_4_flash:
       decoded = DeepSeek4TextGenerator.safeTokenizer.decode(

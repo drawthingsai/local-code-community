@@ -17,6 +17,8 @@ extension ChatWorkflow {
     switch targetVersion {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       targetSafeTokenizer = Qwen3_5TextGenerator.safeTokenizer
+    case .qwen_4_35b_a3b:
+      targetSafeTokenizer = Qwen4TextGenerator.safeTokenizer
     case .deepseek_4_flash:
       targetSafeTokenizer = DeepSeek4TextGenerator.safeTokenizer
     case .deepseek_4_1_flash:
@@ -86,14 +88,17 @@ extension ChatWorkflow {
       switch targetVersion {
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
         return history
-      case .deepseek_4_flash, .deepseek_4_1_flash, .glm_5_3_flash, .inkling_2_small,
-        .inkling_2_mini:
+      case .qwen_4_35b_a3b, .deepseek_4_flash, .deepseek_4_1_flash, .glm_5_3_flash,
+        .inkling_2_small, .inkling_2_mini:
         break
       }
+    case .qwen_4_35b_a3b:
+      // Qwen 4 shares Qwen 3.5's vocabulary, but not its tokenizer or its chat format.
+      if targetVersion == .qwen_4_35b_a3b { return history }
     case .deepseek_4_flash, .deepseek_4_1_flash:
       switch targetVersion {
-      case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, .glm_5_3_flash, .inkling_2_small,
-        .inkling_2_mini:
+      case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, .qwen_4_35b_a3b, .glm_5_3_flash,
+        .inkling_2_small, .inkling_2_mini:
         break
       case .deepseek_4_flash, .deepseek_4_1_flash:
         return history
@@ -108,6 +113,8 @@ extension ChatWorkflow {
     switch sourceVersion {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       sourceSafeTokenizer = Qwen3_5TextGenerator.safeTokenizer
+    case .qwen_4_35b_a3b:
+      sourceSafeTokenizer = Qwen4TextGenerator.safeTokenizer
     case .deepseek_4_flash:
       sourceSafeTokenizer = DeepSeek4TextGenerator.safeTokenizer
     case .deepseek_4_1_flash:
@@ -156,6 +163,8 @@ extension ChatWorkflow {
     switch sourceVersion {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       sourceSafeTokenizer = Qwen3_5TextGenerator.safeTokenizer
+    case .qwen_4_35b_a3b:
+      sourceSafeTokenizer = Qwen4TextGenerator.safeTokenizer
     case .deepseek_4_flash:
       sourceSafeTokenizer = DeepSeek4TextGenerator.safeTokenizer
     case .deepseek_4_1_flash:
@@ -179,7 +188,7 @@ extension ChatWorkflow {
           case .assistant:
             let text: String
             switch sourceVersion {
-            case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
+            case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, .qwen_4_35b_a3b:
               text = sourceSafeTokenizer.decode(
                 node.tokens, specialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens)
             case .glm_5_3_flash:
@@ -258,6 +267,23 @@ extension ChatWorkflow {
       codeAgent = Qwen3_5CodeAgent(
         textGenerator: textGenerator, graph: graph, streamContext: streamContext,
         unsafeTokenizer: Qwen3_5TextGenerator.unsafeTokenizer,
+        safeTokenizer: textGenerator.safeTokenizer,
+        systemPromptTemplate: systemPromptTemplate,
+        reasoningEffort: .init(reasoningEffort),
+        skillCatalog: skillCatalog,
+        projectContext: projectContext,
+        environmentContext: environmentContext,
+        memoryContext: systemSeenMemoryContext,
+        prefixTokens: prefixTokens, prefixEmbedSpans: prefixEmbedSpans,
+        bashToolContext: bashToolContext,
+        shouldInjectSystemSeenMemoryContext: shouldInjectSystemSeenMemoryContext)
+    case let textGenerator as Qwen4TextGenerator:
+      let systemPromptTemplate = SystemPromptTemplate.load(
+        projectURL: projectURL, model: systemPromptModel,
+        template: systemPromptForQwen4)
+      codeAgent = Qwen4CodeAgent(
+        textGenerator: textGenerator, graph: graph, streamContext: streamContext,
+        unsafeTokenizer: Qwen4TextGenerator.unsafeTokenizer,
         safeTokenizer: textGenerator.safeTokenizer,
         systemPromptTemplate: systemPromptTemplate,
         reasoningEffort: .init(reasoningEffort),
@@ -371,6 +397,8 @@ extension ChatWorkflow {
     switch version {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       return Qwen3_5CodeAgent.parse(tokens)
+    case .qwen_4_35b_a3b:
+      return Qwen4CodeAgent.parse(tokens)
     case .deepseek_4_flash:
       return DeepSeek4CodeAgent<DeepSeek4TextGenerator>.parse(tokens)
     case .deepseek_4_1_flash:
@@ -390,6 +418,8 @@ extension ChatWorkflow {
     switch version {
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
       return Qwen3_5CodeAgent.parse(transcript)
+    case .qwen_4_35b_a3b:
+      return Qwen4CodeAgent.parse(transcript)
     case .deepseek_4_flash:
       return DeepSeek4CodeAgent<DeepSeek4TextGenerator>.parse(transcript)
     case .deepseek_4_1_flash:
