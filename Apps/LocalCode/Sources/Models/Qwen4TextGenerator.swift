@@ -14,6 +14,9 @@ public struct Qwen4TextGenerator: TextGenerator {
   // DeltaNet states.
   public static let estimatedKVCacheSize: UInt64 = 6 * 1_024 * 1_024 * 1_024
   static let maximumContextLength = 256 * 1_024
+  private static var ngramMapping: TensorFileMapping {
+    return ProcessInfo.processInfo.physicalMemory > 72 * 1_024 * 1_024 * 1_024 ? .mapped : .onDemand
+  }
 
   static let endOfTextToken: Int32 = 248_044
   static let messageStartToken: Int32 = 248_045
@@ -138,7 +141,6 @@ public struct Qwen4TextGenerator: TextGenerator {
     // finish; subsequent decoding can immediately reload.
     var lock = os_unfair_lock()
     var isLoaded = false
-    /// The n-gram table, which stays in its file: a lookup reads the rows it needs.
     var ngramTable: Tensor<UInt8>?
     private var cachedModel: ModelBuilder<(cached: Int, count: Int)>?
 
@@ -227,11 +229,14 @@ public struct Qwen4TextGenerator: TextGenerator {
     recentInteractionStatistics.last ?? Statistics()
   }
 
-  /// Every weight of the store loads; the n-gram table stays in its file.
+  /// Budget for the whole n-gram table only when Metal maps it into one buffer.
   public var residentWeightsSize: UInt64 {
-    let fileSize =
-      (try? URL(fileURLWithPath: filePath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-    return UInt64(fileSize)
+    let paths = Self.ngramMapping == .mapped ? filePaths : [filePath]
+    return paths.reduce(0) { size, path in
+      let fileSize =
+        (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+      return size + UInt64(fileSize)
+    }
   }
 
   /// Drops only shared model weights, waiting for an active decode to return.
@@ -347,7 +352,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     if storage.ngramTable == nil {
       storage.ngramTable = Tensor<UInt8>(
         .GPU(0), format: .NHWC, shape: [table.rows, configuration.ngramRowBytes],
-        filePath: ngramFilePath, mode: .onDemand)
+        filePath: ngramFilePath, mode: Self.ngramMapping)
     }
     guard let ngramTable = storage.ngramTable else { return [] }
     // The hash's multipliers, each head's table size and first row, and the table.
