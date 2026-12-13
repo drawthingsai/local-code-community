@@ -68,7 +68,15 @@ Both agents accept `--message` or `--prompt-file` (exactly one); `--prompt-file 
 reads stdin. `--workspace` sets `HOME` (`~`) and ancestor skill discovery and must
 contain the project. Without it, the project is also the workspace. Both paths
 use the app's file tools, OSH/Python/Node/npm, Lean/Z3, project-memory editing,
-date/time, and web tools. Automatic memory injection is disabled for CLI turns.
+date/time, and web tools.
+
+Both `local-agent` and `remote-agent` support `--memory` to include project memory
+in the prompt and `--memory-review` to run a separate review after a successful
+turn. Both flags default to off. A review can update project memory even when
+the ordinary turn omitted `--memory`. With `--result-json run.json`, resume from
+`run.json` and inspect the review in `run.review.json`. Remote review sends
+the conversation again and may incur additional provider charges.
+
 `--web-search-provider disabled` disables search. `--web-search-provider kagi`
 requires `KAGI_API_KEY`; `--web-search-provider brave` requires `BRAVE_API_KEY`.
 Either can use the variable named by `--web-search-api-key-environment` instead.

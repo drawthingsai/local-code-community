@@ -187,7 +187,9 @@ public final class RemoteAgent {
   private let contextQueue = DispatchQueue(
     label: "com.liuliu.local-code.remote-agent.context", qos: .utility)
   private let provider: RemoteChatProviding
-  private let systemPrompt: String
+  private var storedSystemPrompt: String
+  private let systemPromptAfterCompaction: (() -> String)?
+  private let allowsCompaction: Bool
   private let tools: [RemoteFunctionTool]
   private let configuration: RemoteAgentConfiguration
   private let stateDidChange: () -> Void
@@ -202,12 +204,15 @@ public final class RemoteAgent {
     provider: RemoteChatProviding, systemPrompt: String, tools: [RemoteFunctionTool],
     configuration: RemoteAgentConfiguration = RemoteAgentConfiguration(),
     state: RemoteAgentState = RemoteAgentState(),
+    allowsCompaction: Bool = true, systemPromptAfterCompaction: (() -> String)? = nil,
     stateDidChange: @escaping () -> Void = {},
     timeProvider: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     toolExecutor: @escaping ToolExecutor
   ) {
     self.provider = provider
-    self.systemPrompt = systemPrompt
+    storedSystemPrompt = systemPrompt
+    self.allowsCompaction = allowsCompaction
+    self.systemPromptAfterCompaction = systemPromptAfterCompaction
     self.tools = tools
     self.configuration = configuration
     self.stateDidChange = stateDidChange
@@ -215,6 +220,12 @@ public final class RemoteAgent {
     self.toolExecutor = toolExecutor
     storedState = RemoteContext.normalized(
       state, configuredContextWindowTokens: configuration.contextWindowTokens)
+  }
+
+  public var systemPrompt: String {
+    lock.lock()
+    defer { lock.unlock() }
+    return storedSystemPrompt
   }
 
   public var isRunning: Bool {
@@ -248,6 +259,7 @@ public final class RemoteAgent {
       }
     }
     state = storedState
+    let systemPrompt = storedSystemPrompt
     currentRound = activeGeneration?.round
     revision = statusRevision
     lock.unlock()
@@ -352,6 +364,7 @@ public final class RemoteAgent {
       return
     }
     state = storedState
+    let systemPrompt = storedSystemPrompt
     planningState = self.planningState(for: generation)
     revision = statusRevision
     forceCompaction = generation.forceCompaction
@@ -367,9 +380,12 @@ public final class RemoteAgent {
     let prepared = RemoteContext.preparedContext(
       state: planningState, systemPrompt: systemPrompt, tools: tools,
       configuration: configuration)
-    let compactionRequest = RemoteContext.compactionRequest(
-      state: planningState, preparedContext: prepared, systemPrompt: systemPrompt, tools: tools,
-      configuration: configuration, force: forceCompaction, maximumBytes: exceededRequestBytes)
+    let compactionRequest =
+      allowsCompaction
+      ? RemoteContext.compactionRequest(
+        state: planningState, preparedContext: prepared, systemPrompt: systemPrompt, tools: tools,
+        configuration: configuration, force: forceCompaction, maximumBytes: exceededRequestBytes)
+      : nil
     let compactionToStart =
       !bypassCompaction
         && compactionsForNextRequest < configuration.maximumCompactionsPerRequest
@@ -570,10 +586,22 @@ public final class RemoteAgent {
           generation: generation, compactionRequest: request)
       } else if let updated = RemoteContext.state(
         byApplying: completion.text, request: request, to: planningState(for: generation),
-        systemPrompt: systemPrompt,
+        systemPrompt: storedSystemPrompt,
         tools: tools, configuration: configuration,
         acceptsFewerImageBytes: generation.exceededRequestBytes != nil)
       {
+        // Only an accepted semantic checkpoint changes the frozen prompt. A host refresh can
+        // involve file I/O. Allow Stop to win before adopting either half of the checkpoint.
+        if let systemPromptAfterCompaction {
+          lock.unlock()
+          let refreshed = systemPromptAfterCompaction()
+          lock.lock()
+          guard activeGeneration === generation else {
+            lock.unlock()
+            return
+          }
+          storedSystemPrompt = refreshed
+        }
         storedState.transcript = updated.transcript
         generation.requestRetryCount = 0
         generation.bypassCompaction = false
@@ -1002,6 +1030,11 @@ public final class RemoteAgent {
     from error: RemoteChatError, estimatedTokens: Int, generation: Generation,
     compactionRequest: RemoteCompactionRequest? = nil
   ) -> RecoveryAction {
+    // Side requests can retry unchanged. A stream error can also report a context limit.
+    let retryable = error.isRetryableRequestFailure
+    guard allowsCompaction || (retryable && !error.indicatesContextLimit) else {
+      return .finish(error)
+    }
     let duringCompaction = compactionRequest != nil
     // The client's own byte limit, met before sending. Images are nearly all of a request that
     // large, and their bytes say nothing about tokens, so the context window is not involved.
@@ -1067,9 +1100,7 @@ public final class RemoteAgent {
         ? max(0, generation.compactionsForNextRequest - 1) : 0
       return .retry
     }
-    if error.isRetryableRequestFailure,
-      generation.requestRetryCount < configuration.maximumRequestRetries
-    {
+    if retryable, generation.requestRetryCount < configuration.maximumRequestRetries {
       generation.requestRetryCount += 1
       if let compactionRequest {
         // Starting the compaction cleared this; the retry needs the same one.

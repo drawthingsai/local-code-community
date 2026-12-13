@@ -35,6 +35,13 @@ struct RemoteAgentCLI: AsyncParsableCommand {
 
   @OptionGroup var options: AgentCLIOptions
 
+  @Flag(help: "Inject the project's memory into the turn.")
+  var memory = false
+
+  @Flag(
+    help: "Run a separate memory review after the turn. This uses additional provider requests.")
+  var memoryReview = false
+
   @Option(help: "Reasoning effort: low, medium, high, or max.")
   var reasoningEffort: RemoteReasoningEffort = .high
 
@@ -166,37 +173,47 @@ struct RemoteAgentCLI: AsyncParsableCommand {
       projectPath: projectURL.path, workspacePath: directories.workspace.path,
       webSearchProvider: configuredWebSearchProvider,
       supportsImageInput: underlyingProvider.supportsImageInput)
+    let promptContext = RemoteSystemPromptContext(
+      skillCatalog: catalog, projectContext: ProjectContext.load(projectURL: projectURL),
+      environmentContext: context)
+    let renderPrompt = { [memory] in
+      promptContext.render(
+        template, memoryContext: memory ? .load(projectPath: projectURL.path) : .empty)
+    }
     let agent = RemoteAgent(
-      provider: measuredProvider,
-      systemPrompt: remoteSystemPrompt(
-        template: template, skillCatalog: catalog,
-        projectContext: ProjectContext.load(projectURL: projectURL), environmentContext: context),
+      provider: measuredProvider, systemPrompt: renderPrompt(),
       tools: bridge.tools, configuration: configuration,
-      state: restored?.state.agentState ?? RemoteAgentState()
+      state: restored?.state.agentState ?? RemoteAgentState(),
+      systemPromptAfterCompaction: renderPrompt
     ) { call, progress, completion in
       bridge.execute(
         call, bashUserInteraction: bashUserInteraction, progress: progress, completion: completion)
     }
 
-    let startedAt = Date()
-    let interrupt = AgentCLIInterrupt { agent.cancel() }
-    let tracer = options.trace ? RemoteAgentTrace() : nil
-    let result = await withCheckedContinuation {
-      (
-        continuation: CheckedContinuation<
-          Result<RemoteAgentCompletion, RemoteChatError>, Never
-        >
-      ) in
-      agent.send(
-        catalog.prompt(for: userMessage), images: images,
-        progress: { progress in
-          tracer?.consume(progress)
-          if interrupt.signalNumber != nil { agent.cancel() }
-        },
-        completion: { continuation.resume(returning: $0) })
+    let trace = options.trace
+    // Keep signals covered while saving the turn and handing off to the review.
+    let interrupt = AgentCLIInterrupt()
+    func send(
+      _ prompt: String, images: [RemoteImage], to agent: RemoteAgent, cancel: @escaping () -> Void
+    ) async -> Result<RemoteAgentCompletion, RemoteChatError> {
+      interrupt.setHandler(cancel)
+      guard interrupt.signalNumber == nil else { return .failure(.cancelled) }
+      let tracer = trace ? RemoteAgentTrace() : nil
+      let result = await withCheckedContinuation {
+        (continuation: CheckedContinuation<Result<RemoteAgentCompletion, RemoteChatError>, Never>)
+        in
+        agent.send(
+          prompt, images: images, progress: { tracer?.consume($0) },
+          completion: { continuation.resume(returning: $0) })
+        // Recheck in case the signal arrived before send made the generation active.
+        if interrupt.signalNumber != nil { cancel() }
+      }
+      tracer?.finish()
+      return result
     }
-    tracer?.finish()
-
+    let startedAt = Date()
+    let result = await send(
+      catalog.prompt(for: userMessage), images: images, to: agent, cancel: agent.cancel)
     let finalText: String
     let runError: RemoteChatError?
     switch result {
@@ -222,6 +239,35 @@ struct RemoteAgentCLI: AsyncParsableCommand {
       throw runError
     }
     print(finalText)
+    guard memoryReview else { return }
+    FileHandle.standardError.write(Data("\n[memory review]\n".utf8))
+    let reviewProvider = MeasuredRemoteProvider(
+      try endpoint.makeChatProvider(
+        authorization: authorization, maximumOutputTokens: configuration.reservedOutputTokens,
+        reasoningEffort: reasoningEffort, sessionConfiguration: sessionConfiguration))
+    let review = RemoteMemoryReview(
+      provider: reviewProvider,
+      systemPrompt: memory
+        ? agent.systemPrompt
+        : promptContext.render(template, memoryContext: .load(projectPath: projectURL.path)),
+      configuration: configuration, state: state, bridge: bridge)
+    let reviewResult = await send(
+      ProjectMemory.reviewPrompt, images: [], to: review.agent, cancel: review.cancel)
+    if let signal = interrupt.signalNumber { throw ExitCode(128 + signal) }
+    let report = try reviewResult.get()
+    if let resultJSON = options.resultJSON {
+      var reviewOptions = options
+      reviewOptions.resultJSON =
+        (resultJSON.hasSuffix(".json") ? String(resultJSON.dropLast(5)) : resultJSON)
+        + ".review.json"
+      let suffix = review.agent.state.transcript.dropFirst(state.transcript.count)
+      try reviewOptions.writeResult(
+        RemoteAgentReviewOutput(
+          finalText: report.text, toolCalls: suffix.flatMap(\.toolCalls),
+          toolResults: suffix.flatMap(\.toolResults), requests: reviewProvider.records))
+    }
+    if let signal = interrupt.signalNumber { throw ExitCode(128 + signal) }
+    print("\n[memory review]\n" + report.text)
   }
 
   func authorization(
@@ -287,6 +333,13 @@ struct RemoteAgentCLI: AsyncParsableCommand {
     }
   }
 
+}
+
+private struct RemoteAgentReviewOutput: Encodable {
+  var finalText: String
+  var toolCalls: [RemoteToolCall]
+  var toolResults: [RemoteToolResult]
+  var requests: [MeasuredRemoteProvider.Record]
 }
 
 private struct RemoteAgentRunOutput: Encodable {

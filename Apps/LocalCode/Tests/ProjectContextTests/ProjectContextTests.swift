@@ -172,17 +172,15 @@ struct ProjectContextTests {
   @Test func remoteMemoryCanBeDisabledAndSavedTextStaysLiteral() {
     let memory = MemoryContext(user: "Use {{CURRENT_DATE}} literally.", memory: "Saved note.")
     let project = ProjectContext(content: "Document {{MEMORY_CONTEXT}} as literal syntax.")
-    let context = RemoteSystemPromptContext(projectContext: project, memoryContext: memory)
-    let prompt = context.render(remoteSystemPromptTemplate)
+    let context = RemoteSystemPromptContext(projectContext: project)
+    let prompt = context.render(remoteSystemPromptTemplate, memoryContext: memory)
 
     #expect(prompt.contains("Document {{MEMORY_CONTEXT}} as literal syntax."))
     #expect(prompt.contains("Use {{CURRENT_DATE}} literally."))
     #expect(prompt.components(separatedBy: "## Memory\n").count == 2)
 
-    let disabled = RemoteSystemPromptContext(projectContext: project, memoryContext: .empty)
-    #expect(context != disabled)
-    #expect(!disabled.render(remoteSystemPromptTemplate).contains("## Memory\n"))
-    #expect(!disabled.render(remoteSystemPromptTemplate).contains("Saved note."))
+    #expect(!context.render(remoteSystemPromptTemplate).contains("## Memory\n"))
+    #expect(!context.render(remoteSystemPromptTemplate).contains("Saved note."))
   }
 
 }

@@ -762,6 +762,198 @@ final class CLIParityTests: XCTestCase {
     }
   }
 
+  func testRemoteReviewUsesMemorySettingAndTenTurnInterval() {
+    XCTAssertFalse(RemoteMemoryReview.isDue(memoryEnabled: true, turns: 9))
+    XCTAssertTrue(RemoteMemoryReview.isDue(memoryEnabled: true, turns: 10))
+    XCTAssertTrue(RemoteMemoryReview.isDue(memoryEnabled: true, turns: 11))
+    XCTAssertFalse(RemoteMemoryReview.isDue(memoryEnabled: false, turns: 11))
+  }
+
+  func testRemoteMemoryRejectsNullAndDisabledWrites() async throws {
+    for enabled in [true, false] {
+      let bridge = RemoteToolsBridge(
+        projectPath: directory.path, workspacePath: directory.path, webSearchProvider: .disabled,
+        isMemoryEnabled: enabled)
+      XCTAssertEqual(bridge.tools.contains { $0.name == "memory" }, enabled)
+      let arguments =
+        enabled
+        ? #"{"target":"memory","action":"append","text":"No save","detail":null}"#
+        : #"{"target":"memory","action":"append","text":"No save"}"#
+      let result: RemoteToolExecutionResult = await withCheckedContinuation { continuation in
+        _ = bridge.execute(
+          RemoteToolCall(id: "a", name: "memory", arguments: arguments),
+          bashUserInteraction: .init(), progress: { _ in }
+        ) { continuation.resume(returning: $0) }
+      }
+      XCTAssertTrue(result.isError)
+      if enabled { XCTAssertTrue(result.content.hasPrefix("Error:")) }
+      XCTAssertFalse(
+        FileManager.default.fileExists(
+          atPath: directory.appendingPathComponent(".localc/MEMORY.md").path))
+    }
+  }
+
+  func testStoppingRemoteReviewBeforeDispatchPreventsWrites() throws {
+    let bridge = RemoteToolsBridge(
+      projectPath: directory.path, workspacePath: directory.path, webSearchProvider: .disabled)
+    let gate = RemoteMemoryReview.Gate()
+    let call = RemoteToolCall(
+      id: "late", name: "memory",
+      arguments: #"{"target":"user","action":"append","text":"Should not be saved"}"#)
+    _ = bridge.execute(
+      call, bashUserInteraction: .init(), reviewGate: gate,
+      progress: { _ in gate.close() }, completion: { _ in XCTFail("Review stopped") })
+    XCTAssertFalse(
+      FileManager.default.fileExists(
+        atPath: directory.appendingPathComponent(".localc/USER.md").path))
+  }
+
+  func testRemoteMemoryFreezesPromptAndSavesReviewOutsideResume() async throws {
+    defer { CLIURLProtocol.handler = nil }
+    let root = directory.appendingPathComponent(".localc")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let memory = root.appendingPathComponent("MEMORY.md")
+    try "Original marker".write(to: memory, atomically: true, encoding: .utf8)
+    let topic = root.appendingPathComponent("memory/staging.md")
+    try FileManager.default.createDirectory(
+      at: topic.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("before".utf8).write(to: topic)
+    let ordinary = directory.appendingPathComponent("ordinary.txt")
+    try Data("before".utf8).write(to: ordinary)
+    var requests = 0
+    var ordinaryTools: NSArray?
+    var ordinarySystem: String?
+    CLIURLProtocol.handler = { request in
+      requests += 1
+      let stream = try XCTUnwrap(request.httpBodyStream)
+      stream.open()
+      defer { stream.close() }
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: stream) as? [String: Any])
+      let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+      let system = try XCTUnwrap(messages.first?["content"] as? String)
+      let tools = try XCTUnwrap(body["tools"] as? [[String: Any]])
+      if requests == 1 {
+        ordinaryTools = tools as NSArray
+        ordinarySystem = system
+        XCTAssertTrue(
+          tools.contains { ($0["function"] as? [String: Any])?["name"] as? String == "write" })
+      }
+      if requests <= 4 {
+        XCTAssertEqual(tools as NSArray, ordinaryTools)
+        XCTAssertEqual(system, ordinarySystem)
+        XCTAssertTrue(system.contains("Original marker"))
+        XCTAssertFalse(system.contains("Updated marker"))
+      }
+      if requests == 3 || requests == 4 {
+        XCTAssertTrue(messages.contains { $0["content"] as? String == "Ordinary answer" })
+        XCTAssertTrue(messages.contains { $0["content"] as? String == ProjectMemory.reviewPrompt })
+      } else {
+        XCTAssertFalse(messages.contains { $0["content"] as? String == ProjectMemory.reviewPrompt })
+      }
+      var delta: [String: Any]
+      switch requests {
+      case 1:
+        try "Updated marker".write(to: memory, atomically: true, encoding: .utf8)
+        delta = [
+          "tool_calls": [
+            [
+              "index": 0, "id": "read-memory", "type": "function",
+              "function": ["name": "memory", "arguments": #"{"target":"memory"}"#],
+            ]
+          ]
+        ]
+      case 2:
+        XCTAssertTrue((messages.last?["content"] as? String)?.contains("Updated marker") == true)
+        delta = ["content": "Ordinary answer"]
+      case 3:
+        delta = [
+          "tool_calls": [
+            [
+              "index": 0, "id": "add-memory", "type": "function",
+              "function": [
+                "name": "memory",
+                "arguments": #"{"target":"memory","action":"append","text":"Review marker"}"#,
+              ],
+            ],
+            [
+              "index": 1, "id": "edit-topic", "type": "function",
+              "function": [
+                "name": "edit",
+                "arguments": #"{"path":".localc/memory/staging.md","old":"before","new":"after"}"#,
+              ],
+            ],
+            [
+              "index": 2, "id": "edit-outside", "type": "function",
+              "function": [
+                "name": "edit",
+                "arguments": #"{"path":"ordinary.txt","old":"before","new":"after"}"#,
+              ],
+            ],
+            [
+              "index": 3, "id": "forbidden", "type": "function",
+              "function": [
+                "name": "write",
+                "arguments": #"{"path":"forbidden.txt","content":"x"}"#,
+              ],
+            ],
+          ]
+        ]
+      case 4:
+        XCTAssertEqual(
+          messages.suffix(4).compactMap { $0["tool_call_id"] as? String },
+          ["add-memory", "edit-topic", "edit-outside", "forbidden"])
+        XCTAssertTrue((messages.last?["content"] as? String)?.contains("unavailable_tool") == true)
+        delta = ["content": "Review done"]
+      default:
+        XCTAssertTrue(system.contains("Review marker") && system.contains("Updated marker"))
+        XCTAssertFalse(messages.contains { $0["content"] as? String == "Review done" })
+        delta = ["content": "Resumed"]
+      }
+      let response = [
+        "choices": [
+          [
+            "index": 0, "delta": delta,
+            "finish_reason": delta["tool_calls"] == nil ? "stop" : "tool_calls",
+          ]
+        ]
+      ]
+      return "data: "
+        + String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+        + "\n\ndata: [DONE]\n\n"
+    }
+    let record = directory.appendingPathComponent("run.json")
+    var command = try RemoteAgentCLI.parse([
+      "--provider", "openai-compatible", "--base-url", "https://cli-parity.invalid/v1",
+      "--model", "test-model", "--no-auth", "--memory", "--memory-review",
+      "--context-window-tokens", "32768", "--maximum-output-tokens", "1024",
+      "--project", directory.path, "--message", "Check memory", "--result-json", record.path,
+    ])
+    let session = URLSessionConfiguration.ephemeral
+    session.protocolClasses = [CLIURLProtocol.self]
+    try await command.run(sessionConfiguration: session)
+    XCTAssertEqual(requests, 4)
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent("forbidden.txt").path)
+    )
+    let report = try Data(contentsOf: directory.appendingPathComponent("run.review.json"))
+    let review = try XCTUnwrap(JSONSerialization.jsonObject(with: report) as? [String: Any])
+    XCTAssertEqual(review["finalText"] as? String, "Review done")
+    XCTAssertEqual((review["toolCalls"] as? [Any])?.count, 4)
+    let results = try XCTUnwrap(review["toolResults"] as? [[String: Any]])
+    XCTAssertEqual(results.compactMap { $0["isError"] as? Bool }, [false, false, true, true])
+    XCTAssertEqual(try Data(contentsOf: topic), Data("after".utf8))
+    XCTAssertEqual(try Data(contentsOf: ordinary), Data("before".utf8))
+    let restored = try JSONDecoder().decode(
+      RemoteAgentResumeRecord.self, from: Data(contentsOf: record))
+    XCTAssertEqual(restored.state.transcript.last?.text, "Ordinary answer")
+    XCTAssertEqual(restored.state.transcript.filter { $0.role == .user }.count, 1)
+    command.options.resume = record.path
+    command.options.message = "Resume conversation"
+    command.memoryReview = false
+    try await command.run(sessionConfiguration: session)
+    XCTAssertEqual(requests, 5)
+  }
+
   func testRemoteCommandExecutesToolsAndResumesItsSavedConversation() async throws {
     let environmentName = "LOCAL_CODE_CLI_TEST_KEY"
     let previousKey = ProcessInfo.processInfo.environment[environmentName]
@@ -1522,6 +1714,39 @@ final class CLIParityTests: XCTestCase {
     let original = AgentCLIOptions.fileURL("stable.json")
     XCTAssertTrue(FileManager.default.changeCurrentDirectoryPath(directory.path))
     XCTAssertEqual(AgentCLIOptions.fileURL("stable.json"), original)
+  }
+
+  func testRemoteReviewCancellationKeepsSuccessfulTurn() async throws {
+    defer { CLIURLProtocol.handler = nil }
+    let session = URLSessionConfiguration.ephemeral
+    session.protocolClasses = [CLIURLProtocol.self]
+    var requests = 0
+    CLIURLProtocol.handler = { _ in
+      requests += 1
+      if requests == 1 {
+        return
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Saved answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      }
+      XCTAssertEqual(kill(getpid(), SIGINT), 0)
+      return nil
+    }
+    let record = directory.appendingPathComponent("turn.json")
+    var command = try RemoteAgentCLI.parse([
+      "--provider", "openai-compatible", "--base-url", "https://cli-parity.invalid/v1",
+      "--model", "fixture", "--no-auth", "--memory-review",
+      "--context-window-tokens", "32768", "--maximum-output-tokens", "1024",
+      "--project", directory.path, "--message", "fixture", "--result-json", record.path,
+    ])
+    do {
+      try await command.run(sessionConfiguration: session)
+      XCTFail("Cancelled review should return its signal status")
+    } catch {
+      XCTAssertEqual((error as? ExitCode)?.rawValue, 128 + SIGINT)
+    }
+    XCTAssertEqual(requests, 2)
+    let restored = try JSONDecoder().decode(
+      RemoteAgentResumeRecord.self, from: Data(contentsOf: record))
+    XCTAssertEqual(restored.state.transcript.compactMap(\.text), ["fixture", "Saved answer"])
   }
 
   func testRemoteCancellationSavesSnapshotAndReturnsSignalStatus() async throws {

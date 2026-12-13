@@ -290,13 +290,16 @@ final class RemoteAgentTests: XCTestCase {
       XCTAssertTrue(
         request.messages.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
       XCTAssertFalse(request.messages.contains { $0.text == oldText })
+      XCTAssertEqual(request.messages.first?.text, "New memory")
       return .success(RemoteCompletion(text: "Current answer", toolCalls: []))
     }
     let configuration = RemoteAgentConfiguration(
       contextWindowTokens: 16_384, reservedOutputTokens: 512,
       compactionThreshold: 0.35, compactionTarget: 0.20)
     let agent = makeAgent(
-      provider: provider, configuration: configuration, state: initialState)
+      provider: provider, configuration: configuration, state: initialState,
+      systemPromptAfterCompaction: { "New memory" })
+    XCTAssertEqual(agent.systemPrompt, "System")
     var result: Result<RemoteAgentCompletion, RemoteChatError>?
     let completion = expectation(description: "compacted completion")
     agent.send("Current request", progress: { _ in }) {
@@ -306,6 +309,7 @@ final class RemoteAgentTests: XCTestCase {
     wait(for: [completion], timeout: 1)
 
     XCTAssertEqual(try result?.get().text, "Current answer")
+    XCTAssertEqual(agent.systemPrompt, "New memory")
     XCTAssertGreaterThanOrEqual(provider.requests.filter(\.tools.isEmpty).count, 1)
     XCTAssertTrue(
       agent.state.transcript.contains { $0.text?.contains("CONTEXT CHECKPOINT") == true })
@@ -315,6 +319,88 @@ final class RemoteAgentTests: XCTestCase {
         $0.toolResults.contains { $0.toolCallID == oldCall.id }
       })
     XCTAssertEqual(agent.state.transcript.suffix(2).map(\.role), [.user, .assistant])
+  }
+
+  func testReviewSkipsProactiveAndContextLimitCompaction() throws {
+    let initialState = RemoteAgentState(
+      transcript: [
+        .user(String(repeating: "old ", count: 2_000)), .assistant("Old answer"),
+        .user("Recent work"), .assistant("Recent answer"),
+      ], tokenPerByte: 1)
+    let provider = RecordingProvider { request, _ in
+      XCTAssertFalse(request.tools.isEmpty)
+      return .failure(.provider(statusCode: 400, message: "maximum context length exceeded"))
+    }
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 16_384, reservedOutputTokens: 512,
+        compactionThreshold: 0.35, compactionTarget: 0.20),
+      state: initialState, allowsCompaction: false,
+      systemPromptAfterCompaction: {
+        XCTFail("Unexpected refresh")
+        return ""
+      })
+    let completion = expectation(description: "review declined")
+    agent.send("Review memory", progress: { _ in }) { result in
+      if case .success = result { XCTFail("Expected a context limit failure") }
+      completion.fulfill()
+    }
+    wait(for: [completion], timeout: 1)
+    XCTAssertEqual(provider.requests.count, 1)
+    XCTAssertEqual(agent.systemPrompt, "System")
+  }
+
+  func testReviewRetriesTransientFailureWithoutReplayingTools() throws {
+    let call = RemoteToolCall(id: "topic", name: "read", arguments: #"{"path":"topic.md"}"#)
+    let provider = RecordingProvider { _, index in
+      switch index {
+      case 0: return .success(RemoteCompletion(text: "", toolCalls: [call]))
+      case 1: return .failure(.provider(statusCode: 503, message: "unavailable"))
+      default: return .success(RemoteCompletion(text: "Reviewed", toolCalls: []))
+      }
+    }
+    var executions = 0
+    let agent = makeAgent(
+      provider: provider,
+      configuration: RemoteAgentConfiguration(
+        contextWindowTokens: 32_768, maximumRequestRetries: 1, retryBaseDelay: 0.01),
+      state: RemoteAgentState(transcript: [.user("Start"), .assistant("Done")]),
+      allowsCompaction: false
+    ) { call, _, completion in
+      executions += 1
+      completion(RemoteToolExecutionResult(content: "Saved topic", subtitle: call.name))
+      return nil
+    }
+    XCTAssertEqual(try send("Review memory", with: agent).get().text, "Reviewed")
+    XCTAssertEqual(executions, 1)
+    guard provider.requests.count == 3 else { return XCTFail("Expected one request retry") }
+    XCTAssertEqual(provider.requests[1].messages, provider.requests[2].messages)
+    XCTAssertEqual(provider.requests[1].tools, provider.requests[2].tools)
+  }
+
+  func testReviewRetryBudgetAndCapacityFailures() throws {
+    let image = try paddedImage(bytes: 3_000)
+    let cases: [(RemoteChatError, Int)] = [
+      (.network("offline"), 2),
+      (.providerStream("maximum context length is 8192 tokens"), 1),
+      (.requestTooLarge(maximumBytes: 2_000), 1),
+      (.provider(statusCode: 429, message: "insufficient credit"), 1),
+    ]
+    for (error, count) in cases {
+      let provider = RecordingProvider { _, _ in .failure(error) }
+      provider.supportsImageInput = true
+      let state = Self.shortHistory(images: [image])
+      let agent = makeAgent(
+        provider: provider,
+        configuration: RemoteAgentConfiguration(
+          contextWindowTokens: 32_768, maximumRequestRetries: 1, retryBaseDelay: 0.01),
+        state: state, allowsCompaction: false)
+      XCTAssertEqual(send("Review memory", with: agent), .failure(error))
+      XCTAssertEqual(provider.requests.count, count, "\(error)")
+      XCTAssertEqual(agent.state.effectiveContextWindowTokens, state.effectiveContextWindowTokens)
+      XCTAssertEqual(agent.state.transcript.flatMap(\.images), [image])
+    }
   }
 
   func testFailedToolResultSurvivesCompactionWithoutReexecution() throws {
@@ -807,9 +893,14 @@ final class RemoteAgentTests: XCTestCase {
       provider: provider,
       configuration: RemoteAgentConfiguration(
         contextWindowTokens: 262_144, reservedOutputTokens: 8_192),
-      state: state)
+      state: state,
+      systemPromptAfterCompaction: {
+        XCTFail("Rejecting an empty checkpoint must preserve the frozen prompt")
+        return "Unexpected refresh"
+      })
     XCTAssertEqual(
       try send(String(repeating: "word ", count: 7_600), with: agent).get().text, "Recovered")
+    XCTAssertEqual(agent.systemPrompt, "System")
     XCTAssertEqual(agent.state.transcript.flatMap(\.images), [])
   }
 
@@ -1140,6 +1231,7 @@ final class RemoteAgentTests: XCTestCase {
     configuration: RemoteAgentConfiguration = RemoteAgentConfiguration(
       contextWindowTokens: 32_768),
     state: RemoteAgentState = RemoteAgentState(),
+    allowsCompaction: Bool = true, systemPromptAfterCompaction: (() -> String)? = nil,
     stateDidChange: @escaping () -> Void = {},
     timeProvider: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     executor: @escaping RemoteAgent.ToolExecutor = { call, _, completion in
@@ -1149,7 +1241,8 @@ final class RemoteAgentTests: XCTestCase {
   ) -> RemoteAgent {
     RemoteAgent(
       provider: provider, systemPrompt: "System", tools: [Self.readTool],
-      configuration: configuration, state: state, stateDidChange: stateDidChange,
+      configuration: configuration, state: state, allowsCompaction: allowsCompaction,
+      systemPromptAfterCompaction: systemPromptAfterCompaction, stateDidChange: stateDidChange,
       timeProvider: timeProvider,
       toolExecutor: executor)
   }

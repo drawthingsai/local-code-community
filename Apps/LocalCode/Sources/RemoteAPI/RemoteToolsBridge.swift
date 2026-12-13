@@ -5,6 +5,7 @@ import Localization
 import ProjectHistoryManager
 import RemoteAPI
 import WebSearch
+import os.lock
 
 struct RemoteToolsBridge {
   let tools: [RemoteFunctionTool]
@@ -58,6 +59,7 @@ struct RemoteToolsBridge {
 
   func execute(
     _ call: RemoteToolCall, bashUserInteraction: BashUserInteraction,
+    reviewGate: RemoteMemoryReview.Gate? = nil,
     progress: @escaping (String) -> Void,
     completion: @escaping (RemoteToolExecutionResult) -> Void
   ) -> (() -> Void)? {
@@ -80,11 +82,13 @@ struct RemoteToolsBridge {
     guard let request = request(from: call) else {
       completion(
         RemoteToolExecutionResult(
-          content: RemoteToolError.content(
-            type: "invalid_arguments", function: call.name,
-            message:
-              "Arguments must be a JSON object whose values are strings, numbers, booleans, or null only where supported."
-          ),
+          content: call.name == ToolsRegistry.Tool.memory.rawValue
+            ? "Error: Supply string arguments only. Omit unused memory arguments."
+            : RemoteToolError.content(
+              type: "invalid_arguments", function: call.name,
+              message:
+                "Arguments must be a JSON object whose values are strings, numbers, booleans, or null only where supported."
+            ),
           subtitle: LocalizedString.format(key: "could_not_run_tool", call.name), isError: true))
       return nil
     }
@@ -98,6 +102,15 @@ struct RemoteToolsBridge {
           content: RemoteToolError.content(
             type: "invalid_arguments", function: call.name,
             message: "Missing or invalid tool arguments."),
+          subtitle: LocalizedString.format(key: "could_not_run_tool", call.name), isError: true))
+      return nil
+    }
+    if reviewGate != nil, !ToolsRegistry.memoryReviewTools.contains(invocation.tool) {
+      completion(
+        RemoteToolExecutionResult(
+          content: RemoteToolError.content(
+            type: "unavailable_tool", function: call.name,
+            message: "Only memory, read, more and edit are available during review."),
           subtitle: LocalizedString.format(key: "could_not_run_tool", call.name), isError: true))
       return nil
     }
@@ -131,10 +144,7 @@ struct RemoteToolsBridge {
       }
       return nil
     }
-    invocation.invoke(
-      context: bashToolContext.with(bashUserInteraction: bashUserInteraction),
-      isImageSupported: supportsImageInput
-    ) { response in
+    let finish: (ToolResponse) -> Void = { response in
       var texts = [String]()
       var images = [RemoteImage]()
       for part in response.content {
@@ -178,7 +188,17 @@ struct RemoteToolsBridge {
       completion(
         RemoteToolExecutionResult(
           content: presentedContent,
-          subtitle: invocation.subtitle(for: .past), images: images))
+          subtitle: invocation.subtitle(for: .past),
+          isError: (invocation.tool == .memory || (reviewGate != nil && invocation.tool == .edit))
+            && result.hasPrefix("Error:"),
+          images: images))
+    }
+    let context = bashToolContext.with(bashUserInteraction: bashUserInteraction)
+    if let reviewGate {
+      reviewGate.invoke(
+        invocation, context: context, isImageSupported: supportsImageInput, completion: finish)
+    } else {
+      invocation.invoke(context: context, isImageSupported: supportsImageInput, completion: finish)
     }
     return nil
   }
@@ -199,6 +219,7 @@ struct RemoteToolsBridge {
           parameters[key] = .init(string: false, value: value.stringValue)
         }
       case is NSNull:
+        guard call.name != ToolsRegistry.Tool.memory.rawValue else { return nil }
         continue
       default:
         return nil
@@ -253,5 +274,77 @@ struct RemoteToolsBridge {
       + "another tool response. Re-read \(String(reflecting: path)) with whole=false, a smaller "
       + "max_lines, and start_line=\(startLine). Do not use whole=true.]\n\n" + beginning
       + "\n\n[...]\n\n" + ending
+  }
+}
+
+/// A separate client and a value copy of the transcript keep even provider routing state,
+/// usage calibration and cancellation independent of the ordinary conversation.
+final class RemoteMemoryReview {
+  static func isDue(memoryEnabled: Bool, turns: Int64) -> Bool {
+    memoryEnabled && turns >= ProjectMemory.memoryReviewInterval
+  }
+
+  final class Gate {
+    private var lock = os_unfair_lock()
+    private var closed = false
+
+    func invoke(
+      _ invocation: ToolsRegistry.Invocation, context: BashToolContext, isImageSupported: Bool,
+      completion: @escaping (ToolResponse) -> Void
+    ) {
+      os_unfair_lock_lock(&lock)
+      guard !closed else {
+        os_unfair_lock_unlock(&lock)
+        return
+      }
+      // Both review writers are synchronous. Stop waits for a started write, but completion
+      // can immediately start another call, so always deliver the result outside the lock.
+      if invocation.tool == .memory || invocation.tool == .edit {
+        var response: ToolResponse?
+        invocation.invoke(
+          context: context, isImageSupported: isImageSupported, isMemoryReview: true
+        ) {
+          response = $0
+        }
+        os_unfair_lock_unlock(&lock)
+        if let response { completion(response) }
+      } else {
+        os_unfair_lock_unlock(&lock)
+        invocation.invoke(
+          context: context, isImageSupported: isImageSupported, isMemoryReview: true,
+          completion: completion)
+      }
+    }
+
+    func close() {
+      os_unfair_lock_lock(&lock)
+      closed = true
+      os_unfair_lock_unlock(&lock)
+    }
+  }
+
+  private let gate = Gate()
+  let agent: RemoteAgent
+
+  init(
+    provider: RemoteChatProviding, systemPrompt: String, configuration: RemoteAgentConfiguration,
+    state: RemoteAgentState, bridge: RemoteToolsBridge
+  ) {
+    let interaction = BashUserInteraction()
+    // Tool definitions are part of the cached prefix. Restrict execution in the bridge.
+    agent = RemoteAgent(
+      provider: provider, systemPrompt: systemPrompt, tools: bridge.tools,
+      configuration: configuration,
+      state: state, allowsCompaction: false
+    ) { [gate] call, progress, completion in
+      bridge.execute(
+        call, bashUserInteraction: interaction, reviewGate: gate, progress: progress,
+        completion: completion)
+    }
+  }
+
+  func cancel() {
+    gate.close()
+    agent.cancel()
   }
 }

@@ -38,6 +38,8 @@ final class RemoteChatProvider {
   private final class Conversation {
     var bashUserInteraction = BashUserInteraction()
     var agent: RemoteAgent?
+    var makeMemoryReview: ((RemoteAgent) throws -> RemoteMemoryReview)?
+    var memoryReview: RemoteMemoryReview?
     var supportsImageInput = false
     var environment: Environment?
     var forceHistoryCheckpoint = false
@@ -51,7 +53,7 @@ final class RemoteChatProvider {
     var statusRequestIdentifier = 0
 
     var isActive: Bool {
-      isSending || agent?.isRunning == true || latestProgress != nil
+      isSending || agent?.isRunning == true || latestProgress != nil || memoryReview != nil
     }
   }
 
@@ -121,11 +123,13 @@ final class RemoteChatProvider {
         environmentContext: EnvironmentContext(
           model: profile.model, provider: provider.rawValue,
           pythonLibraryURL: Bundle.main.resourceURL?.appendingPathComponent(
-            "Library", isDirectory: true)),
-        memoryContext: isMemoryEnabled
-          ? MemoryContext.load(projectPath: id.projectPath) : .empty))
+            "Library", isDirectory: true))))
     let conversation = conversations[id] ?? Conversation()
     conversations[id] = conversation
+    guard conversation.memoryReview == nil else {
+      completion(.failure(RemoteChatError.alreadyRunning))
+      return
+    }
     if let agent = conversation.agent, conversation.environment == environment,
       agent.isRunning || conversation.latestProgress != nil
         || agent.state.transcript == state.transcript
@@ -197,6 +201,10 @@ final class RemoteChatProvider {
       completion(.failure(.sessionUnavailable), .failure(RemoteChatError.sessionUnavailable), false)
       return
     }
+    guard conversation.memoryReview == nil else {
+      completion(.failure(.alreadyRunning), .failure(RemoteChatError.alreadyRunning), false)
+      return
+    }
     conversation.bashUserInteraction = bashUserInteraction
     let transcript = agent.state.transcript
     let forceHistoryCheckpoint = conversation.forceHistoryCheckpoint
@@ -259,6 +267,44 @@ final class RemoteChatProvider {
       })
   }
 
+  func isReviewingMemory(_ id: ProjectThreadIdentifier) -> Bool {
+    conversations[id]?.memoryReview != nil
+  }
+
+  func reviewMemory(
+    in id: ProjectThreadIdentifier, progress: @escaping (RemoteAgentProgress) -> Void,
+    completion: @escaping (_ finished: Bool, _ stopped: Bool) -> Void
+  ) -> Bool {
+    guard let conversation = conversations[id], !conversation.isActive,
+      let agent = conversation.agent, let makeReview = conversation.makeMemoryReview,
+      let review = try? makeReview(agent)
+    else { return false }
+    conversation.memoryReview = review
+    conversation.didRequestCancellation = false
+    review.agent.send(
+      ProjectMemory.reviewPrompt,
+      progress: { [weak self, weak conversation, weak review] value in
+        DispatchQueue.main.async {
+          guard let self, let conversation, let review, self.conversations[id] === conversation,
+            conversation.memoryReview === review
+          else { return }
+          conversation.latestProgress = value
+          progress(value)
+        }
+      },
+      completion: { [weak self, weak conversation, weak review] result in
+        DispatchQueue.main.async {
+          guard let self, let conversation, let review, self.conversations[id] === conversation,
+            conversation.memoryReview === review
+          else { return }
+          conversation.memoryReview = nil
+          conversation.latestProgress = nil
+          completion((try? result.get()) != nil, conversation.didRequestCancellation)
+        }
+      })
+    return true
+  }
+
   func isActive(_ id: ProjectThreadIdentifier) -> Bool {
     conversations[id]?.isActive == true
   }
@@ -294,7 +340,9 @@ final class RemoteChatProvider {
   func cancel(_ id: ProjectThreadIdentifier) {
     guard let conversation = conversations[id] else { return }
     conversation.didRequestCancellation = true
-    if conversation.preparationIdentifier != nil {
+    if let review = conversation.memoryReview {
+      review.cancel()
+    } else if conversation.preparationIdentifier != nil {
       cancelPreparation(conversation)
       refreshStatus(for: id, conversation: conversation)
     } else {
@@ -352,11 +400,18 @@ final class RemoteChatProvider {
     let systemPromptTemplate = SystemPromptTemplate.load(
       projectURL: URL(fileURLWithPath: id.projectPath, isDirectory: true),
       model: environment.profile.model, template: remoteSystemPromptTemplate)
+    // Keeping disk memory out of Environment equality lets prepare reuse the client's prefix.
+    let renderPrompt = {
+      environment.systemPromptContext.render(
+        systemPromptTemplate,
+        memoryContext: environment.isMemoryEnabled
+          ? MemoryContext.load(projectPath: id.projectPath) : .empty)
+    }
     let agent = RemoteAgent(
       provider: provider,
-      systemPrompt: environment.systemPromptContext.render(systemPromptTemplate),
+      systemPrompt: renderPrompt(),
       tools: bridge.tools,
-      configuration: configuration, state: state,
+      configuration: configuration, state: state, systemPromptAfterCompaction: renderPrompt,
       stateDidChange: { [weak self, weak conversation] in
         DispatchQueue.main.async {
           guard let self, let conversation,
@@ -374,6 +429,18 @@ final class RemoteChatProvider {
         completion: completion)
     }
     conversation.agent = agent
+    if environment.isMemoryEnabled {
+      let profile = environment.profile
+      conversation.makeMemoryReview = { source in
+        let client = try profile.endpoint.makeChatProvider(
+          authorization: profile.authorization,
+          maximumOutputTokens: configuration.reservedOutputTokens,
+          reasoningEffort: profile.reasoningEffort)
+        return RemoteMemoryReview(
+          provider: client, systemPrompt: source.systemPrompt, configuration: configuration,
+          state: source.state, bridge: bridge)
+      }
+    }
     conversation.supportsImageInput = provider.supportsImageInput
     conversation.environment = environment
     conversation.forceHistoryCheckpoint = forceHistoryCheckpoint
@@ -436,6 +503,9 @@ final class RemoteChatProvider {
   private func discardAgent(for id: ProjectThreadIdentifier, conversation: Conversation) {
     let agent = conversation.agent
     conversation.agent = nil
+    conversation.makeMemoryReview = nil
+    conversation.memoryReview?.cancel()
+    conversation.memoryReview = nil
     conversation.environment = nil
     conversation.forceHistoryCheckpoint = false
     conversation.isSending = false

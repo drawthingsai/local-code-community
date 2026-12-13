@@ -123,18 +123,12 @@ all project metadata for editing. The first draft keeps those protections and im
 checks in the dedicated tool. The review lifecycle and UI remain independent
 of that choice.
 
-The first draft implements the dedicated memory tool, safe frozen prompt inclusion,
-refresh when the memory setting changes or semantic compaction succeeds, and
-display-only review every ten completed user turns in local DS4/Qwen conversations.
-A workspace setting enables memory by default. The shared tool registry also
-exposes explicit memory operations to remote providers. Remote app conversations
-load the same memory context during preparation and honor the memory setting; with
-memory off they neither load the context nor offer the memory tool.
-Automatic remote review remains future work.
-
-The rest of this document records the contract and remaining design details.
-The local first draft implements the defaults below; remote review and additional
-measurements are identified as future work.
+Local and remote agents use the same memory tool and frozen prompt snapshot.
+The app enables memory by default and reviews it every ten completed user
+turns for both local and remote models. Turning memory off also disables
+review and omits the snapshot and memory tool. Remote reviews use additional
+provider requests. Cloud Compute counts them against the free allowance
+or the account balance.
 
 | Detail | Design contract |
 | --- | --- |
@@ -145,7 +139,7 @@ measurements are identified as future work.
 | Extended topic files | `.localc/user/<slug>.md` (for `USER.md`) and `.localc/memory/<slug>.md` (for `MEMORY.md`); flat directories of regular `.md` files; no enforced per-file size limit (topic `description` capped at 160 characters and serialized frontmatter within 4 KiB); slug fixed at creation; lazy on-demand reading via `read` |
 | Topic listing | Built per directory by scanning `.localc/user/*.md` and `.localc/memory/*.md` (`SkillCatalog`-style); no listing limit on either directory, completely independent of `USER.md`/`MEMORY.md`'s 3,600-character inline budgets |
 | Prompt inclusion | Synthesized `USER.md` (inline + `.localc/user/*.md`) and synthesized `MEMORY.md` (inline + `.localc/memory/*.md`) joined by `§`, using existing `MemoryContext(user, memory)` with no extra heading or schema field |
-| Prompt role | Qwen: system context; DS4: memory after project context in the first user message's system reminder |
+| Prompt role | Qwen and remote providers: system context; DS4: memory after project context in the first user message's system reminder |
 | Write API | Dedicated `memory` tool for `USER.md`/`MEMORY.md` inline entries and `.localc/<target>/*.md` topic create/rename-description/remove (`detail` non-empty = topic file, empty/omitted = inline or description-only, delete via `remove` only); ordinary `edit`/`write` also allowed strictly inside `.localc/user/*.md` and `.localc/memory/*.md` |
 | Mutation | One `append`, `remove`, or `replace` per `memory` call, saved atomically under `.localc/memory.lock` |
 | Read API | `memory` with `target` and no `action` reads the target's synthesized contents (`USER.md` + `.localc/user/` or `MEMORY.md` + `.localc/memory/`); ordinary `read` reads `.localc/<target>/<slug>.md` |
@@ -154,11 +148,11 @@ measurements are identified as future work.
 | Ordinary write visibility | Files change immediately; existing system prompt stays fixed |
 | Automatic prompt refresh | Fresh agent construction, memory-setting changes at ask entry, and successful semantic context checkpoint |
 | Automatic review | Every ten completed user turns per conversation, foreground or background; defer for queued user work |
-| Agent API | `ask(..., temporary: Bool)`; normal calls pass false, memory review passes true |
-| Review execution | Temporary ask on the same agent with `allowedTools: [.memory, .read, .more]` (read-only file inspection; all writes through `memory`), and restoration owned by the agent |
-| Review suspension | Carry review mode and its original restore point through suspension/resume; restore only on terminal completion |
+| Local agent API | `ask(..., temporary: Bool)`; normal calls pass false, memory review passes true |
+| Review execution | Local temporary ask or isolated remote request loop. Both allow `memory`, `read`, `more` and `edit` scoped to existing topic bodies. |
+| Local review suspension | Carry review mode and its original restore point through suspension/resume; restore only on terminal completion |
 | Review compaction | Conversation compaction disabled throughout review; normal tool-result preview/externalization remains enabled |
-| Review KV ownership | Reuse active buffers; retain prefix KV, discard review suffix, restore overwritten model-specific state |
+| Local review KV ownership | Reuse active buffers; retain prefix KV, discard review suffix, restore overwritten model-specific state |
 | Review continuation | No review prompt, tool exchange, or feedback enters subsequent model context or continuation logs |
 | Review UI | Hide internal user prompt; show localized `Reviewing Memory...` while running, adding `\n---\n` only before nonempty feedback, then remove the row |
 | Editing interface | Ordinary files and tool feedback; dedicated memory-tool UI is optional |
@@ -1340,13 +1334,11 @@ That favors immediate memory visibility; adopting it locally would require
 handling prefix-cache invalidation whenever those blocks change.
 Source: [Letta SDK memory and sleep-time agents](https://docs.letta.com/api/typescript).
 
-Remote checkpointing has a different shape. After a remote checkpoint is
-validated and before the next ordinary model request, adopt new rendered
-memory with the accepted transcript. Keep the old memory if checkpointing
-fails. `Libraries/RemoteAPI` should accept host-supplied prompt refresh data
-through an explicit checkpoint boundary; it should not learn about `.localc`
-paths or read project files itself. The current `RemoteAgent.systemPrompt` is
-immutable, so this is a real API change, not existing behavior to rely on.
+Remote agents call the host's `systemPromptAfterCompaction` callback once a
+semantic checkpoint passes validation. They adopt the rendered prompt and
+checkpoint together before the next request. Cancellation or failed validation
+leaves the earlier snapshot in place. Saving a full history record alone never
+refreshes memory. Only the host knows how to load project files.
 
 The existing history contract still determines whether a result stores an
 incremental continuation or a full checkpoint. Memory text is not copied into
@@ -1667,31 +1659,33 @@ Only one execution owns the agent at a time. Start review after the preceding
 ask and its completed-answer persistence finish. Start another real ask only
 after review has restored the pre-review state, including on Stop or failure.
 
-For remote providers, preserve the same temporary context semantics by saving
-and restoring the local request/transcript state. Do not claim client control
-of provider-owned KV. A provider conversation/response identifier advanced by
-review must not become the continuation identifier of the next real user turn.
-The local KV savings are the primary reason for this execution design.
+For remote providers, `RemoteMemoryReview` uses a separate client with the
+ordinary agent's frozen prompt, ordered tool definitions and a copy of its
+transcript. The bridge enforces review permissions before dispatch. The review
+discards its messages, provider continuation state and token accounting when finished.
+The ordinary conversation stays intact. Successful memory edits remain on disk
+and are visible through the memory tool immediately. Remote reviews send the
+transcript again and may make several requests when tools are used. Measure
+input tokens and cost per provider instead of assuming a cache hit.
 
 ### Eligibility and cadence
 
 The app-wide workspace dictionary stores `is_memory_enabled` as a Bool, defaulting
 to true when absent. Settings presents a Memory section with an Enable switch and
 localized title/detail, using the same `SettingsSwitchItem` layout as Draw Things.
-The section is shown for local models. `SettingsWorkflow` writes the dictionary
-from the toggle callback and observes it to update the displayed value.
+Local models and all remote providers share this switch for memory and
+automatic review. `SettingsWorkflow` writes and observes the setting.
 
 The settings detail reads: "Remember your preferences and useful details about
 each project, so you don't have to repeat yourself in future conversations."
 This follows the user-facing emphasis in [Hermes's memory overview](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory/)
 on remembering preferences/projects and [Qwen's auto-memory introduction](https://qwenlm.github.io/qwen-code-docs/en/users/features/memory/)
-on avoiding repeated explanations. The UI explains the benefit; storage and
-review cadence remain implementation details documented here.
+on avoiding repeated explanations.
 
 Disabling memory stops new review scheduling and excludes the `memory` tool and
 memory prompt context from new ordinary asks. Already-running asks retain their
 tool policy. Memory files
-are retained. At agent construction, the caller reads the setting once and passes
+are retained. At local agent construction, the caller reads the setting once and passes
 a plain `MemoryContext`: loaded from the project when enabled, otherwise `.empty`.
 Each subsequent `ask` receives `isMemoryEnabled` as an explicit Bool. The agent
 compares it with `!memoryContext.isEmpty`; a change loads current files when
@@ -1732,10 +1726,10 @@ reset the count; other history writes leave it unchanged. Review completion uses
 a finished, nonempty result or half the current count for a stopped review.
 The setter updates only the counter and preserves thread recency and transcript history.
 
-The location of the post-turn scheduling decision remains under discussion.
-That is separate from counter ownership: it reads the thread's persisted count
-and submits an ordinary temporary ask when eligible. `ChatWorkflow` continues
-to own presentation; no memory-specific scheduling priority is introduced.
+ChatWorkflow checks the persisted counter after saving the answer. Each
+conversation can have one active turn or review. Remote reviews use a transient
+row, accept Stop and defer to queued work. A failed review stays due for the
+next completed ordinary turn.
 
 The post-turn check should require:
 
@@ -2007,8 +2001,8 @@ new durable user expectation. The app supplies the review heading.
 The combined memory section supplies the general policy and budgets; the tool
 schema supplies operation semantics. Keep host execution restricted to
 `allowedTools: [.memory, .read, .more, .edit]`. The review environment scopes
-edits to topic bodies. The local frozen prompt still includes the schemas for
-other tools, which are rejected before dispatch.
+edits to topic bodies. Both local and remote reviews retain the ordinary tool
+schemas so the prompt prefix can be reused.
 
 `ProjectMemory.reviewPrompt` includes comments linking the Hermes sources and
 explaining the two-file adaptation. The study retains the comparison and the
@@ -2196,14 +2190,10 @@ as required and `action` as optional in each schema. Validate required and
 forbidden fields for each action in the common memory parser. Missing action
 must reach it as an omitted parameter, with no injected mutation default.
 
-The remote bridge currently drops null-valued parameters. For `memory`, reject
-supplied non-string values before that conversion so `action: null` cannot
-accidentally turn into a read. Keep this validation scoped to the memory schema.
-An unknown action or invalid field combination also returns a plaintext error.
-The bridge's existing JSON error helper must not wrap memory argument failures
-in a JSON response; use the same plaintext convention for these failures as
-for errors during memory execution. Remote error metadata can still accompany
-the text without changing the model-facing body.
+The remote bridge rejects explicit nulls for `memory` before it drops optional
+nulls for other tools. Thus `action: null` cannot accidentally become a read.
+Argument validation and execution errors use plaintext with the remote
+`isError` flag.
 
 Use the existing `invoke(completion:)` string result for plaintext output;
 there is no response JSON encoder. Test quotes, newlines, Unicode, and tool
@@ -2242,7 +2232,7 @@ Add `temporary: Bool` to the existing
 it through scheduler dispatch and both local agents. Existing normal call
 sites pass false; review supplies its internal prompt with true. The agent
 owns restoration across ask/resume, while the workflow owns UI. Review cadence
-belongs to the persisted thread; placement of the scheduling decision is open.
+belongs to the persisted thread. ChatWorkflow decides when to run it.
 
 [`ChatWorkflow.swift`](../Sources/Chat/ChatWorkflow.swift) currently appends a
 real user node and bubble before `scheduleLocalTurn`, then appends/persists the
@@ -2319,8 +2309,10 @@ scoped review environment through suspension. Reject late calls once restoration
 begins. Restore normal permissions only after review operations settle. The
 same constraints apply to the remote bridge.
 
-For remote execution, stage the request/transcript changes as temporary and
-disable every compaction/recovery path for the review tool loop. Restore the
+For remote execution, keep review requests and transcript changes temporary.
+Retry transient failures within the ordinary request retry budget, resending
+the same messages and tool results. During review, never compact the transcript,
+resize the context window, or strip images from the request. Restore the
 original transcript, request linkage, and context accounting afterward. Use
 the prior provider continuation identifier for the next real turn when one
 exists. If a provider path cannot support that isolation, keep review disabled
@@ -2333,11 +2325,13 @@ transient row exists only during execution and is removed at completion.
 
 ### CLI parity
 
-Local Code CLI entry points with a selected project should use the same path,
-format, and tool behavior. They read project memory at agent creation and
-write through the same helper. The remote CLI needs the new remote prompt
-input and tool schema too. Automatic review in a short-lived CLI process is
-best-effort and must not keep the process alive after its user task completes.
+Both `local-agent` and `remote-agent` offer `--memory` for prompt inclusion
+and `--memory-review` for an explicit review after a successful task. Either
+can be used independently. A review alone enables memory for the review.
+The CLI has no automatic cadence. With `--result-json run.json` the ordinary
+turn is saved before review starts. The separate `run.review.json` report
+contains the review text and tool calls. Remote reports also record tool
+results and provider request measurements. Resume from `run.json`.
 
 This concerns Local Code agents. It does not change the image-generation
 Draw Things CLI or its configuration files.
@@ -2636,7 +2630,7 @@ or history wiring changes. The focused file/tool tests are
 `//Apps/LocalCode:ProjectMemoryTests`; the model-backed review, cancellation,
 and hibernation scenario is `//Apps/LocalCode:AgentSchedulerHarness --scenario memory`.
 
-### Topic cleanup checks (2026-12-12)
+### Topic cleanup and remote review checks (2026-12-12)
 
 Four independent local CLI fixtures seeded a production VPN rule, a build
 hostname, a short-summary preference and a staging topic with an account
@@ -2656,7 +2650,9 @@ with a 2,304-token limit. A fresh run at 4,608 tokens archived one copy and
 preserved the other facts. The two runs do not establish why the first stopped.
 
 These are smoke checks. Repeat with more seeds before drawing conclusions
-about extraction rates.
+about extraction rates. CLI parity tests use a simulated provider to exercise
+request isolation, restricted tools and resume. They do not measure remote
+model quality or actual charges.
 
 ### First draft validation (2026-09-07)
 
@@ -2765,7 +2761,7 @@ hidden. These details remain open:
 | Review cadence | Persist `turnCountSinceLastReview` on `ProjectThread`; review at ten or more eligible completed user turns | No separate review-state object; scheduling decision placement remains open |
 | Scheduling priority | Ordinary scheduling now; general QoS only if needed later | Most user work would be `userInitiated`; review could be `utility` or `background` |
 | Review UI | Hidden internal prompt; labeled feedback while running, removed at completion | Confirm collapse behavior and tool-detail presentation |
-| Agent API | `ask(..., temporary: Bool)` owns temporary execution and terminal restoration | Thread through normal/review call sites and scheduler dispatch; keep UI and tool policy separate |
+| Local agent API | `ask(..., temporary: Bool)` owns temporary execution and terminal restoration | Thread through normal/review call sites and scheduler dispatch; keep UI and tool policy separate |
 | Suspension | Private agent `temporaryState` retains mode, original restore point, and backups across pause/resume, outside Codable | Initial hibernation cancels/restores; durable temporary suspension is separate |
 | Future uses | API can support `/btw` or `/sidechat` without committing main context | Commands, presentation, and tool permissions are not implemented or specified here |
 | Backend restoration | Preserve required recurrent/window/compressor/draft state at the saved boundary | Determine exact slices and measure backup bytes; no full KV duplication |

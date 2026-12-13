@@ -172,12 +172,10 @@ struct RemoteSystemPromptContext: Equatable {
   let skillCatalog: SkillCatalog
   private let projectContext: ProjectContext
   private let environmentContext: EnvironmentContext
-  private let memoryContext: MemoryContext
 
   init(
     skillCatalog: SkillCatalog = .empty, projectContext: ProjectContext = .empty,
     environmentContext: EnvironmentContext = .empty,
-    memoryContext: MemoryContext = .empty,
     now: Date = Date(), timeZone: TimeZone = .current
   ) {
     var calendar = Calendar(identifier: .gregorian)
@@ -191,10 +189,9 @@ struct RemoteSystemPromptContext: Equatable {
     self.skillCatalog = skillCatalog
     self.projectContext = projectContext
     self.environmentContext = environmentContext
-    self.memoryContext = memoryContext
   }
 
-  func render(_ template: String) -> String {
+  func render(_ template: String, memoryContext: MemoryContext = .empty) -> String {
     let replacements = [
       ("{{CURRENT_DATE}}", currentDate),
       ("{{CURRENT_YEAR}}", currentYear),
@@ -240,7 +237,7 @@ func remoteSystemPrompt(
 ) -> String {
   RemoteSystemPromptContext(
     skillCatalog: skillCatalog, projectContext: projectContext,
-    environmentContext: environmentContext, memoryContext: memoryContext,
+    environmentContext: environmentContext,
     now: now, timeZone: timeZone
-  ).render(template)
+  ).render(template, memoryContext: memoryContext)
 }

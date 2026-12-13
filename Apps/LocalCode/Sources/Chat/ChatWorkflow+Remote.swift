@@ -640,11 +640,14 @@ extension ChatWorkflow {
           let duration =
             CACurrentMediaTime() - startTime
             - bashUserInteraction.userInteractionInterval(since: startTime)
+          let finished: Bool
+          if case .success = result { finished = !wasCancelled } else { finished = false }
           guard
             projectHistoryManager.appendAssistant(
               threadId: threadId, logTokens: [], tokens: [], toolCalls: [],
               plaintext: text, logPlaintext: historyEntry?.plaintext,
               duration: duration, compacted: historyEntry?.compacted ?? false,
+              incrementTurnCountSinceLastReview: finished,
               changedFiles: changedFiles.paths, changedFileCount: changedFiles.count,
               lastMessage: response) != nil
           else {
@@ -685,10 +688,14 @@ extension ChatWorkflow {
             }
             self.continueWithQueuedItems()
           }
-          if case .success = result, !wasCancelled, !remoteChatProvider.isActive(conversationID) {
+          if finished, !remoteChatProvider.isActive(conversationID) {
             self.notifyThreadCompletion(
               projectURL: projectURL, threadId: threadId,
               projectHistoryManager: projectHistoryManager, duration: duration)
+            if historyEntry != nil {
+              self.scheduleRemoteMemoryReview(
+                remoteChatProvider, id: conversationID, history: projectHistoryManager)
+            }
           } else if case .failure = result, !wasCancelled,
             !remoteChatProvider.isActive(conversationID)
           {
@@ -700,6 +707,46 @@ extension ChatWorkflow {
         })
     }
     return true
+  }
+
+  private func scheduleRemoteMemoryReview(
+    _ provider: RemoteChatProvider, id: ProjectThreadIdentifier, history: ProjectHistoryManager
+  ) {
+    guard let thread = history.thread(id: id.threadId),
+      RemoteMemoryReview.isDue(
+        memoryEnabled: workspace.dictionary["is_memory_enabled", Bool.self] ?? true,
+        turns: thread.turnCountSinceLastReview),
+      history.queuedItems(threadId: id.threadId).isEmpty
+    else { return }
+    let startTime = CACurrentMediaTime()
+    let started = provider.reviewMemory(
+      in: id,
+      progress: { [weak self, weak provider] progress in
+        guard let self, let provider, self.isSelected(provider, conversation: id) else { return }
+        self.updateRemoteProgress(
+          progress, startTime: startTime, bashUserInteraction: nil, reviewingMemory: true)
+      },
+      completion: { [weak self, weak provider] finished, stopped in
+        guard let self, let provider else { return }
+        if stopped || finished {
+          history.setThreadTurnCountSinceLastReview(
+            id: id.threadId,
+            turnCountSinceLastReview: stopped ? thread.turnCountSinceLastReview / 2 : 0)
+        }
+        if provider.provider == .localCode { self.settingsWorkflow.refreshAccountBalance() }
+        if self.isSelected(provider, conversation: id) {
+          self.viewController.removeLastTransientMessage()
+          self.continueWithQueuedItems()
+        }
+        self.closeIdleRemoteProjects()
+        self.openPendingNotificationThread()
+      })
+    if started, isSelected(provider, conversation: id) {
+      viewController.appendAssistant(
+        LocalizedString.forKey("reviewing_memory_dot"), isTransient: true,
+        mode: .bringup(startTime: startTime))
+      chatInputController.sendState = .sending
+    }
   }
 
   func restoreRemoteConversation() {
@@ -732,12 +779,14 @@ extension ChatWorkflow {
       let bashUserInteraction = remoteChatProvider.bashUserInteraction(for: conversationID)
       let startTime = CACurrentMediaTime()
       lastPartialResultRendered = 0
+      let reviewingMemory = remoteChatProvider.isReviewingMemory(conversationID)
       viewController.appendAssistant(
-        "", isTransient: true,
+        reviewingMemory ? LocalizedString.forKey("reviewing_memory_dot") : "", isTransient: true,
         mode: .reading(0, 0, startTime: startTime, bashUserInteraction: bashUserInteraction))
       if let progress = remoteChatProvider.latestProgress(for: conversationID) {
         updateRemoteProgress(
-          progress, startTime: startTime, bashUserInteraction: bashUserInteraction)
+          progress, startTime: startTime, bashUserInteraction: bashUserInteraction,
+          reviewingMemory: reviewingMemory)
       }
       chatInputController.sendState = .sending
       settingsWorkflow.setRemoteContextStatus(remoteChatProvider.status(for: conversationID))
@@ -885,9 +934,9 @@ extension ChatWorkflow {
 
   private func updateRemoteProgress(
     _ progress: RemoteAgentProgress, startTime: CFTimeInterval,
-    bashUserInteraction: BashUserInteraction?
+    bashUserInteraction: BashUserInteraction?, reviewingMemory: Bool = false
   ) {
-    settingsWorkflow.setRemoteMetrics(progress.metrics)
+    if !reviewingMemory { settingsWorkflow.setRemoteMetrics(progress.metrics) }
     guard CACurrentMediaTime() - lastPartialResultRendered >= Self.partialResultRenderInterval
     else {
       return
@@ -901,7 +950,8 @@ extension ChatWorkflow {
     let toolHistory = completedTools.filter { !$0.isEmpty }.joined(separator: "\n")
     let currentTools = (runningTools + streamingTools).filter { !$0.isEmpty }.joined(
       separator: "\n")
-    let text = [toolHistory, progress.text, currentTools].filter { !$0.isEmpty }.joined(
+    let heading = reviewingMemory ? LocalizedString.forKey("reviewing_memory_dot") : ""
+    let text = [heading, toolHistory, progress.text, currentTools].filter { !$0.isEmpty }.joined(
       separator: "\n---\n")
     // Like local models, show the latest reasoning until the answer text or a tool call starts.
     viewController.setLastMessage(
