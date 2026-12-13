@@ -150,7 +150,22 @@ struct SpeedometerCLI: ParsableCommand {
         streamContext: stream, storePath: storePath, libraryURL: libraryURL,
         thinkingBudget: thinkingBudget, deterministic: deterministic)
     case .qwen_4_35b_a3b:
-      throw ValidationError("Model Speed is not available for Qwen 4 yet.")
+      guard let ngram = specification.engram else {
+        throw ValidationError("Qwen 4 requires an n-gram companion.")
+      }
+      let ngramPath = URL(fileURLWithPath: checkpoint).deletingLastPathComponent()
+        .appendingPathComponent(ngram).path
+      guard FileManager.default.fileExists(atPath: ngramPath, isDirectory: &isDirectory),
+        !isDirectory.boolValue
+      else {
+        throw ValidationError("N-gram companion does not exist: \(ngramPath)")
+      }
+      speedometer = Qwen4Speedometer(
+        textGenerator: Qwen4TextGenerator(
+          filePath: checkpoint, ngramFilePath: ngramPath, chunkedPrefillMaxLength: chunkLength),
+        contextLengths: contextLengths, graph: graph, streamContext: stream,
+        storePath: storePath, libraryURL: libraryURL, thinkingBudget: thinkingBudget,
+        deterministic: deterministic)
     case .glm_5_3_flash:
       speedometer = GLM5_3Speedometer(
         // Without the drafter beside the checkpoint, decoding runs without DFlash2.

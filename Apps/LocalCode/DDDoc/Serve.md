@@ -125,6 +125,10 @@ what the model generated. `Qwen3_5CodeAgent.parse` frames tool calls differently
 `Qwen3_5ResponsesModelAdapter` renders assistant turns itself, down to the opening it uses with no
 thinking.
 
+Qwen 4 writes a turn the way its chat encoder lays out history: one think block with nothing around
+it, then the text, then the calls. `Qwen4CodeAgent.parse` renders that, so
+`Qwen4ResponsesModelAdapter` uses it as it is.
+
 Thinking has to come back too. Reasoning items carry it in `content` and in `encrypted_content`, which
 here is only base64, for clients that replay nothing else.
 
@@ -172,6 +176,8 @@ Model Speed page, cache aqua, memory lavender, and waiting gray.
   asked for, so the chat's model loading again later stays loaded beside it.
 - KV reuse needs parameters in sorted order, as the render sorts them and `ToolCall` doesn't keep their
   order. A model writing them in another order falls back to the context cache.
+- Qwen 4 writes some booleans as `True` and `False`. They go out as JSON booleans, as the tool's
+  schema says, so the replay renders `true` and the next turn falls back to the context cache.
 - A model that ends its turn without closing its thinking, which DeepSeek 4 Flash sometimes does, gets
   a `</think>` on replay that it never wrote, so the next turn falls back to the context cache. It also
   means the client gets its answer as reasoning, with no text.

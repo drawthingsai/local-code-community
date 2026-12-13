@@ -419,6 +419,44 @@ final class ResponsesRequestTests: XCTestCase {
       #"{"code":"42","count":42,"items":[1,2],"unknown":"7"}"#)
   }
 
+  func testBooleansInAnyCaseFollowTheToolSchema() throws {
+    let request = try request([
+      "input": "x",
+      "tools": [
+        [
+          "type": "function", "name": "f",
+          "parameters": [
+            "type": "object",
+            "properties": [
+              "whole": ["type": "boolean"], "raw": ["type": "boolean"],
+              "strict": ["type": ["boolean", "null"]], "flag": ["type": "boolean"],
+              "count": ["type": "integer"], "label": ["type": "string"],
+            ],
+          ],
+        ]
+      ],
+    ])
+    let toolCall = ToolCall(
+      id: 0,
+      request: ToolCall.Request(
+        function: "f",
+        parameters: [
+          "whole": .init(string: true, value: "True"),
+          "raw": .init(string: true, value: "false"),
+          "strict": .init(string: true, value: " False\n"),
+          // Neither JSON nor a boolean, so it stays the text the model wrote.
+          "flag": .init(string: true, value: "yes"),
+          // Only a boolean reads `True`.
+          "count": .init(string: true, value: "True"),
+          "label": .init(string: true, value: "True"),
+          "unknown": .init(string: true, value: "True"),
+        ]))
+    XCTAssertEqual(
+      request.arguments(of: toolCall),
+      #"{"count":"True","flag":"yes","label":"True","raw":false,"strict":false,"unknown":"True","whole":true}"#
+    )
+  }
+
   func testNullableStringsFollowTheModelsMarking() throws {
     let request = try request([
       "input": "x",

@@ -206,11 +206,19 @@ struct ResponsesRequest {
       // `["string", "null"]`, the parameter's own marking says whether it holds JSON text.
       if types == ["string"] || ((types.isEmpty || types.contains("string")) && parameter.string) {
         arguments[name] = parameter.value
+      } else if let value = try? JSONSerialization.jsonObject(
+        with: Data(parameter.value.utf8), options: .fragmentsAllowed)
+      {
+        arguments[name] = value
+      } else if types.contains("boolean"),
+        let value = Bool(
+          parameter.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+      {
+        // Qwen 4 writes some booleans as Python does, `True` and `False`. The app's own tools read
+        // them in any case too.
+        arguments[name] = value
       } else {
-        arguments[name] =
-          (try? JSONSerialization.jsonObject(
-            with: Data(parameter.value.utf8), options: .fragmentsAllowed))
-          ?? parameter.value
+        arguments[name] = parameter.value
       }
     }
     guard

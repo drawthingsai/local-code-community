@@ -126,6 +126,8 @@ func responsesModelAdapter(for textGenerator: any TextGenerator, projectPath: St
   switch textGenerator {
   case let textGenerator as Qwen3_5TextGenerator:
     return Qwen3_5ResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
+  case let textGenerator as Qwen4TextGenerator:
+    return Qwen4ResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
   case let textGenerator as DeepSeek4TextGenerator:
     return DeepSeekResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
   case let textGenerator as DeepSeek4_1TextGenerator:
@@ -357,6 +359,180 @@ final class Qwen3_5ResponsesModelAdapter: ResponsesModelAdapter {
     textGenerator.hasPaddedImages = false
     kvCache.removeAll(keepingCapacity: false)
     draftCache.removeAll(keepingCapacity: false)
+  }
+}
+
+final class Qwen4ResponsesModelAdapter: ResponsesModelAdapter {
+  private struct Scanner: ResponsesToolCallScanner {
+    var parser = Qwen3_5ToolCallParser()
+    var toolCalls: [ToolCall] { parser.toolCalls }
+    // The model ends its turn after the calls it wants.
+    var didCompleteToolCalls: Bool { false }
+    mutating func append(_ text: String) { parser.append(text) }
+    func visibleText(in output: String) -> String {
+      Qwen3_5ToolCallParser.removeToolCalls(output)
+    }
+  }
+
+  private var textGenerator: Qwen4TextGenerator
+  private let projectPath: String
+  private var kvCache = Qwen4TextGenerator.KVCache()
+  var kvCacheTokenLength: Int { kvCache.tokenLength }
+  private(set) var restoredTokenLength: Int?
+
+  init(textGenerator: Qwen4TextGenerator, projectPath: String) {
+    self.textGenerator = textGenerator
+    self.projectPath = projectPath
+  }
+
+  var filePath: String { textGenerator.filePath }
+  var maximumContextLength: Int { Qwen4CodeAgent.maximumContextLength }
+  var minimumGenerationReserve: Int { Qwen4CodeAgent.minimumGenerationReserve }
+  var isImageSupported: Bool { true }
+  // The generator reads the open thinking and its length from the assistant turn.
+  var countsThinkingFromContext: Bool { true }
+
+  func prompt(
+    for request: ResponsesRequest, reasoningEffort: CodeAgentReasoningEffort, isThinking: Bool
+  ) -> ResponsesPrompt {
+    // Each section tokenizes on its own, as in the model's chat encoder, so no token spans where
+    // two of them meet.
+    let systemTokens = Self.systemSections(
+      instructions: request.instructions, tools: request.tools,
+      // As the agent does: a turn that doesn't think runs with its effort off.
+      reasoningEffort: isThinking ? Qwen4CodeAgent.ReasoningEffort(reasoningEffort) : .off
+    ).flatMap { section in
+      (section.allowsSpecialTokens
+        ? Qwen4TextGenerator.unsafeTokenizer : Qwen4TextGenerator.safeTokenizer).tokenize(
+          text: section.text, addSpecialTokens: false
+        ).0
+    }
+    let store = EmbedsFileStore(projectPath: projectPath)
+    var embedSpans = [EmbedSpan]()
+    // The agent's renderer keeps each turn's thinking and writes calls the way the model does.
+    let transcriptTokens = Qwen4CodeAgent.parse(request.transcript) { image, tokenOffset in
+      guard let digest = try? store.insert(data: image.data),
+        let count = Qwen4TextGenerator.imageTokenCount(filePath: store.filePath(for: digest))
+      else { return [] }
+      embedSpans.append(
+        EmbedSpan(
+          start: Int64(systemTokens.count + tokenOffset + 1), length: Int64(count),
+          digest: Array(digest), kind: .image))
+      return [Qwen4TextGenerator.visionStartToken]
+        + Array(repeating: Qwen4TextGenerator.imageToken, count: count)
+        + [Qwen4TextGenerator.visionEndToken]
+    }
+    return ResponsesPrompt(
+      tokens: systemTokens + transcriptTokens + replyOpening(isThinking: isThinking),
+      embedSpans: embedSpans)
+  }
+
+  // No newline follows <think>, and a turn that doesn't think closes it right away.
+  func replyOpening(isThinking: Bool) -> [Int32] {
+    isThinking
+      ? Qwen4CodeAgent.assistantTurnStartTokens
+      : Qwen4CodeAgent.assistantTurnStartTokens + [Qwen4TextGenerator.thinkEndToken]
+  }
+
+  /// One section for each piece the model's chat encoder tokenizes on its own. The effort and the
+  /// tools make the first system turn, and the client's instructions the next. Scaffolding reads
+  /// control tokens. The effort line, each tool, the body of the call format and the instructions
+  /// are data. As in the agent, the newline after a turn's <|im_end|> starts the next turn.
+  static func systemSections(
+    instructions: String, tools: [ResponsesRequest.Tool],
+    reasoningEffort: Qwen4CodeAgent.ReasoningEffort
+  ) -> [SystemPromptSection] {
+    var sections: [SystemPromptSection] = [("<|im_start|>system\n", true)]
+    // Only this line has the placeholder, so that the client's text can't be taken for it.
+    sections += reasoningEffort.emitSections([
+      ("Reasoning effort is set to {{REASONING_EFFORT}}.", false)
+    ])
+    if !tools.isEmpty {
+      sections.append(("\n\n", true))
+      sections.append(
+        (
+          """
+          # Tools
+
+          You may call one or more functions to assist with the user query.
+
+          You are provided with function signatures within <tools></tools> XML tags:
+          <tools>
+
+          """, true
+        ))
+      for tool in tools {
+        sections.append((tool.schemaLine, false))
+        sections.append(("\n", true))
+      }
+      sections.append(
+        ("</tools>\n\nIf you choose to call a function, use exactly this format:\n", true))
+      sections.append(("<tool_call>\n", true))
+      sections.append(
+        (
+          """
+          <function={function-name}>
+          <parameter={parameter-name}>
+          {parameter-value}
+          </parameter>
+          </function>
+
+          """, false
+        ))
+      sections.append(("</tool_call>", true))
+    }
+    sections.append(("<|im_end|>", true))
+    if !instructions.isEmpty {
+      sections.append(("\n<|im_start|>system\n", true))
+      sections.append((instructions, false))
+      sections.append(("<|im_end|>", true))
+    }
+    return sections
+  }
+
+  func makeOutputParser(isThinking: Bool) -> ResponsesOutputParser {
+    ResponsesOutputParser(
+      isThinking: isThinking, thinkEndToken: Qwen4TextGenerator.thinkEndToken,
+      toolCallStartToken: Qwen4TextGenerator.toolCallStartToken,
+      isTerminal: { [self] in
+        isTerminal($0)
+      }, safeTokenizer: Qwen4TextGenerator.safeTokenizer,
+      unsafeTokenizer: Qwen4TextGenerator.unsafeTokenizer,
+      toolCallSpecialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens, scanner: Scanner())
+  }
+
+  func isTerminal(_ token: Int32) -> Bool {
+    Qwen4TextGenerator.stopTokens.contains(token)
+  }
+
+  func decode(
+    graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
+    contextTokens: [Int32], embedSpans: [EmbedSpan], thinkingBudget: Int, deterministic: Bool,
+    handler: (Int, Int, [Int32], CodeAgentStatistics) -> ContinuationState
+  ) -> [Int32] {
+    let contextCache = Qwen4ContextCache(
+      projectPath: projectPath, checkpointStride: textGenerator.checkpointStride)
+    defer { restoredTokenLength = contextCache.restoredTokenLength }
+    return textGenerator.decode(
+      graph: graph, tokens: tokens, tokenOffset: tokenOffset, thinkingBudget: thinkingBudget,
+      deterministic: deterministic, kvCache: &kvCache, contextTokens: contextTokens,
+      contextCache: contextCache, embedSpans: embedSpans, projectPath: projectPath
+    ) { prefillStart, prefillLength, generatedTokens, statistics in
+      Qwen4TextGenerator.ContinuationState(
+        handler(
+          prefillStart, prefillLength, generatedTokens,
+          CodeAgentStatistics(
+            prefillDurationSoFar: statistics.prefillDurationSoFar,
+            prefillTokensSoFar: statistics.prefillTokensSoFar,
+            tokenGenerationDurationSoFar: statistics.tokenGenerationDurationSoFar,
+            tokenGeneratedSoFar: statistics.tokenGeneratedSoFar,
+            contextUsedTokens: contextTokens.count + generatedTokens.count,
+            contextWindowTokens: Qwen4CodeAgent.maximumContextLength)))
+    }
+  }
+
+  func resetCaches() {
+    kvCache = Qwen4TextGenerator.KVCache()
   }
 }
 

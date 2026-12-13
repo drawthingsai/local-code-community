@@ -23,7 +23,7 @@ enum ResponsesServeProbe {
       let cachePath = values["--cache-project-path"]
     else {
       print(
-        "Usage: --model-path <ckpt> --family <qwen_3_5_27b|deepseek_4|deepseek_4_1|glm_5_3|inkling_2_small|inkling_2_mini> --cache-project-path <dir> [--chat-seconds 8] [--hot-limit 1] [--time-slice 2] [--weights-streaming 48] [--ip 0.0.0.0] [--port 11435]"
+        "Usage: --model-path <ckpt> --family <qwen_3_5_27b|qwen_4_35b_a3b|deepseek_4|deepseek_4_1|glm_5_3|inkling_2_small|inkling_2_mini> --cache-project-path <dir> [--chat-seconds 8] [--hot-limit 1] [--time-slice 2] [--weights-streaming 48] [--ip 0.0.0.0] [--port 11435]"
       )
       exit(2)
     }
@@ -205,6 +205,13 @@ private final class Probe: ServeControllerDelegate {
       return Qwen3_5TextGenerator(
         filePath: modelPath, configuration: .qwen3_5_27B, tieEmbedding: false,
         chunkedPrefillMaxLength: chunk)
+    case "qwen_4_35b_a3b":
+      let url = URL(fileURLWithPath: modelPath)
+      let name = url.deletingPathExtension().lastPathComponent
+      return Qwen4TextGenerator(
+        filePath: modelPath,
+        ngramFilePath: url.deletingLastPathComponent().appendingPathComponent("\(name).ngram")
+          .path, chunkedPrefillMaxLength: chunk)
     case "deepseek_4":
       return DeepSeek4TextGenerator(
         filePath: modelPath, chunkedPrefillMaxLength: chunk, weightsStreaming: weightsStreaming)

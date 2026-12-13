@@ -138,6 +138,11 @@ final class ModelSpeedWorkflow: Workflow {
         contextLengths: SpeedometerReading.contextLengths, graph: graph,
         streamContext: streamContext, storePath: Self.storePath, libraryURL: Self.libraryURL,
         thinkingBudget: thinkingBudget, deterministic: deterministic)
+    case let textGenerator as Qwen4TextGenerator:
+      return Qwen4Speedometer(
+        textGenerator: textGenerator, contextLengths: SpeedometerReading.contextLengths,
+        graph: graph, streamContext: streamContext, storePath: Self.storePath,
+        libraryURL: Self.libraryURL, thinkingBudget: thinkingBudget, deterministic: deterministic)
     case let textGenerator as DeepSeek4TextGenerator:
       return DeepSeek4Speedometer(
         textGenerator: textGenerator, contextLengths: SpeedometerReading.contextLengths,
