@@ -388,10 +388,10 @@ struct LocalAgentCLI: ParsableCommand {
     var reviewTokenCounter = LocalAgentTokenCounter()
     let review = agent.ask(
       ProjectMemory.reviewPrompt, imagePaths: [], isMemoryEnabled: true, temporary: true,
-      allowedTools: [.memory, .read, .more], threadId: threadId,
+      allowedTools: ToolsRegistry.memoryReviewTools, threadId: threadId,
       environment: ProjectEnvironment(
         projectPath: directories.project.path, workspacePath: directories.workspace.path,
-        webSearchProvider: .disabled)
+        webSearchProvider: .disabled, isMemoryReview: true)
     ) { progress, _ in
       reviewTracer?.consume(progress)
       reviewTokenCounter.update(progress)

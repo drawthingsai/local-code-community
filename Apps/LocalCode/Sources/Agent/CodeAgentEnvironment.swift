@@ -28,14 +28,16 @@ public struct ProjectEnvironment: CodeAgentEnvironment {
   public var projectPath: String?
   public var workspacePath: String?
   public var webSearchProvider: WebSearchProvider
+  private let isMemoryReview: Bool
 
   public init(
     projectPath: String? = nil, workspacePath: String? = nil,
-    webSearchProvider: WebSearchProvider = .duckDuckGo
+    webSearchProvider: WebSearchProvider = .duckDuckGo, isMemoryReview: Bool = false
   ) {
     self.projectPath = projectPath
     self.workspacePath = workspacePath
     self.webSearchProvider = webSearchProvider
+    self.isMemoryReview = isMemoryReview
   }
 
   public var cachePath: String? { projectPath }
@@ -83,6 +85,6 @@ public struct ProjectEnvironment: CodeAgentEnvironment {
     invocation.invoke(
       context: context.with(
         projectURL: projectPath.map { URL(fileURLWithPath: $0, isDirectory: true) }),
-      isImageSupported: isImageSupported, completion: completion)
+      isImageSupported: isImageSupported, isMemoryReview: isMemoryReview, completion: completion)
   }
 }

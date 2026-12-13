@@ -174,6 +174,22 @@ final class AgentScheduler {
       changedFilesScanner: changedFilesScanner, progress: progress, completion: completion)
   }
 
+  func reviewMemory(
+    _ codeAgent: any CodeAgent, threadId: Int64, projectPath: String,
+    projectWorkspace: SQLiteWorkspace, workspacePath: String?,
+    progress: @escaping (CodeAgentProgress, CodeAgentStatistics) -> Void,
+    completion: @escaping (CodeAgentResult, CompletionReason) -> Void
+  ) {
+    submit(
+      codeAgent, threadId: threadId, prompt: ProjectMemory.reviewPrompt,
+      isMemoryEnabled: true, temporary: true, allowedTools: ToolsRegistry.memoryReviewTools,
+      projectPath: projectPath, projectWorkspace: projectWorkspace,
+      environment: ProjectEnvironment(
+        projectPath: projectPath, workspacePath: workspacePath, webSearchProvider: .disabled,
+        isMemoryReview: true),
+      progress: progress, completion: completion)
+  }
+
   /// The agent's suspended turn goes on in the environment it was asked in.
   func resume(
     _ codeAgent: any CodeAgent, threadId: Int64, projectPath: String,

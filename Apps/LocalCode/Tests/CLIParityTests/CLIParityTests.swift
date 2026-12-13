@@ -34,6 +34,71 @@ final class CLIParityTests: XCTestCase {
     try FileManager.default.removeItem(at: directory)
   }
 
+  func testReviewEditsOnlyExistingTopicBodies() throws {
+    let environment = ProjectEnvironment(
+      projectPath: directory.path, workspacePath: directory.path, isMemoryReview: true)
+    XCTAssertEqual(ToolsRegistry.memoryReviewTools, [.memory, .read, .more, .edit])
+    func edit(_ path: String, old: String = "before", new: String = "after") -> String {
+      var result = ""
+      environment.invoke(
+        ToolCall.Request(
+          function: "edit",
+          parameters: [
+            "path": .init(string: true, value: path), "old": .init(string: true, value: old),
+            "new": .init(string: true, value: new),
+          ]), context: .init(), isImageSupported: false
+      ) { result = $0.text }
+      return result
+    }
+    let body = "---\ndescription: Style\ntags: [test]\n---\n\nbefore\n"
+    let alias = directory.appendingPathComponent("project-alias")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
+    for target in ["user", "memory"] {
+      let path = ".localc/\(target)/style.md"
+      let file = directory.appendingPathComponent(path)
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(body.utf8).write(to: file)
+      XCTAssertTrue(edit(path, old: "Style").hasPrefix("Error:"))
+      XCTAssertTrue(edit(path, old: "test").hasPrefix("Error:"))
+      XCTAssertTrue(edit(path, new: "").hasPrefix("Error:"))
+      XCTAssertEqual(try Data(contentsOf: file), Data(body.utf8))
+      XCTAssertTrue(edit(path).hasPrefix("Edited"))
+      XCTAssertTrue(edit("./" + path, old: "after", new: "second").hasPrefix("Edited"))
+      XCTAssertTrue(edit(file.path, old: "second", new: "third").hasPrefix("Edited"))
+      XCTAssertTrue(
+        edit(alias.appendingPathComponent(path).path, old: "third", new: "after").hasPrefix(
+          "Edited"))
+      XCTAssertEqual(
+        try String(contentsOf: file, encoding: .utf8),
+        body.replacingOccurrences(of: "before", with: "after"))
+    }
+    for path in [
+      "notes.md", ".localc/USER.md", ".localc/MEMORY.md", ".localc/user/.hidden.md",
+      ".localc/memory/archived/old.md", ".localc/user/other.txt",
+    ] {
+      let file = directory.appendingPathComponent(path)
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(body.utf8).write(to: file)
+      XCTAssertTrue(edit(path).hasPrefix("Error:"), path)
+      XCTAssertEqual(try Data(contentsOf: file), Data(body.utf8))
+    }
+    let link = directory.appendingPathComponent(".localc/user/link.md")
+    try FileManager.default.createSymbolicLink(
+      at: link, withDestinationURL: directory.appendingPathComponent("notes.md"))
+    for path in [
+      ".localc/user/link.md", link.path, "./.localc/user/../../notes.md", ".localc/user/missing.md",
+    ] {
+      XCTAssertTrue(edit(path).hasPrefix("Error:"), path)
+    }
+    for prefix in [directory.path + "/..", directory.path + "-other"] {
+      XCTAssertTrue(edit(prefix + "/.localc/user/style.md").contains("path shown by memory"))
+    }
+    XCTAssertEqual(
+      try Data(contentsOf: directory.appendingPathComponent("notes.md")), Data(body.utf8))
+  }
+
   func testDeepSeekReasoningEffortEncoding() {
     typealias V4 = DeepSeek4CodeAgent<DeepSeek4TextGenerator>.ReasoningEffort
     typealias V41 = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>.ReasoningEffort

@@ -24,6 +24,7 @@ enum ProjectMemory {
     let target: Target
     let slug: String
     let description: String?
+    let modified: Date?
 
     var fileName: String { "\(slug).md" }
     var relativePath: String { "\(target.topicDirectoryRelativePath)/\(fileName)" }
@@ -59,6 +60,7 @@ enum ProjectMemory {
   static let maximumSlugLength = 64
   // Every topic's description is listed in the prompt, so it stays one short line.
   static let maximumTopicDescriptionLength = 160
+  static let topicReviewThreshold = 25
   static let memoryReviewInterval = 10
   static let unavailableMarker = "(unavailable; inspect this target with the memory tool)"
 
@@ -68,12 +70,13 @@ enum ProjectMemory {
   // Detailed multi-sentence notes (e.g., corrections with Why:/How to apply:) go into topic files.
   // Source comparison and wording rationale: Apps/LocalCode/DDDoc/ProjectMemory.md, section 12.
   static let reviewPrompt = """
-    Review the conversation and consider saving to memory if appropriate:
+    Review the conversation and update memory if needed.
 
     1. USER.md (and .localc/user/ topic files): Has the user revealed things about themselves — their persona, preferences, work style, or standing expectations/corrections about how you should collaborate?
     2. MEMORY.md (and .localc/memory/ topic files): Did any durable project or environment fact, convention, tool quirk, or constraint emerge that is not already in project instructions?
+    3. Is anything saved now wrong, outdated, or duplicated? Compare only facts about the same subject and scope. Different environments, components, or users can have different rules.
 
-    Read both targets with the memory tool before making changes (and use read to inspect any relevant topic file). Keep one-sentence facts inline in USER.md or MEMORY.md; when a correction or note needs rationale (such as Why: and How to apply:), save or update a topic file by passing detail on memory. Briefly report what changed. If nothing needs saving, say "Nothing to save."
+    Use the memory tool to read the user target, then the memory target. Omit the action both times. Use read to inspect relevant topic files before making changes. Do not save one-time exceptions or instructions for using the memory tool. Keep one-sentence facts inline. Correct existing entries in place. Use edit for small corrections to an existing topic body. Use memory for inline entries, topic descriptions, and creating, replacing or removing topics. To replace a topic, give its current path, the description as text, and the full updated body as detail. Merge duplicate topics, preserving unique details before removing a redundant topic. Inline removal is permanent. Keep inline entries unless the user explicitly asks to forget them or corrects the same fact. If unsure, leave it alone. Only memory, read, more and edit are available. Briefly report changes or say "Nothing to change."
     """
 
   static func parse(_ data: Data) throws -> [String] {
@@ -238,6 +241,59 @@ enum ProjectMemory {
     return try body(dotLocalc)
   }
 
+  // Review shares the ordinary edit syntax and line tags, but can only change an active
+  // topic's body. The header contributes to the frozen index and must go through memory.
+  static func editTopic(
+    projectPath: String?, path: String, apply: (inout String) throws -> String
+  ) throws -> String {
+    let components = path.components(separatedBy: "/")
+    let prefix = components.dropLast(3)
+    let parts = Array(components.suffix(3))
+    // Resolve aliases of the project root (such as /tmp and /private/tmp) only.
+    // Keep the topic path literal so its directory and file symlink checks still apply.
+    let inProject: Bool
+    if path.hasPrefix("/"), !prefix.contains("..") {
+      let root = URL(fileURLWithPath: prefix.joined(separator: "/") + "/", isDirectory: true)
+      inProject =
+        try root.resolvingSymlinksInPath().path == projectRootURL(projectPath: projectPath).path
+    } else {
+      inProject = prefix.allSatisfy { $0 == "." }
+    }
+    guard inProject, parts.count == 3, parts[0] == ".localc",
+      let target = Target(rawValue: parts[1]),
+      isValidTopicFileName(parts[2])
+    else {
+      throw Error.invalidArguments(
+        "Review can edit only existing topics. Copy the exact .localc/user/ or .localc/memory/ path shown by memory."
+      )
+    }
+    return try withLock(projectPath: projectPath, createDirectory: false) { _ in
+      let file = try topicFileURL(projectPath: projectPath, target: target, fileName: parts[2])
+      guard let data = try? Data(contentsOf: file),
+        var content = String(data: data, encoding: .utf8)
+      else { throw Error.invalidFile("Read an existing UTF-8 topic file before editing it.") }
+      let header = splitFrontmatter(content).header
+      let result = try apply(&content)
+      let updated = splitFrontmatter(content)
+      guard updated.header == header else {
+        throw Error.invalidArguments(
+          "Use memory to change a topic description. Edit only the body.")
+      }
+      guard !updated.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw Error.invalidArguments("Use memory to remove a topic instead of emptying it.")
+      }
+      let newData = Data(content.utf8)
+      if newData != data {
+        guard
+          try topicFileURL(projectPath: projectPath, target: target, fileName: parts[2]) == file,
+          try Data(contentsOf: file) == data
+        else { throw Error.changed }
+        try newData.write(to: file, options: .atomic)
+      }
+      return result
+    }
+  }
+
   static func read(_ file: URL) throws -> Data? {
     guard FileManager.default.fileExists(atPath: file.path) else { return nil }
     let handle = try FileHandle(forReadingFrom: file)
@@ -263,7 +319,7 @@ enum ProjectMemory {
       throw Error.invalidPath
     }
     let names = try FileManager.default.contentsOfDirectory(atPath: rawDirectory.path)
-    var validNames = [String]()
+    var topics = [TopicEntry]()
     for name in names {
       guard isValidTopicFileName(name) else { continue }
       let file = rawDirectory.appendingPathComponent(name)
@@ -271,18 +327,17 @@ enum ProjectMemory {
         attributes[.type] as? FileAttributeType == .typeRegular,
         file.resolvingSymlinksInPath().path == file.path
       else { continue }
-      validNames.append(name)
+      topics.append(
+        TopicEntry(
+          target: target, slug: String(name.dropLast(3)),
+          description: readFrontmatterDescription(from: file),
+          modified: attributes[.modificationDate] as? Date))
     }
-    validNames.sort { lhs, rhs in
-      let lowerLHS = lhs.lowercased()
-      let lowerRHS = rhs.lowercased()
+    return topics.sorted { lhs, rhs in
+      let lowerLHS = lhs.fileName.lowercased()
+      let lowerRHS = rhs.fileName.lowercased()
       if lowerLHS != lowerRHS { return lowerLHS < lowerRHS }
-      return lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
-    }
-    return validNames.map { name in
-      let file = rawDirectory.appendingPathComponent(name)
-      let description = readFrontmatterDescription(from: file)
-      return TopicEntry(target: target, slug: String(name.dropLast(3)), description: description)
+      return lhs.fileName.utf8.lexicographicallyPrecedes(rhs.fileName.utf8)
     }
   }
 
@@ -304,7 +359,7 @@ enum ProjectMemory {
 
   private static func splitFrontmatter(
     _ content: String
-  ) -> (metadata: [String: Any]?, hasValidFrontmatter: Bool, body: String) {
+  ) -> (metadata: [String: Any]?, header: String?, body: String) {
     var normalized = content
     if normalized.hasPrefix("\u{feff}") { normalized.removeFirst() }
     normalized = normalized.replacingOccurrences(of: "\r\n", with: "\n")
@@ -315,17 +370,17 @@ enum ProjectMemory {
         $0.trimmingCharacters(in: .whitespaces) == "---"
       })
     else {
-      return (nil, false, normalized)
+      return (nil, nil, normalized)
     }
     let yaml = lines[1..<closingIndex].joined(separator: "\n")
     let body = lines[(closingIndex + 1)...].joined(separator: "\n")
     if yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return ([:], true, body)
+      return ([:], yaml, body)
     }
     if let parsed = (try? Yams.load(yaml: yaml)) as? [String: Any] {
-      return (parsed, true, body)
+      return (parsed, yaml, body)
     }
-    return (nil, false, normalized)
+    return (nil, nil, normalized)
   }
 
   private static func frontmatterHeader(
@@ -373,14 +428,14 @@ enum ProjectMemory {
   {
     let split = splitFrontmatter(existingContent)
     let header = try frontmatterHeader(description: description, metadata: split.metadata)
-    if split.hasValidFrontmatter {
+    if split.header != nil {
       return split.body.isEmpty ? header : "\(header)\(split.body)"
     }
     let body = split.body.trimmingCharacters(in: .newlines)
     return body.isEmpty ? header : "\(header)\n\(body)\n"
   }
 
-  static func deriveSlug(from text: String, existingFileNames: Set<String> = []) -> String {
+  static func deriveSlug(from text: String) -> String {
     let transliterated =
       text.applyingTransform(.toLatin, reverse: false)?
       .applyingTransform(.stripDiacritics, reverse: false) ?? text
@@ -398,51 +453,17 @@ enum ProjectMemory {
     }
     if !current.isEmpty { words.append(current) }
 
-    func truncated(_ words: [String], maxLength: Int) -> String {
-      guard !words.isEmpty else { return "" }
-      var result = ""
-      for word in words {
-        if result.isEmpty {
-          result = String(word.prefix(maxLength))
-        } else if result.count + 1 + word.count <= maxLength {
-          result += "-\(word)"
-        } else {
-          break
-        }
-      }
-      return result
-    }
-
-    let base: String
-    if !words.isEmpty {
-      base = truncated(words, maxLength: maximumSlugLength)
-    } else {
+    guard let first = words.first else {
       let digest = SHA256.hash(data: Data(text.utf8))
       let hex = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
-      base = "note-\(hex)"
+      return "note-\(hex)"
     }
-
-    let existingLowercased = Set(existingFileNames.map { $0.lowercased() })
-    if !existingLowercased.contains("\(base).md") {
-      return base
+    var slug = String(first.prefix(maximumSlugLength))
+    for word in words.dropFirst() {
+      guard slug.count + 1 + word.count <= maximumSlugLength else { break }
+      slug += "-" + word
     }
-    var suffixNumber = 2
-    while true {
-      let suffix = "-\(suffixNumber)"
-      let allowedBaseLength = max(1, maximumSlugLength - suffix.count)
-      let prefix: String
-      if !words.isEmpty {
-        let bounded = truncated(words, maxLength: allowedBaseLength)
-        prefix = bounded.isEmpty ? String(base.prefix(allowedBaseLength)) : bounded
-      } else {
-        prefix = String(base.prefix(allowedBaseLength))
-      }
-      let candidate = "\(prefix)\(suffix)"
-      if !existingLowercased.contains("\(candidate).md") {
-        return candidate
-      }
-      suffixNumber += 1
-    }
+    return slug
   }
 
   static func synthesizedBody(entries: [String], topics: [TopicEntry]) -> String {
@@ -514,7 +535,24 @@ enum ProjectMemory {
       usage =
         "\(count) / \(target.limit) inline characters used, \(left) left. If a new one-line entry does not fit, make room first rather than putting it in its own topic file."
     }
-    let body = synthesizedBody(entries: entries, topics: topics)
+    if topics.count >= topicReviewThreshold {
+      usage +=
+        "\n\(topics.count) active topics. Before adding another, merge overlapping notes or remove clearly obsolete ones. Keep distinct scopes separate."
+    }
+    // Modification dates help the model inspect conflicts. They must not affect snapshot equality.
+    let body: String
+    if isRead && !topics.isEmpty {
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withFullDate]
+      formatter.timeZone = .current
+      let lines = topics.map { topic in
+        topic.renderedLine
+          + (topic.modified.map { " — modified \(formatter.string(from: $0))" } ?? "")
+      }
+      body = (entries + lines).joined(separator: "\n§\n")
+    } else {
+      body = synthesizedBody(entries: entries, topics: topics)
+    }
     return body.isEmpty ? "\(usage)\nNo entries." : "\(usage)\n\nCurrent contents:\n\(body)"
   }
 
@@ -578,11 +616,26 @@ enum ProjectMemory {
       func createTopicFile(description: String, fileContent: String) throws -> String {
         let topicDirectory = try topicDirectoryURL(
           projectPath: projectPath, target: target, createDirectory: true)
-        let existingNames = Set(
-          (try? FileManager.default.contentsOfDirectory(atPath: topicDirectory.path)) ?? [])
-        let slug = deriveSlug(from: description, existingFileNames: existingNames)
+        let slug = deriveSlug(from: description)
+        let name = "\(slug).md"
+        let label = sanitizeSingleLine(description).lowercased()
+        if let match = originalTopics.first(where: { $0.description?.lowercased() == label }) {
+          throw Error.invalidArguments(
+            "Topic already exists at \(match.relativePath). Read it first. Use edit for a small correction or replace with the current path as old_text, the description as text, and the full updated body as detail."
+          )
+        }
+        if let match = originalTopics.first(where: { $0.fileName.lowercased() == name }) {
+          throw Error.invalidArguments(
+            "This description produces the same filename as \(match.relativePath). For a distinct topic, put distinguishing words first so the filename differs. For the same topic, read it and use edit or replace with the current path as old_text, the description as text, and the full updated body as detail."
+          )
+        }
+        // Also refuse occupied names excluded from the active listing (directories and symlinks).
+        guard
+          try !FileManager.default.contentsOfDirectory(atPath: topicDirectory.path)
+            .contains(where: { $0.lowercased() == name })
+        else { throw Error.invalidPath }
         let topicFile = try topicFileURL(
-          projectPath: projectPath, target: target, fileName: "\(slug).md", createDirectory: false)
+          projectPath: projectPath, target: target, fileName: name, createDirectory: false)
         try Data(fileContent.utf8).write(to: topicFile, options: .atomic)
         return "\(target.topicDirectoryRelativePath)/\(slug).md"
       }
@@ -621,8 +674,10 @@ enum ProjectMemory {
           entries[$0].range(of: oldText, options: .literal) != nil
         }
         let trimmedOld = oldText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = trimmedOld.replacingOccurrences(
+          of: #" — modified [0-9]{4}-[0-9]{2}-[0-9]{2}$"#, with: "", options: .regularExpression)
         let topicMatches = originalTopics.filter { topic in
-          trimmedOld == topic.renderedLine || trimmedOld == topic.relativePath
+          link == topic.renderedLine || trimmedOld == topic.relativePath
             || trimmedOld == topic.fileName
         }
         if !inlineMatches.isEmpty && !topicMatches.isEmpty {
@@ -701,6 +756,14 @@ enum ProjectMemory {
             newEntries: entries, newTopics: updatedTopics, didWrite: true)
         }
         guard let text else { throw Error.invalidArguments("replace requires text.") }
+        let label = sanitizeSingleLine(text).lowercased()
+        if label != topic.description?.lowercased(),
+          let match = originalTopics.first(where: { $0.description?.lowercased() == label })
+        {
+          throw Error.invalidArguments(
+            "That description already belongs to \(match.relativePath). Choose a distinct description or merge the topics."
+          )
+        }
         let existingData = try Data(contentsOf: topicFile)
         guard let existingContent = String(data: existingData, encoding: .utf8) else {
           throw Error.invalidFile("\(topic.relativePath) must be UTF-8 text.")

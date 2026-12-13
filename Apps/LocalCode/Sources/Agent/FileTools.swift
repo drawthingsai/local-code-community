@@ -670,6 +670,12 @@ public struct EditTool {
     guard var content = String(data: data, encoding: .utf8) else {
       throw FileToolError.notUTF8(path)
     }
+    let editMessage = try apply(to: &content)
+    try Data(content.utf8).write(to: url, options: .atomic)
+    return editMessage
+  }
+
+  func apply(to content: inout String) throws -> String {
     let editMessage: String
     if let taggedLines = lines {
       guard let new = new else { throw FileToolError.missingReplacement }
@@ -755,7 +761,6 @@ public struct EditTool {
     } else {
       throw FileToolError.invalidEditRequest
     }
-    try Data(content.utf8).write(to: url, options: .atomic)
     return editMessage
   }
 

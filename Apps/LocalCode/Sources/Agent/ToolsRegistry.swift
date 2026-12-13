@@ -168,6 +168,8 @@ private func webToolErrorResponse(
 #endif
 
 public enum ToolsRegistry {
+  static let memoryReviewTools: Set<Tool> = [.memory, .read, .more, .edit]
+
   public enum Tool: String, CaseIterable, Sendable {
     case bash
     case bashStatus = "bash_status"
@@ -319,12 +321,16 @@ public enum ToolsRegistry {
     /// `isImageSupported` returns images bash commands write instead of stripping them.
     public func invoke(
       context: BashToolContext = .init(), isImageSupported: Bool = false,
-      completion: @escaping (ToolResponse) -> Void
+      isMemoryReview: Bool = false, completion: @escaping (ToolResponse) -> Void
     ) {
       #if canImport(UIKit)
         let completion = ProtectedData.reportingLock(completion)
       #endif
       let textCompletion: (String) -> Void = { text in completion(ToolResponse(text: text)) }
+      if isMemoryReview && !ToolsRegistry.memoryReviewTools.contains(tool) {
+        textCompletion("Error: Only memory, read, more and edit are available during review.")
+        return
+      }
       switch self {
       case .view(let tool):
         tool.invoke(context: context, completion: completion)
@@ -344,6 +350,16 @@ public enum ToolsRegistry {
         tool.invoke(
           permittedDirectoryURLs: context.permittedDirectoryURLs, completion: textCompletion)
       case .edit(let tool):
+        if isMemoryReview {
+          do {
+            textCompletion(
+              try ProjectMemory.editTopic(
+                projectPath: tool.projectPath, path: tool.path, apply: tool.apply(to:)))
+          } catch {
+            textCompletion("Error: \(error.localizedDescription)")
+          }
+          return
+        }
         tool.invoke(
           permittedDirectoryURLs: context.permittedDirectoryURLs, completion: textCompletion)
       case .search(let tool):

@@ -96,7 +96,10 @@ extension MemoryContext {
       .localc/user/ or .localc/memory/. Topic files are listed automatically below as
       [<description>](.localc/<target>/<slug>.md) (do not add links to USER.md or
       MEMORY.md); use ordinary read and edit on those paths to inspect or update them.
-      Avoid duplicates, task progress, TODOs,
+      Update the existing entry or topic instead of adding another about the same subject.
+      Read relevant topics first. Fix or remove information that turned out to be wrong.
+      Preserve unrelated details and distinct scopes. If unsure, keep the entry.
+      Avoid task progress, TODOs,
       logs, secrets, and facts already covered by project instructions or easily
       recovered from current code. Keep procedures in the existing skill workflow.
 

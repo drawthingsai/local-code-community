@@ -3989,11 +3989,9 @@ extension ChatWorkflow: ChatInputControllerDelegate {
         mode: .bringup(startTime: startTime))
     }
     activeMemoryReviews.insert(ObjectIdentifier(codeAgent))
-    scheduler.ask(
-      codeAgent, threadId: threadId, ProjectMemory.reviewPrompt,
-      isMemoryEnabled: true,
-      temporary: true, allowedTools: [.memory, .read, .more], projectPath: projectPath,
-      projectWorkspace: projectWorkspace, workspacePath: workspacePath, webSearchProvider: .disabled
+    scheduler.reviewMemory(
+      codeAgent, threadId: threadId, projectPath: projectPath,
+      projectWorkspace: projectWorkspace, workspacePath: workspacePath
     ) { [weak self, weak scheduler] progress, _ in
       let bashUserInteraction = codeAgent.bashUserInteraction
       DispatchQueue.main.async {

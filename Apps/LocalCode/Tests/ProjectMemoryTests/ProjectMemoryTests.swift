@@ -371,15 +371,6 @@ struct ProjectMemoryTests {
     #expect(!longSlug.hasSuffix("-"))
     #expect(longSlug == "this-is-a-deliberately-very-long-topic-description-that-exceeds")
 
-    // Case-insensitive collision suffixing per directory.
-    #expect(
-      ProjectMemory.deriveSlug(from: "Bazel Flags", existingFileNames: ["Bazel-Flags.md"])
-        == "bazel-flags-2")
-    #expect(
-      ProjectMemory.deriveSlug(
-        from: "Bazel Flags", existingFileNames: ["bazel-flags.md", "bazel-flags-2.md"])
-        == "bazel-flags-3")
-
     // Updating description or body keeps slug fixed; empty detail preserves body and never deletes.
     #expect(
       invoke(
@@ -399,6 +390,108 @@ struct ProjectMemoryTests {
     let updated = try String(contentsOf: fileURL, encoding: .utf8)
     #expect(updated.contains("description: Bazel flags and caching"))
     #expect(updated.contains("Original body line 1.\nOriginal body line 2."))
+  }
+
+  @Test func topicCollisionRefusesAppendAndPromotionWithoutChangingEitherFile() throws {
+    let root = try project()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let dir = try ProjectMemory.topicDirectoryURL(
+      projectPath: root.path, target: .memory, createDirectory: true)
+    let file = dir.appendingPathComponent("Bazel-Flags.md")
+    let original = Data("---\ndescription: Build settings\n---\nKeep me.\n".utf8)
+    try original.write(to: file)
+    _ = invoke(["target": "memory", "action": "append", "text": "Inline rule."], project: root)
+    for fields in [
+      ["target": "memory", "action": "append", "text": "Bazel flags!", "detail": "Other."],
+      ["target": "memory", "action": "append", "text": "Build settings", "detail": "Keep me."],
+      [
+        "target": "memory", "action": "replace", "old_text": "Inline rule.", "text": "Bazel flags",
+        "detail": "Other.",
+      ],
+    ] {
+      let error = invoke(fields, project: root)
+      #expect(error.hasPrefix("Error:"))
+      #expect(error.contains(".localc/memory/Bazel-Flags.md"))
+      #expect(error.contains("replace"))
+      #expect(error.contains("Inline rule."))
+    }
+    #expect(try Data(contentsOf: file) == original)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["Bazel-Flags.md"])
+    #expect(
+      invoke(
+        [
+          "target": "user", "action": "append", "text": "Bazel flags", "detail": "Different scope.",
+        ], project: root
+      ).hasPrefix("Saved topic file"))
+  }
+
+  @Test func distinctTopicsNeedDistinctFilenamePrefixesAndDescriptions() throws {
+    let root = try project()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let prefix = "Access procedures for the staging environment of the payments service in the "
+    let eu = prefix + "EU region"
+    let us = prefix + "US region"
+    #expect(ProjectMemory.deriveSlug(from: eu) == ProjectMemory.deriveSlug(from: us))
+    func append(_ title: String) -> String {
+      invoke(
+        ["target": "memory", "action": "append", "text": title, "detail": "Body."], project: root)
+    }
+    #expect(append(eu).hasPrefix("Saved"))
+    let conflict = append(us)
+    #expect(conflict.contains("distinguishing words first"))
+    #expect(conflict.contains("description as text"))
+    #expect(append("US payments").hasPrefix("Saved"))
+    let file = root.appendingPathComponent(".localc/memory/us-payments.md")
+    let original = try Data(contentsOf: file)
+    for detail in ["", "New body."] {
+      let result = invoke(
+        [
+          "target": "memory", "action": "replace", "old_text": "us-payments.md",
+          "text": eu.uppercased(), "detail": detail,
+        ], project: root)
+      #expect(result.hasPrefix("Error:"))
+      #expect(result.contains(ProjectMemory.deriveSlug(from: eu)))
+      #expect(try Data(contentsOf: file) == original)
+    }
+  }
+
+  @Test func topicPressureAndModificationDatesAreToolFeedbackOnly() throws {
+    let root = try project()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let dir = try ProjectMemory.topicDirectoryURL(
+      projectPath: root.path, target: .user, createDirectory: true)
+    for i in 1..<25 {
+      try Data("Body".utf8).write(to: dir.appendingPathComponent("note-\(i).md"))
+    }
+    #expect(!invoke(["target": "user"], project: root).contains("active topics"))
+    let write = invoke(
+      ["target": "user", "action": "append", "text": "Style", "detail": "Concise."], project: root)
+    #expect(write.contains("25 active topics"))
+    #expect(!write.contains(" — modified "))
+    let frozen = MemoryContext.load(projectPath: root.path)
+    // 11 pm on January 1 in this target's America/New_York time zone.
+    let date = try #require(ISO8601DateFormatter().date(from: "2024-01-02T04:00:00Z"))
+    try FileManager.default.setAttributes(
+      [.modificationDate: date],
+      ofItemAtPath: dir.appendingPathComponent("style.md").path)
+    let read = response(["target": "user"], project: root)
+    guard case .text(let text)? = read.content.first else {
+      Issue.record("Missing read")
+      return
+    }
+    #expect(text.contains("25 active topics"))
+    let displayed = "[Style](.localc/user/style.md) — modified 2024-01-01"
+    #expect(text.contains(displayed))
+    #expect(read.memory?.text == frozen.user)
+    #expect(frozen == MemoryContext.load(projectPath: root.path))
+    #expect(!frozen.renderedContext().contains(" — modified "))
+    #expect(!frozen.renderedContext().contains("active topics"))
+    #expect(!invoke(["target": "memory"], project: root).contains("active topics"))
+    let removed = invoke(
+      ["target": "user", "action": "remove", "old_text": displayed],
+      project: root)
+    #expect(removed.hasPrefix("Removed"))
+    #expect(!removed.contains("active topics"))
   }
 
   @Test func topicSelectorsAreStrictlyExactPathBearingAndRejectStaleOrAmbiguous() throws {
@@ -759,7 +852,8 @@ struct ProjectMemoryTests {
     #expect(!ProjectMemory.reviewPrompt.contains("??"))
     #expect(ProjectMemory.reviewPrompt.contains(".localc/user/"))
     #expect(ProjectMemory.reviewPrompt.contains(".localc/memory/"))
-    #expect(ProjectMemory.reviewPrompt.contains("detail"))
+    #expect(ProjectMemory.reviewPrompt.contains("description as text"))
+    #expect(ProjectMemory.reviewPrompt.contains("Use edit for small corrections"))
     for prompt in [
       systemPromptForDeepSeek4, systemPromptForDeepSeek4_1, systemPromptForQwen3_5,
       systemPromptForQwen4, systemPromptForGLM5_3, systemPromptForInkling2,

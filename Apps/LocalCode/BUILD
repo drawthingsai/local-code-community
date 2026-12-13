@@ -595,6 +595,8 @@ swift_test(
         "Sources/Agent/ToolCallParser.swift",
         "Sources/Agent/ToolSubtitleMoment.swift",
     ] + glob(["Tests/ProjectMemoryTests/**/*.swift"]),
+    # The local date of a late evening edit must differ from its UTC date.
+    env = {"TZ": "America/New_York"},
     deps = [
         "//Libraries/Localization",
         "//Libraries/ProjectHistoryManager",
