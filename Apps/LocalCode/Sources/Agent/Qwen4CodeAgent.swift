@@ -1096,7 +1096,7 @@ public final class Qwen4CodeAgent: CodeAgent {
               }
               // A summary that fills the context has run away.
               if compactionState == .handoffSummary, !didPause, !stoppedByUser,
-                contextTokens.count + tokens.count >= Self.maximumContextLength
+                contextTokens.count + tokens.count >= Qwen4TextGenerator.maximumContextLength
               {
                 didFillContext = true
                 return .abort
@@ -1262,7 +1262,7 @@ public final class Qwen4CodeAgent: CodeAgent {
               // Run it again with another seed, unless that can't help: a greedy summary without
               // thinking repeats itself, and a full context has no room for one.
               if thinkingBudget > 0 || !deterministic,
-                Self.maximumContextLength - generation.baseContextTokens.count
+                Qwen4TextGenerator.maximumContextLength - generation.baseContextTokens.count
                   >= Self.minimumGenerationReserve / 2
               {
                 state.seed &+= 1

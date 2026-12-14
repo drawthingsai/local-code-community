@@ -308,7 +308,7 @@ final class ChatWorkflow: Workflow {
         textGenerator = Qwen4TextGenerator(
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
           ngramFilePath: LLMZoo.filePathForModelDownloaded(ngram),
-          chunkedPrefillMaxLength: chunkedPrefillMaxLength)
+          chunkedPrefillMaxLength: chunkedPrefillMaxLength, weightsStreaming: weightsStreaming)
       case .glm_5_3_flash:
         textGenerator = GLM5_3TextGenerator(
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
@@ -615,20 +615,20 @@ final class ChatWorkflow: Workflow {
   }
 
   func applicationDidReceiveMemoryWarning() {
-    // Inkling 2 Mini's prefill and decode loops take the warning at their next step. The generation
+    // Inkling 2 Mini and Qwen 4 take the warning at their next step. The generation
     // queue garbage-collects as soon as it is free, and an idle model unloads as it does after the
     // Model Idle Timeout. Weights in use stay, as a turn would only load them again.
-    Inkling2MiniTextGenerator.MemoryWarning.post()
+    GenerationMemoryWarning.post()
     queue.async { [graph] in graph.garbageCollect() }
     modelIdleTimer?.unloadIfIdle()
   }
 
   func sceneDidEnterBackground() {
-    Inkling2MiniTextGenerator.BackgroundPause.enterBackground()
+    GenerationBackgroundPause.enterBackground()
   }
 
   func sceneWillEnterForeground() {
-    Inkling2MiniTextGenerator.BackgroundPause.enterForeground()
+    GenerationBackgroundPause.enterForeground()
   }
 
   func applicationWillTerminate() {
@@ -645,7 +645,7 @@ final class ChatWorkflow: Workflow {
     }
     // A turn paused in the background would otherwise wait for the foreground, and its hibernation
     // with it.
-    Inkling2MiniTextGenerator.BackgroundPause.terminate()
+    GenerationBackgroundPause.terminate()
     hibernationGroup.wait()
     stopProjectSecurityScopedResourceAccess()
     // Projects left to their cloud turns finish their writes too.
@@ -1173,7 +1173,7 @@ final class ChatWorkflow: Workflow {
       guard let ngram = specification.engram else { return nil }
       return Qwen4TextGenerator(
         filePath: filePath, ngramFilePath: LLMZoo.filePathForModelDownloaded(ngram),
-        chunkedPrefillMaxLength: chunkedPrefillMaxLength)
+        chunkedPrefillMaxLength: chunkedPrefillMaxLength, weightsStreaming: weightsStreaming)
     case .glm_5_3_flash:
       return GLM5_3TextGenerator(
         filePath: filePath, chunkedPrefillMaxLength: chunkedPrefillMaxLength,

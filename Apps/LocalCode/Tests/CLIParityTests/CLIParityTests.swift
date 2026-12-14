@@ -247,6 +247,20 @@ final class CLIParityTests: XCTestCase {
     XCTAssertEqual(try command.specification().version, .deepseek_4_1_flash)
   }
 
+  func testQwen4WeightsStreamingSelection() throws {
+    let model = "qwen_4_35b_a3b_i4x.ckpt"
+    let agent = try XCTUnwrap(
+      LocalCodeCLI.parseAsRoot([
+        "local-agent", "--model", model, "--message", "hello", "--weights-streaming", "8",
+      ]) as? LocalAgentCLI)
+    XCTAssertEqual(agent.weightsStreaming, 8)
+    let speedometer = try XCTUnwrap(
+      LocalCodeCLI.parseAsRoot([
+        "speedometer", "--model", model, "--weights-streaming", "0",
+      ]) as? SpeedometerCLI)
+    XCTAssertEqual(speedometer.weightsStreaming, 0)
+  }
+
   func testEveryAppModelCanBeSelectedByFileAndName() throws {
     for model in LLMZoo.builtinSpecifications {
       for identifier in [model.file, model.name] {

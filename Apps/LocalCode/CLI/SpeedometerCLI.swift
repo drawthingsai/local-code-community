@@ -41,7 +41,7 @@ struct SpeedometerCLI: ParsableCommand {
 
   @Option(
     help:
-      "Maximum DeepSeek or GLM weight tier in GiB: 8, 16, 24, 32, 40, 48, 56, 64, 72, or 0 for no streaming. Loads the largest tier at or below it that fits in available memory (72% for V4, 75% for V4.1 and GLM); 0 always loads every weight. V4 uses 48 for 56 and 64. V4 and GLM are fully resident at 72."
+      "Set the weight tier in GiB (8 through 72 in steps of 8) or use 0 to disable expert streaming. Qwen 4 and Inkling 2 Mini stream experts when the checkpoint exceeds the tier. DeepSeek and GLM load the largest tier at or below it that fits in available memory (72% for V4, 75% for V4.1 and GLM). V4 uses 48 for 56 and 64. V4 and GLM are fully resident at 72."
   )
   var weightsStreaming: Int?
 
@@ -62,11 +62,13 @@ struct SpeedometerCLI: ParsableCommand {
       throw ValidationError("--weights-streaming must be 0, 8, 16, 24, 32, 40, 48, 56, 64, or 72.")
     }
     let specification = try specification()
-    if weightsStreaming != nil, specification.version != .deepseek_4_flash,
+    if weightsStreaming != nil, specification.version != .qwen_4_35b_a3b,
+      specification.version != .deepseek_4_flash,
       specification.version != .deepseek_4_1_flash, specification.version != .glm_5_3_flash,
       specification.version != .inkling_2_small, specification.version != .inkling_2_mini
     {
-      throw ValidationError("--weights-streaming applies only to DeepSeek, GLM and Inkling models.")
+      throw ValidationError(
+        "--weights-streaming applies only to Qwen 4, DeepSeek, GLM and Inkling models.")
     }
   }
 
@@ -162,7 +164,9 @@ struct SpeedometerCLI: ParsableCommand {
       }
       speedometer = Qwen4Speedometer(
         textGenerator: Qwen4TextGenerator(
-          filePath: checkpoint, ngramFilePath: ngramPath, chunkedPrefillMaxLength: chunkLength),
+          filePath: checkpoint, ngramFilePath: ngramPath, chunkedPrefillMaxLength: chunkLength,
+          weightsStreaming: weightsStreaming.flatMap(
+            DeviceCapability.WeightsStreaming.init(rawValue:))),
         contextLengths: contextLengths, graph: graph, streamContext: stream,
         storePath: storePath, libraryURL: libraryURL, thinkingBudget: thinkingBudget,
         deterministic: deterministic)
@@ -250,7 +254,7 @@ struct SpeedometerCLI: ParsableCommand {
     let skippedLengths = contextLengths.filter { !speedometer.contextLengths.contains($0) }
     FileHandle.standardError.write(
       Data(
-        ("\(specification.name), \(chunkLength)-token prefill chunks, cache at \(storePath)\n"
+        ("\(specification.name), \(speedometer.promptLength)-token prefill chunks, cache at \(storePath)\n"
           + (skippedLengths.isEmpty
             ? ""
             : "Skipping \(skippedLengths) for the model's context window, the prefill chunk, or this device's memory.\n"))
@@ -282,7 +286,8 @@ struct SpeedometerCLI: ParsableCommand {
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
       try encoder.encode(
         SpeedometerCLIResult(
-          model: specification.file, chunkedPrefillMaxLength: chunkLength, readings: readings)
+          model: specification.file, chunkedPrefillMaxLength: speedometer.promptLength,
+          readings: readings)
       ).write(to: AgentCLIOptions.fileURL(resultJSON))
     }
     if let signalNumber = interrupt.signalNumber {

@@ -207,11 +207,13 @@ private final class Probe: ServeControllerDelegate {
         chunkedPrefillMaxLength: chunk)
     case "qwen_4_35b_a3b":
       let url = URL(fileURLWithPath: modelPath)
-      let name = url.deletingPathExtension().lastPathComponent
+      let ngram =
+        LLMZoo.specificationForModel(url.lastPathComponent)?.engram
+        ?? "\(url.deletingPathExtension().lastPathComponent).ngram"
       return Qwen4TextGenerator(
         filePath: modelPath,
-        ngramFilePath: url.deletingLastPathComponent().appendingPathComponent("\(name).ngram")
-          .path, chunkedPrefillMaxLength: chunk)
+        ngramFilePath: url.deletingLastPathComponent().appendingPathComponent(ngram).path,
+        chunkedPrefillMaxLength: chunk, weightsStreaming: weightsStreaming)
     case "deepseek_4":
       return DeepSeek4TextGenerator(
         filePath: modelPath, chunkedPrefillMaxLength: chunk, weightsStreaming: weightsStreaming)

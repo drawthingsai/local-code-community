@@ -59,6 +59,13 @@ reading's prefill starts after a 20-second cool-down, so the heat of the warm-up
 or the reading before it doesn't slow it; the seconds column includes that wait. Thinking and
 sampling follow `--thinking-budget` and `--deterministic`, as for the agents.
 
+For Qwen 4 and Inkling 2 Mini, `local-agent` and `speedometer` stream routed experts
+by default on devices with less than 32 GiB of RAM. Pass `--weights-streaming 0`
+to keep all experts resident. A nonzero tier (8 through 72 in steps of 8) enables
+the device's streaming plan when the checkpoint exceeds that many GiB. Streaming
+limits prefill chunks to 1,024 tokens. Qwen 4 reads its separate n-gram table on
+demand through 72 GiB of RAM and maps it above 72 GiB.
+
 For DeepSeek, `--weights-streaming 8|16|32|48|0` selects the expert memory policy;
 zero disables streaming. Its default follows `DeviceCapability`. The default
 prefill chunk size follows the app's memory policy, and can be overridden with

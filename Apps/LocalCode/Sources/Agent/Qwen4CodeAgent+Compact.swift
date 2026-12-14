@@ -3,16 +3,17 @@ import ProjectHistoryManager
 import Tokenizer
 
 extension Qwen4CodeAgent {
-  // The model reads a million tokens. The agent keeps to the 256K the text generator's caches
-  // are sized for, so prefill and decoding remain acceptably fast. A turn that runs on, such as a
-  // tool call that writes a long file, stops short of it to leave the summary the reserve.
-  static var maximumContextLength: Int { 256 * 1_024 }
-  static var maximumTokenLengthToStop: Int { maximumContextLength - minimumGenerationReserve }
-  static var contextCheckpointCompactionTokenThreshold: Int { 208 * 1_024 }
-  static var contextCheckpointCompactionHistoryTokenBudget: Int { 64 * 1_024 }
+  // As with Inkling 2 Mini, compact against a 64K window below 32 GiB. The caches
+  // leave room for a turn and its summary to run past that window on a 24 GiB device.
+  static var maximumContextLength: Int { Qwen4TextGenerator.contextWindowLength }
+  static var maximumTokenLengthToStop: Int {
+    Qwen4TextGenerator.maximumContextLength - minimumGenerationReserve
+  }
+  static var contextCheckpointCompactionTokenThreshold: Int { maximumContextLength / 16 * 13 }
+  static var contextCheckpointCompactionHistoryTokenBudget: Int { maximumContextLength / 4 }
   static var minimumGenerationReserve: Int { 8_192 }
-  static var readResponsePreviewTokenThreshold: Int { 65_536 }
-  static var toolResponseExternalizationTokenThreshold: Int { 32_768 }
+  static var readResponsePreviewTokenThreshold: Int { maximumContextLength / 4 }
+  static var toolResponseExternalizationTokenThreshold: Int { maximumContextLength / 8 }
 
   static var contextCheckpointCompactionPrompt: String {
     """

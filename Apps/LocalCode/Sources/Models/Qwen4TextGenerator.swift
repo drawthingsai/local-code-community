@@ -1,4 +1,5 @@
 import BinaryResources
+import DataModels
 import Foundation
 import LLM
 import NNC
@@ -10,10 +11,12 @@ import os.lock
 /// Loaded model storage is shared by copies. KV state belongs to the caller's session; use the same
 /// graph and generator while continuing a session.
 public struct Qwen4TextGenerator: TextGenerator {
-  // About 256K tokens of key/value, indexer and pooled rows over 10 QSA layers, plus the Gated
-  // DeltaNet states.
-  public static let estimatedKVCacheSize: UInt64 = 6 * 1_024 * 1_024 * 1_024
-  static let maximumContextLength = 256 * 1_024
+  // Each of 10 QSA layers keeps 1,024 FP16 key/value elements and 128 indexer elements
+  // per token, plus 128 pooled elements per four tokens. The two sets of Gated DeltaNet
+  // and PLE states take another 123 MiB, including the FP32 recurrent matrices.
+  public static var estimatedKVCacheSize: UInt64 {
+    return UInt64(maximumContextLength) * 23_680 + 123 * 1_024 * 1_024
+  }
   private static var ngramMapping: TensorFileMapping {
     return ProcessInfo.processInfo.physicalMemory > 72 * 1_024 * 1_024 * 1_024 ? .mapped : .onDemand
   }
@@ -140,6 +143,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     // Tools may start before the decoder continuation returns. Reset waits for that decode to
     // finish; subsequent decoding can immediately reload.
     var lock = os_unfair_lock()
+    private let configuration: Qwen4ModelConfiguration
     var isLoaded = false
     var ngramTable: Tensor<UInt8>?
     private var cachedModel: ModelBuilder<(cached: Int, count: Int)>?
@@ -148,10 +152,11 @@ public struct Qwen4TextGenerator: TextGenerator {
     // decodes their rows from the table itself, and takes image rows in place of placeholders.
     var model: ModelBuilder<(cached: Int, count: Int)> {
       if let cachedModel { return cachedModel }
+      let configuration = self.configuration
       let model = ModelBuilder { (shape: (cached: Int, count: Int), _) in
         Qwen4CausalLM(
           Float16.self, tokenLength: shape.count, cachedTokenLength: shape.cached,
-          configuration: .qwen4_35BA3B)
+          configuration: configuration)
       }
       model.maxConcurrency = .limit(4)
       cachedModel = model
@@ -173,6 +178,10 @@ public struct Qwen4TextGenerator: TextGenerator {
       return vision
     }
 
+    init(configuration: Qwen4ModelConfiguration) {
+      self.configuration = configuration
+    }
+
     func reset() {
       os_unfair_lock_lock(&lock)
       defer { os_unfair_lock_unlock(&lock) }
@@ -186,7 +195,8 @@ public struct Qwen4TextGenerator: TextGenerator {
   }
 
   // Copies share model storage. Graphs and conversation caches stay on the generation queue.
-  private let storage = Storage()
+  private let storage: Storage
+  private let configuration: Qwen4ModelConfiguration
   public let filePath: String
   /// The n-gram table Qwen4Converter writes beside the store (`--ngram-output`).
   public let ngramFilePath: String
@@ -194,10 +204,108 @@ public struct Qwen4TextGenerator: TextGenerator {
   private static let recentStatisticsLimit = 3
   private var recentInteractionStatistics = [Statistics]()
 
-  public init(filePath: String, ngramFilePath: String, chunkedPrefillMaxLength: Int = 2_048) {
+  private let weightsStreamingWatermarkBytes: Int?
+
+  /// As for Inkling 2 Mini, a streaming configuration takes precedence. Otherwise stream
+  /// below 32 GiB, or when the checkpoint exceeds an explicit tier.
+  public init(
+    filePath: String, ngramFilePath: String, configuration: Qwen4ModelConfiguration = .qwen4_35BA3B,
+    chunkedPrefillMaxLength: Int = 2_048, weightsStreaming: DeviceCapability.WeightsStreaming? = nil
+  ) {
+    precondition(chunkedPrefillMaxLength > 0)
+    var configuration = configuration
+    let isStreaming: Bool
+    switch weightsStreaming {
+    case .disabled:
+      isStreaming = false
+    case .none:
+      isStreaming = Self.isWeightsStreamingPreferred
+    case .some(let tier):
+      let storeSize =
+        ((try? FileManager.default.attributesOfItem(atPath: filePath))?[.size] as? NSNumber)?
+        .uint64Value ?? 0
+      isStreaming = storeSize > UInt64(tier.rawValue) * 1_024 * 1_024 * 1_024
+    }
     self.filePath = filePath
     self.ngramFilePath = ngramFilePath
-    self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
+    if isStreaming, !(0..<configuration.layers).contains(where: configuration.isStreamingLayer) {
+      configuration.expertResidentSlots = Self.streamingExpertResidentSlots
+      // Stage one bank at a time during prefill.
+      weightsStreamingWatermarkBytes = 1
+      self.chunkedPrefillMaxLength = min(chunkedPrefillMaxLength, 1_024)
+    } else {
+      weightsStreamingWatermarkBytes = nil
+      self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
+    }
+    self.configuration = configuration
+    storage = Storage(configuration: configuration)
+  }
+
+  public static var isWeightsStreamingPreferred: Bool {
+    return ProcessInfo.processInfo.physicalMemory < 32 * 1_024 * 1_024 * 1_024
+  }
+
+  /// The same device tiers as Inkling 2 Mini. At 64K, Qwen 4's caches use 1.565 GiB
+  /// versus Mini's 2.318 GiB with 1,024-token chunks, leaving 0.75 GiB more for weights.
+  /// An explicit streaming tier decides whether to stream. The device picks the pool sizes.
+  static var streamingExpertResidentSlots: [Int] {
+    let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
+    let physicalMemory = ProcessInfo.processInfo.physicalMemory
+    if DeviceCapability.isPhone() { return expertResidentSlotsAt3_05GiB }
+    // A Mac has 8 GiB, or 16 GiB and more. An iPad reports somewhat less than it has: a 12 GiB one
+    // more than 11 GiB, a 16 GiB one more than 15 GiB. An iPad app on a Mac counts as a Mac.
+    #if os(macOS)
+      let isMac = true
+    #else
+      let isMac = ProcessInfo.processInfo.isMacCatalystApp
+    #endif
+    if physicalMemory < 15 * gibibyte {
+      return isMac || physicalMemory < 11 * gibibyte
+        ? expertResidentSlotsAt3_05GiB : expertResidentSlotsAt3_75GiB
+    }
+    return physicalMemory < 24 * gibibyte
+      ? expertResidentSlotsAt5_25GiB : expertResidentSlotsAt6_75GiB
+  }
+
+  public static var contextWindowLength: Int {
+    return isWeightsStreamingPreferred ? 64 * 1_024 : 256 * 1_024
+  }
+
+  public static var maximumContextLength: Int {
+    return ProcessInfo.processInfo.physicalMemory < 24 * 1_024 * 1_024 * 1_024
+      ? 64 * 1_024 : 256 * 1_024
+  }
+
+  // Fitted on qwen_4_35b_a3b_i2x.ckpt with 2.052 GiB of resident text weights.
+  // Replay the ds4 corpus to minimize routed bytes read per decoded token at each budget
+  // (benchmark-results/qwen4-i2x-streaming-20261213). The shared expert stays resident.
+  static var expertResidentSlotsAt3_05GiB: [Int] {
+    return [
+      26, 23, 23, 21, 27, 22, 20, 21, 23, 23, 23, 25, 25, 25, 27, 24, 25, 26, 27, 22, 23, 23, 25,
+      27, 23, 23, 27, 23, 23, 25, 26, 25, 23, 25, 27, 25, 25, 25, 27, 25,
+    ]
+  }
+
+  static var expertResidentSlotsAt3_75GiB: [Int] {
+    return [
+      64, 41, 41, 31, 42, 33, 27, 31, 35, 41, 33, 41, 41, 41, 52, 35, 41, 41, 47, 31, 33, 45, 42,
+      45, 41, 41, 47, 37, 43, 42, 47, 41, 41, 43, 45, 52, 52, 44, 52, 47,
+    ]
+  }
+
+  static var expertResidentSlotsAt5_25GiB: [Int] {
+    return [
+      116, 76, 84, 64, 76, 64, 45, 52, 64, 68, 56, 72, 72, 72, 104, 60, 68, 68, 84, 52, 56, 88, 76,
+      84, 72, 84, 92, 80, 84, 80, 96, 84, 84, 92, 88, 108, 108, 88, 108, 108,
+    ]
+  }
+
+  static var expertResidentSlotsAt6_75GiB: [Int] {
+    return [
+      160, 116, 124, 92, 112, 100, 72, 84, 100, 100, 84, 100, 104, 104, 148, 88, 100, 100, 128, 76,
+      84, 128, 108, 116, 104, 120, 132, 120, 128, 120, 140, 124, 128, 140, 128, 160, 156, 128, 148,
+      156,
+    ]
   }
 
   public var filePaths: [String] { [filePath, ngramFilePath] }
@@ -231,12 +339,29 @@ public struct Qwen4TextGenerator: TextGenerator {
 
   /// Budget for the whole n-gram table only when Metal maps it into one buffer.
   public var residentWeightsSize: UInt64 {
-    let paths = Self.ngramMapping == .mapped ? filePaths : [filePath]
-    return paths.reduce(0) { size, path in
-      let fileSize =
-        (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-      return size + UInt64(fileSize)
+    let weightsSize: UInt64
+    if weightsStreamingWatermarkBytes != nil {
+      // Round up the fitted text weights and vision tower to whole MiB. The same
+      // slots hold more bytes in the 4-bit store.
+      let fourBit = filePath.hasSuffix("_i4x.ckpt")
+      let mebibytes: UInt64
+      switch configuration.expertResidentSlots {
+      case Self.expertResidentSlotsAt6_75GiB: mebibytes = fourBit ? 10_822 : 7_764
+      case Self.expertResidentSlotsAt5_25GiB: mebibytes = fourBit ? 8_514 : 6_228
+      case Self.expertResidentSlotsAt3_75GiB: mebibytes = fourBit ? 6_158 : 4_692
+      default: mebibytes = fourBit ? 5_074 : 3_976
+      }
+      weightsSize = mebibytes * 1_024 * 1_024
+    } else {
+      weightsSize = UInt64(
+        (try? URL(fileURLWithPath: filePath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+      )
     }
+    guard Self.ngramMapping == .mapped else { return weightsSize }
+    let tableSize =
+      (try? URL(fileURLWithPath: ngramFilePath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+      ?? 0
+    return weightsSize + UInt64(tableSize)
   }
 
   /// Drops only shared model weights, waiting for an active decode to return.
@@ -317,6 +442,11 @@ public struct Qwen4TextGenerator: TextGenerator {
     // The caches grow every step; specializing attention on their length compiles a kernel each.
     DynamicGraph.flags.insert(.disableMFAAttentionSpecializingC)
     defer { DynamicGraph.flags = originalFlags }
+    let originalWeightsStreamingWatermarkBytes = DynamicGraph.weightsStreamingWatermarkBytes
+    if let weightsStreamingWatermarkBytes {
+      DynamicGraph.weightsStreamingWatermarkBytes = weightsStreamingWatermarkBytes
+    }
+    defer { DynamicGraph.weightsStreamingWatermarkBytes = originalWeightsStreamingWatermarkBytes }
     recentInteractionStatistics.append(Statistics())
     if recentInteractionStatistics.count > Self.recentStatisticsLimit {
       recentInteractionStatistics.removeFirst()
@@ -329,7 +459,7 @@ public struct Qwen4TextGenerator: TextGenerator {
       contextTokens.count == totalLength,
       kvCache.isEmpty ? tokenOffset == 0 : kvCache.tokenLength == tokenOffset
     else { return [] }
-    let configuration = Qwen4ModelConfiguration.qwen4_35BA3B
+    let configuration = self.configuration
     let visionConfiguration = Qwen3_5VisionConfiguration.qwen4_35BA3B
     let headDim = configuration.headDim
     let indexerDim = configuration.indexerHeadDim
@@ -435,11 +565,39 @@ public struct Qwen4TextGenerator: TextGenerator {
     }
     if !storage.isLoaded {
       compilePrefill(isEager: false)
+      DynamicGraph.setWholeFileMappingSizeLimit(
+        Qwen4ResidentMappingSize(checkpoint: filePath, configuration: configuration))
       let result = try? graph.openStore(filePath, flags: .readOnly) { store in
         try store.read(
           "text_model", model: model, strict: true,
-          codec: [.jit, .i8x, .ezm7, .externalData(.wholeFile)])
+          codec: [.jit, .i8x, .ezm7, .externalData(.wholeFile)]
+        ) { name, _, _, _ in
+          // Streaming layers read only the routed banks on demand. Map the separate
+          // shared expert back to its slots in the checkpoint's fused projections.
+          guard name.contains(".mlp."),
+            let layer = name.components(separatedBy: "layers.").last?
+              .components(separatedBy: ".").first.flatMap(Int.init),
+            configuration.isStreamingLayer(layer)
+          else { return .continue(name) }
+          if name.contains(".mlp.experts") {
+            return .continue(
+              name
+                .replacingOccurrences(
+                  of: ".mlp.experts.streaming_gate-0-0]", with: ".mlp.experts-0-0]"
+                )
+                .replacingOccurrences(
+                  of: ".mlp.experts.streaming_up-0-0]", with: ".mlp.experts-0-1]"),
+              codec: [.jit, .externalOnDemand, .i8x])
+          }
+          return .continue(
+            name
+              .replacingOccurrences(of: ".mlp.shared_experts-0-0]", with: ".mlp.experts-0-2]")
+              .replacingOccurrences(of: ".mlp.shared_experts-0-1]", with: ".mlp.experts-0-3]")
+              .replacingOccurrences(
+                of: ".mlp.shared_experts.down_proj-0-0]", with: ".mlp.experts.down_proj-0-1]"))
+        }
       }
+      DynamicGraph.setWholeFileMappingSizeLimit(0)
       guard let result, (try? result.get()) != nil else { return [] }
       // Keep whole-file weights pinned across interactions; model destruction releases them.
       model.pinMemory = true
@@ -597,105 +755,112 @@ public struct Qwen4TextGenerator: TextGenerator {
     var chunkStart = prefillStart
     let prefillStartTime = CACurrentMediaTime()
     let initialPrefillDuration = recentInteractionStatistics[statisticsIndex].prefillDurationSoFar
-    while chunkStart < tokenLength {
-      // Each chunk drains what it autoreleases too.
-      autoreleasepool {
-        let position = tokenOffset + chunkStart
-        var end = position + chunkLength(start: chunkStart)
-        encodeImages(overlapping: position..<end)
-        // A chunk holds at most one image, with text rows before and after it, the order
-        // Qwen4CausalLM takes, so it ends where the next image starts. Unavailable images stay
-        // text rows.
-        let images = embedSpans.filter {
-          Int($0.start) < end && Int($0.end) > position && encodedImages[$0.digest] != nil
-        }.sorted { $0.start < $1.start }
-        if images.count > 1 { end = Int(images[1].start) }
-        let length = end - position
-        // Every id of the chunk, placeholders included, which the n-gram hash reads.
-        let ids = tokens.reshaped(
-          format: .NHWC, shape: [length], offset: [chunkStart], strides: [1]
-        ).copied()
-        var leading: [DynamicGraph.AnyTensor] = [ids, emptyInjected, emptyTokens]
-        var image: (span: EmbedSpan, grid: (t: Int, h: Int, w: Int))?
-        if let span = images.first, let encoded = encodedImages[span.digest] {
-          let textEnd = max(position, Int(span.start))
-          let postStart = min(end, Int(span.end))
-          leading = [
-            textEnd > position
-              ? tokens.reshaped(
-                format: .NHWC, shape: [textEnd - position], offset: [chunkStart], strides: [1]
-              ).copied() : emptyTokens,
-            encoded.embeddings.reshaped(
-              .WC(postStart - textEnd, configuration.hiddenSize),
-              offset: [textEnd - Int(span.start), 0], strides: [configuration.hiddenSize, 1]
-            ).copied(),
-            postStart < end
-              ? tokens.reshaped(
-                format: .NHWC, shape: [end - postStart], offset: [postStart - tokenOffset],
-                strides: [1]
-              ).copied() : emptyTokens,
-          ]
-          image = (span, encoded.grid)
-        }
-        if embedSpans.contains(where: {
-          Int($0.start) < end && Int($0.end) > position && unavailableImages.contains($0.digest)
-        }) {
-          kvCache.hasPaddedImages = true
-        }
-        if images.isEmpty && shouldCompilePrefill {
-          graph.joined()
-          tensorsToGPU = []
-          compilePrefill(isEager: true)
-          shouldCompilePrefill = false
-        }
-        let flags = DynamicGraph.flags
-        // Partial chunks would otherwise specialize every GEMM on a new M.
-        if length != min(chunkedPrefillMaxLength, capacity - 1) {
-          DynamicGraph.flags.insert(.disableMFAGEMMSpecializingM)
-        }
-        let chunkRotary = rotary(position..<end, image: image)
-        let outputs = model(
-          (cached: position, count: length), inputs: leading[0],
-          Array(leading.dropFirst()) + [
-            upload(chunkRotary.rows), chunkRotary.pools.map { upload($0) } ?? emptyPoolRotary,
-            unitHeadWeights(length), ngramContext(before: position), ids,
-          ] + ngramInputs + Self.cacheInputs(kvCache, cached: position, count: length))
-        DynamicGraph.flags = flags
-        if !images.isEmpty {
-          shouldCompilePrefill = true
-        }
-        Self.keepStates(&kvCache)
-        kvCache.tokenLength = position + length
-        chunkStart += length
-        if chunkStart == tokenLength {
-          pendingToken = forcingThinkingEnd(select(outputs[0].as(of: Float16.self)))
-          if shouldCompilePrefill {
+    let isStreaming = (0..<configuration.layers).contains(where: configuration.isStreamingLayer)
+    do {
+      if isStreaming { GenerationBackgroundPause.begin() }
+      defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
+      while chunkStart < tokenLength {
+        // Each chunk drains what it autoreleases too.
+        autoreleasepool {
+          if GenerationMemoryWarning.take() { graph.garbageCollect() }
+          let position = tokenOffset + chunkStart
+          var end = position + chunkLength(start: chunkStart)
+          encodeImages(overlapping: position..<end)
+          // A chunk holds at most one image, with text rows before and after it, the order
+          // Qwen4CausalLM takes, so it ends where the next image starts. Unavailable images stay
+          // text rows.
+          let images = embedSpans.filter {
+            Int($0.start) < end && Int($0.end) > position && encodedImages[$0.digest] != nil
+          }.sorted { $0.start < $1.start }
+          if images.count > 1 { end = Int(images[1].start) }
+          let length = end - position
+          // Every id of the chunk, placeholders included, which the n-gram hash reads.
+          let ids = tokens.reshaped(
+            format: .NHWC, shape: [length], offset: [chunkStart], strides: [1]
+          ).copied()
+          var leading: [DynamicGraph.AnyTensor] = [ids, emptyInjected, emptyTokens]
+          var image: (span: EmbedSpan, grid: (t: Int, h: Int, w: Int))?
+          if let span = images.first, let encoded = encodedImages[span.digest] {
+            let textEnd = max(position, Int(span.start))
+            let postStart = min(end, Int(span.end))
+            leading = [
+              textEnd > position
+                ? tokens.reshaped(
+                  format: .NHWC, shape: [textEnd - position], offset: [chunkStart], strides: [1]
+                ).copied() : emptyTokens,
+              encoded.embeddings.reshaped(
+                .WC(postStart - textEnd, configuration.hiddenSize),
+                offset: [textEnd - Int(span.start), 0], strides: [configuration.hiddenSize, 1]
+              ).copied(),
+              postStart < end
+                ? tokens.reshaped(
+                  format: .NHWC, shape: [end - postStart], offset: [postStart - tokenOffset],
+                  strides: [1]
+                ).copied() : emptyTokens,
+            ]
+            image = (span, encoded.grid)
+          }
+          if embedSpans.contains(where: {
+            Int($0.start) < end && Int($0.end) > position && unavailableImages.contains($0.digest)
+          }) {
+            kvCache.hasPaddedImages = true
+          }
+          if images.isEmpty && shouldCompilePrefill {
             graph.joined()
             tensorsToGPU = []
             compilePrefill(isEager: true)
             shouldCompilePrefill = false
           }
+          if isStreaming { GenerationBackgroundPause.pauseWhenBackground(graph: graph) }
+          let flags = DynamicGraph.flags
+          // Partial chunks would otherwise specialize every GEMM on a new M.
+          if length != min(chunkedPrefillMaxLength, capacity - 1) {
+            DynamicGraph.flags.insert(.disableMFAGEMMSpecializingM)
+          }
+          let chunkRotary = rotary(position..<end, image: image)
+          let outputs = model(
+            (cached: position, count: length), inputs: leading[0],
+            Array(leading.dropFirst()) + [
+              upload(chunkRotary.rows), chunkRotary.pools.map { upload($0) } ?? emptyPoolRotary,
+              unitHeadWeights(length), ngramContext(before: position), ids,
+            ] + ngramInputs + Self.cacheInputs(kvCache, cached: position, count: length))
+          DynamicGraph.flags = flags
+          if !images.isEmpty {
+            shouldCompilePrefill = true
+          }
+          Self.keepStates(&kvCache)
+          kvCache.tokenLength = position + length
+          chunkStart += length
+          if chunkStart == tokenLength {
+            pendingToken = forcingThinkingEnd(select(outputs[0].as(of: Float16.self)))
+            if shouldCompilePrefill {
+              graph.joined()
+              tensorsToGPU = []
+              compilePrefill(isEager: true)
+              shouldCompilePrefill = false
+            }
+          }
+          if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
+            contextCache.save(
+              graph: graph, tokens: contextTokens, checkpointLength: kvCache.tokenLength,
+              configuration: configuration, kvCache: kvCache, hasher: &hasher,
+              embeddingSpans: embedSpans)
+          }
+          recentInteractionStatistics[statisticsIndex].prefillDurationSoFar =
+            Float(CACurrentMediaTime() - prefillStartTime) + initialPrefillDuration
+          recentInteractionStatistics[statisticsIndex].prefillTokensSoFar += length
         }
-        if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
-          contextCache.save(
-            graph: graph, tokens: contextTokens, checkpointLength: kvCache.tokenLength,
-            configuration: configuration, kvCache: kvCache, hasher: &hasher,
-            embeddingSpans: embedSpans)
+        switch continuationHandler(chunkStart, tokenLength, [], statistics) {
+        case .continue:
+          break
+        case .pause:
+          let pending = pendingToken.map { [$0.toCPU()[0]] } ?? []
+          graph.joined()
+          return pending
+        case .abort:
+          graph.joined()
+          return []
         }
-        recentInteractionStatistics[statisticsIndex].prefillDurationSoFar =
-          Float(CACurrentMediaTime() - prefillStartTime) + initialPrefillDuration
-        recentInteractionStatistics[statisticsIndex].prefillTokensSoFar += length
-      }
-      switch continuationHandler(chunkStart, tokenLength, [], statistics) {
-      case .continue:
-        break
-      case .pause:
-        let pending = pendingToken.map { [$0.toCPU()[0]] } ?? []
-        graph.joined()
-        return pending
-      case .abort:
-        graph.joined()
-        return []
       }
     }
     // The chunks have run once this returns, and with them the uploads they read.
@@ -736,11 +901,14 @@ public struct Qwen4TextGenerator: TextGenerator {
     compile(cached: capacity - 1, count: 1, isEager: true)
     // Pipelined: the token sampled last step feeds this one while the CPU reads it back, so
     // building the next step overlaps the GPU running the current one.
+    if isStreaming { GenerationBackgroundPause.begin() }
+    defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
     while kvCache.tokenLength < Self.maximumContextLength {
       var result: [Int32]?
       // Each step drains what it autoreleases, Metal command buffers among them: a long reply would
       // otherwise hold all of them until the call returns.
       autoreleasepool {
+        if GenerationMemoryWarning.take() { graph.garbageCollect() }
         let position = kvCache.tokenLength
         if position + 1 > capacity {
           graph.joined()
@@ -755,6 +923,7 @@ public struct Qwen4TextGenerator: TextGenerator {
         let earlierUploads = tensorsToGPU.count
         let row = position - decodeRotaryStart
         let group = position / pool - decodeRotaryStart / pool
+        if isStreaming { GenerationBackgroundPause.pauseWhenBackground(graph: graph) }
         let outputs = model(
           (cached: position, count: 1), inputs: pendingToken,
           [

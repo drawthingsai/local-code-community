@@ -33,9 +33,8 @@ final class Qwen4Speedometer: Speedometer {
     streamContext: StreamContext, storePath: String, libraryURL: URL, thinkingBudget: Int,
     deterministic: Bool
   ) {
-    // A reading restores its context from a checkpoint, then prefills one full chunk. Every weight
-    // stays in memory, and the caches for a whole context window take `estimatedKVCacheSize`. The
-    // weights and a reading's share of the caches stay within three quarters of the memory.
+    // A reading restores its context from a checkpoint, then prefills one full chunk.
+    // Keep resident weights and the reading's share of the caches within three quarters of RAM.
     let promptLength = textGenerator.chunkedPrefillMaxLength
     let weightsSize = textGenerator.residentWeightsSize
     let memory = ProcessInfo.processInfo.physicalMemory
@@ -43,7 +42,7 @@ final class Qwen4Speedometer: Speedometer {
       let readingLength = contextLength + promptLength + Self.decodeTokenCount
       guard contextLength.isMultiple(of: promptLength),
         contextLength.isMultiple(of: textGenerator.checkpointStride),
-        readingLength < Qwen4TextGenerator.maximumContextLength
+        readingLength < Qwen4CodeAgent.maximumContextLength
       else { return false }
       return contextLength == 0
         || weightsSize + Qwen4TextGenerator.estimatedKVCacheSize * UInt64(readingLength)

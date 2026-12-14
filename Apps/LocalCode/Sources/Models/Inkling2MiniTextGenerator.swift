@@ -348,107 +348,6 @@ extension Inkling2MiniTextGenerator {
   ]
 }
 
-extension Inkling2MiniTextGenerator {
-  /// A memory warning waiting for the prefill or decode loop, which can only garbage-collect the
-  /// graph between its steps on the generation queue. Weights stay, as the loop needs them next.
-  enum MemoryWarning {
-    private static var lock = os_unfair_lock()
-    private static var isPending = false
-
-    /// Called by the warning handler, on any thread.
-    static func post() {
-      os_unfair_lock_lock(&lock)
-      isPending = true
-      os_unfair_lock_unlock(&lock)
-    }
-
-    /// Whether a warning came since the last call, which then leaves none pending.
-    static func take() -> Bool {
-      os_unfair_lock_lock(&lock)
-      defer { os_unfair_lock_unlock(&lock) }
-      let wasPending = isPending
-      isPending = false
-      return wasPending
-    }
-  }
-
-  /// Pauses the prefill and decode loops while the app is in the background. iOS suspends the app
-  /// soon after its scene's didEnterBackground returns, and what it left on the GPU goes on alone.
-  /// A streaming layer's work there waits for experts that only the app can read, so the GPU
-  /// hangs. Until didEnterBackground returns the GPU stays available, so it returns once the loops
-  /// have nothing left there.
-  enum BackgroundPause {
-    private static var lock = os_unfair_lock()
-    private static var isInBackground = false
-    private static var isTerminating = false
-    /// Entered while the app is in the background.
-    private static let background = DispatchGroup()
-    /// Entered by each loop that may have work on the GPU.
-    private static let running = DispatchGroup()
-
-    /// Called on the main thread as the scene enters the background. Blocks until the loops pause,
-    /// within a decode step or a prompt chunk.
-    static func enterBackground() {
-      // A Mac app keeps running, and keeps the GPU, in the background.
-      #if !targetEnvironment(macCatalyst)
-        os_unfair_lock_lock(&lock)
-        let didEnter = !isInBackground && !isTerminating
-        if didEnter {
-          isInBackground = true
-          background.enter()
-        }
-        os_unfair_lock_unlock(&lock)
-        if didEnter { running.wait() }
-      #endif
-    }
-
-    static func enterForeground() {
-      os_unfair_lock_lock(&lock)
-      defer { os_unfair_lock_unlock(&lock) }
-      guard isInBackground else { return }
-      isInBackground = false
-      background.leave()
-    }
-
-    /// Called on the main thread as the app terminates. A loop paused in the background would
-    /// wait for a foreground that does not come, so it goes on, and no loop pauses after it.
-    static func terminate() {
-      os_unfair_lock_lock(&lock)
-      isTerminating = true
-      os_unfair_lock_unlock(&lock)
-      enterForeground()
-    }
-
-    /// Starts a loop, in the foreground.
-    static func begin() {
-      while true {
-        os_unfair_lock_lock(&lock)
-        let isStarted = !isInBackground
-        if isStarted { running.enter() }
-        os_unfair_lock_unlock(&lock)
-        if isStarted { return }
-        background.wait()
-      }
-    }
-
-    /// Between two steps of a loop: in the background, finishes what is on the GPU and waits for
-    /// the foreground.
-    static func pauseWhenBackground(graph: DynamicGraph) {
-      os_unfair_lock_lock(&lock)
-      let isPausing = isInBackground
-      os_unfair_lock_unlock(&lock)
-      guard isPausing else { return }
-      end(graph: graph)
-      begin()
-    }
-
-    static func end(graph: DynamicGraph) {
-      graph.joined()
-      running.leave()
-    }
-  }
-}
-
 extension Inkling2MiniTextGenerator: TextGenerator {
   public var safeTokenizer: TiktokenTokenizer { Self.safeTokenizer }
 }
@@ -974,12 +873,12 @@ extension Inkling2MiniTextGenerator {
       recentInteractionStatistics[interactionStatisticsIndex].prefillDurationSoFar
     let prefillStartTime = CACurrentMediaTime()
     do {
-      if isStreaming { BackgroundPause.begin() }
-      defer { if isStreaming { BackgroundPause.end(graph: graph) } }
+      if isStreaming { GenerationBackgroundPause.begin() }
+      defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
       while prefillChunkStart < tokenLength {
         // Each chunk drains what it autoreleases too.
         autoreleasepool {
-          if MemoryWarning.take() { graph.garbageCollect() }
+          if GenerationMemoryWarning.take() { graph.garbageCollect() }
           let start = prefillChunkStart
           let position = tokenOffset + start
           // A chunk never crosses a checkpoint.
@@ -1019,7 +918,7 @@ extension Inkling2MiniTextGenerator {
           makeRoom(for: length)
           // Right before the chunk goes to the GPU, so the work ahead of it, such as an image's
           // encoding, does not add a whole chunk to the wait as the app goes to the background.
-          if isStreaming { BackgroundPause.pauseWhenBackground(graph: graph) }
+          if isStreaming { GenerationBackgroundPause.pauseWhenBackground(graph: graph) }
           let flags = DynamicGraph.flags
           if length < chunkedPrefillMaxLength {
             DynamicGraph.flags.insert(.disableMFAGEMMSpecializingM)
@@ -1197,13 +1096,13 @@ extension Inkling2MiniTextGenerator {
     // each pick of a step that drafted and did not park, and a parked stretch's last.
     var pendingCPU: Int32? = firstToken
     lastDraftAcceptance = (rounds: 0, kept: 0)
-    if isStreaming { BackgroundPause.begin() }
-    defer { if isStreaming { BackgroundPause.end(graph: graph) } }
+    if isStreaming { GenerationBackgroundPause.begin() }
+    defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
     while decodeIndex < decodeTokenCapacity {
       // Each step drains what it autoreleases, Metal command buffers among them: a long reply would
       // otherwise hold all of them until the call returns.
       let shouldStop = autoreleasepool { () -> Bool in
-        if MemoryWarning.take() { graph.garbageCollect() }
+        if GenerationMemoryWarning.take() { graph.garbageCollect() }
         let stepStart = CACurrentMediaTime()
         // The pending token follows every token the phase has read; the first is already read.
         if decodeIndex > 0, thinkingPhase.shouldEndThinking {
@@ -1439,7 +1338,7 @@ extension Inkling2MiniTextGenerator {
           lastVerifyRows = rows
         }
         // Right before the step goes to the GPU, as in prefill.
-        if isStreaming { BackgroundPause.pauseWhenBackground(graph: graph) }
+        if isStreaming { GenerationBackgroundPause.pauseWhenBackground(graph: graph) }
         let callStart = CACurrentMediaTime()
         let outputs = decoder(key, inputs: tokens, inputs)
         let logits = outputs[0].as(of: Float16.self)
