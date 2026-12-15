@@ -6,33 +6,34 @@ final class OnboardingStateTests: XCTestCase {
     let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
     let inklingMini2 = "inkling_2_mini_i2x.ckpt"
     let inklingMini4 = "inkling_2_mini_i4x.ckpt"
+    let qwen2Bit = "qwen_4_35b_a3b_i2x.ckpt"
+    let qwen4Bit = "qwen_4_35b_a3b_i4x.ckpt"
     let deepSeek4 = "deepseek_4_flash_0731_i2x.ckpt"
     let deepSeek41 = "deepseek_4.1_flash_1017_i2x.ckpt"
     let inklingSmall = "inkling_2_small_i2x.ckpt"
-    // Both DeepSeek variants are always offered, and Inkling 2 Small last, never preselected;
-    // only the preselected first entry changes.
-    for memory in [8, 16, 18, 24] {
+    for memory in [8, 12, 16, 18, 24] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [inklingMini2, deepSeek41, deepSeek4, inklingSmall])
+        [inklingMini2, qwen2Bit, deepSeek41, deepSeek4, inklingSmall])
     }
     for memory in [32, 36, 48] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [inklingMini4, deepSeek41, deepSeek4, inklingSmall])
+        [inklingMini4, qwen4Bit, deepSeek41, deepSeek4, inklingSmall])
     }
     for memory in [64, 72] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [deepSeek4, deepSeek41, inklingMini4, inklingSmall])
+        [deepSeek4, deepSeek41, inklingMini4, qwen4Bit, inklingSmall])
     }
     for memory in [96, 128, 256] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [deepSeek41, deepSeek4, inklingMini4, inklingSmall])
+        [deepSeek41, deepSeek4, inklingMini4, qwen4Bit, inklingSmall])
     }
     XCTAssertEqual(
-      OnboardingState.offeredLocalModels(physicalMemory: 32 * gibibyte - 1).first, inklingMini2)
+      OnboardingState.offeredLocalModels(physicalMemory: 32 * gibibyte - 1).prefix(2),
+      [inklingMini2, qwen2Bit])
     XCTAssertEqual(
       OnboardingState.offeredLocalModels(physicalMemory: 64 * gibibyte - 1).first, inklingMini4)
     XCTAssertEqual(

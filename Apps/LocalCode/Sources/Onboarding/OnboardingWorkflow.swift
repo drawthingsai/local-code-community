@@ -68,8 +68,7 @@ final class OnboardingWorkflow: Workflow {
       ?? localModelSpecifications.first
   }
 
-  // The local choices depend only on this device, so they are built once. Of the models offered
-  // here, an iPhone downloads only Inkling 2 Mini.
+  // The local choices depend only on this device, so they are built once.
   private lazy var localModelSpecifications: [LLMZoo.Specification] =
     OnboardingState.offeredLocalModels(physicalMemory: ProcessInfo.processInfo.physicalMemory)
     .compactMap { LLMZoo.specificationForModel($0) }

@@ -5,22 +5,22 @@ import RemoteAPI
 struct OnboardingState {
   static let threadIdentifier: Int64 = -2
 
-  /// The local models offered in onboarding: both DeepSeek variants and the one Inkling 2 Mini
-  /// variant that suits this much memory, then Inkling 2 Small. The first is preselected:
-  /// Inkling 2 Mini below 64 GiB, DeepSeek from there. Inkling 2 Small never is.
+  /// The first model is preselected. Inkling 2 Mini and Qwen 4 each offer one
+  /// variant based on the device's memory.
   static func offeredLocalModels(physicalMemory: UInt64) -> [String] {
     let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
     let deepSeek41 = "deepseek_4.1_flash_1017_i2x.ckpt"
     let deepSeek4 = "deepseek_4_flash_0731_i2x.ckpt"
-    let inklingMini =
-      physicalMemory >= 32 * gibibyte ? "inkling_2_mini_i4x.ckpt" : "inkling_2_mini_i2x.ckpt"
+    let use4Bit = physicalMemory >= 32 * gibibyte
+    let inklingMini = use4Bit ? "inkling_2_mini_i4x.ckpt" : "inkling_2_mini_i2x.ckpt"
+    let qwen4 = use4Bit ? "qwen_4_35b_a3b_i4x.ckpt" : "qwen_4_35b_a3b_i2x.ckpt"
     let inklingSmall = "inkling_2_small_i2x.ckpt"
     if physicalMemory >= 96 * gibibyte {
-      return [deepSeek41, deepSeek4, inklingMini, inklingSmall]
+      return [deepSeek41, deepSeek4, inklingMini, qwen4, inklingSmall]
     } else if physicalMemory >= 64 * gibibyte {
-      return [deepSeek4, deepSeek41, inklingMini, inklingSmall]
+      return [deepSeek4, deepSeek41, inklingMini, qwen4, inklingSmall]
     }
-    return [inklingMini, deepSeek41, deepSeek4, inklingSmall]
+    return [inklingMini, qwen4, deepSeek41, deepSeek4, inklingSmall]
   }
 
   enum Step: Int, CaseIterable {
