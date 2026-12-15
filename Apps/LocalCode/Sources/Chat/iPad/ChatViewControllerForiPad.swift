@@ -306,6 +306,7 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
   }()
   private lazy var projectHistoryContentInsetController = ContentInsetController(
     scrollView: projectHistoryCollectionView)
+  private let projectHistoryBottomFadeController = ProjectHistoryBottomFadeController()
   private let middleContainerTopBlurMaskLayer: CAGradientLayer = {
     let gradientLayer = CAGradientLayer()
     gradientLayer.colors = [
@@ -662,6 +663,16 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
       make.bottom.lessThanOrEqualTo(queuedItemsView.snp.top).offset(-36)
       make.bottom.equalTo(queuedItemsView.snp.top).offset(-36).priority(.low)
       make.leading.trailing.equalTo(chatContentView).inset(32)
+    }
+    projectHistoryCollectionView.addSubview(projectHistoryBottomFadeController.view)
+    projectHistoryBottomFadeController.view.snp.makeConstraints { make in
+      make.leading.trailing.bottom.equalTo(projectHistoryCollectionView.frameLayoutGuide)
+    }
+    // The transcript fades out behind the input between its corners, and stays hidden below it. A
+    // continuous corner curves for one and a half times its 32pt radius.
+    projectHistoryBottomFadeController.fadeLayoutGuide.snp.makeConstraints { make in
+      make.top.equalTo(chatInputController.view.snp.top).offset(48)
+      make.bottom.equalTo(chatInputController.view.snp.bottom).offset(-48)
     }
     middleContainerTopBlurView.snp.makeConstraints { make in
       make.top.equalTo(projectHistoryCollectionView)

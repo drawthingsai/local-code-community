@@ -164,15 +164,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
   }()
   private lazy var projectHistoryContentInsetController = ContentInsetController(
     scrollView: projectHistoryCollectionView)
-  /// Cuts the transcript off behind the top of the input. It is in the collection view, over the
-  /// rows, so that the scroll indicator is drawn over it and runs on below the cut. It stays in place
-  /// as the rows scroll, and takes the touches the rows under it would.
-  private lazy var projectHistoryBottomCoverView: UIView = {
-    let view = UIView(frame: .zero)
-    view.backgroundColor = .tertiaryBackground
-    view.layer.zPosition = 1
-    return view
-  }()
+  private let projectHistoryBottomFadeController = ProjectHistoryBottomFadeController()
   private lazy var projectHistoryCollectionViewDiffableDataSource =
     UICollectionViewDiffableDataSource<Int, ProjectHistoryItem.ItemIdentifier>(
       collectionView: projectHistoryCollectionView
@@ -385,13 +377,17 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       make.bottom.equalTo(queuedItemsView.snp.top).offset(-12).priority(249)
       make.leading.trailing.equalTo(projectHistoryCollectionView).inset(16)
     }
-    projectHistoryCollectionView.addSubview(projectHistoryBottomCoverView)
-    // The cut is below the input's corners, where the input is as wide as the rows. Higher up it
-    // would show past the corners, and beside the queue. A continuous corner curves for one and a
-    // half times its 32pt radius.
-    projectHistoryBottomCoverView.snp.makeConstraints { make in
-      make.top.equalTo(chatInputController.view.snp.top).offset(48)
+    projectHistoryCollectionView.addSubview(projectHistoryBottomFadeController.view)
+    projectHistoryBottomFadeController.view.snp.makeConstraints { make in
       make.leading.trailing.bottom.equalTo(projectHistoryCollectionView.frameLayoutGuide)
+    }
+    // The transcript fades out behind the input between its corners, where the input is as wide
+    // as the rows. Higher up the fade would show past the top corners, and beside the queue; lower
+    // down, the transcript would show past the bottom ones. A continuous corner curves for one and
+    // a half times its 32pt radius.
+    projectHistoryBottomFadeController.fadeLayoutGuide.snp.makeConstraints { make in
+      make.top.equalTo(chatInputController.view.snp.top).offset(48)
+      make.bottom.equalTo(chatInputController.view.snp.bottom).offset(-48)
     }
     if #unavailable(iOS 26.0) {
       topFadeView.snp.makeConstraints { make in
