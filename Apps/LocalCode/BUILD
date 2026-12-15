@@ -443,6 +443,15 @@ swift_test(
 )
 
 swift_test(
+    name = "AgentActivityTests",
+    srcs = [
+        "Sources/Agent/AgentActivity.swift",
+        "Sources/RemoteAPI/RemoteAgentActivity.swift",
+    ] + glob(["Tests/AgentActivityTests/**/*.swift"]),
+    deps = ["//Libraries/RemoteAPI"],
+)
+
+swift_test(
     name = "ModelIdleTimerTests",
     srcs = ["Sources/Agent/ModelIdleTimer.swift"] + glob(["Tests/ModelIdleTimerTests/**/*.swift"]),
 )

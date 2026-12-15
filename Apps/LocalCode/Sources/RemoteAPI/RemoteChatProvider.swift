@@ -39,15 +39,22 @@ final class RemoteChatProvider {
     var bashUserInteraction = BashUserInteraction()
     var agent: RemoteAgent?
     var makeMemoryReview: ((RemoteAgent) throws -> RemoteMemoryReview)?
-    var memoryReview: RemoteMemoryReview?
+    var memoryReview: RemoteMemoryReview? {
+      didSet { activity.update(isActive: isActive, progress: latestProgress) }
+    }
     var supportsImageInput = false
     var environment: Environment?
     var forceHistoryCheckpoint = false
     var preparationIdentifier: UUID?
     var preparationCompletion: ((Result<Void, Error>) -> Void)?
-    var isSending = false
+    var isSending = false {
+      didSet { activity.update(isActive: isActive, progress: latestProgress) }
+    }
     var didRequestCancellation = false
-    var latestProgress: RemoteAgentProgress?
+    var latestProgress: RemoteAgentProgress? {
+      didSet { activity.update(isActive: isActive, progress: latestProgress) }
+    }
+    private let activity = RemoteAgentActivity()
     var metrics: RemoteAgentMetrics?
     var cachedStatus: RemoteAgentStatus?
     var statusRequestIdentifier = 0

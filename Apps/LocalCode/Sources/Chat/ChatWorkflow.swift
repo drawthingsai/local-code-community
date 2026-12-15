@@ -1,4 +1,5 @@
 import BashToolContext
+import Combine
 import Components
 import DataModels
 import Dflat
@@ -45,6 +46,7 @@ final class ChatWorkflow: Workflow {
       updateModelIdleState()
     }
   }
+  private var agentActivitySubscription: AnyCancellable?
   private var sleepAssertion: SleepPrevention.Assertion?
   private var useAppleNeuralEngineSubscription: Workspace.Subscription?
   private var textFontSubscription: Workspace.Subscription?
@@ -414,6 +416,9 @@ final class ChatWorkflow: Workflow {
         (rawValue.flatMap(ModelIdleTimeout.init(rawValue:)) ?? .default).interval
       self.updateModelIdleState()
     }
+    agentActivitySubscription = AgentActivity.current.map { $0 == .idle }
+      .removeDuplicates().receive(on: DispatchQueue.main)
+      .sink { [weak self] _ in self?.updateModelIdleState() }
     sleepPreventionSubscription = workspace.dictionary.subscribe("prevent_sleep", of: Int.self) {
       [weak self] value in
       guard let self else { return }
@@ -1355,10 +1360,11 @@ final class ChatWorkflow: Workflow {
 
   private func updateModelIdleState() {
     dispatchPrecondition(condition: .onQueue(.main))
-    let isAgentIdle = ([agentScheduler] + retiringAgentSchedulers).allSatisfy(\.isIdle)
-    modelIdleTimer?.setIdle(pendingModelWarmups == 0 && isAgentIdle)
-    // Only turns keep the device awake. Background jobs such as dev servers can run indefinitely.
-    if isAgentIdle {
+    let localAgentsIdle = ([agentScheduler] + retiringAgentSchedulers).allSatisfy(\.isIdle)
+    modelIdleTimer?.setIdle(pendingModelWarmups == 0 && localAgentsIdle)
+    // Remote turns can run tools without using a local model. Local schedulers stay busy
+    // through completion handling, even after they stop reporting activity.
+    if localAgentsIdle && AgentActivity.current.value == .idle {
       sleepAssertion = nil
     } else if sleepAssertion == nil {
       sleepAssertion = sleepPrevention.assertion(reason: "Agent task in progress")
