@@ -48,6 +48,9 @@ public enum RemoteOAuth {
   private static let anthropicAuthorizeURL = URL(string: "https://claude.ai/oauth/authorize")!
   private static let anthropicTokenURL = URL(string: "https://platform.claude.com/v1/oauth/token")!
   private static let anthropicCallbackURL = URL(string: "http://localhost:53692/callback")!
+  /// Claude's own page, which shows the code to paste.
+  private static let anthropicCodeCallbackURL = URL(
+    string: "https://platform.claude.com/oauth/code/callback")!
 
   public static func requestOpenAIDeviceAuthorization(
     session: URLSession = URLSession(configuration: .ephemeral)
@@ -83,7 +86,24 @@ public enum RemoteOAuth {
         "device_auth_id": authorization.deviceAuthorizationID,
         "user_code": authorization.userCode,
       ])
-      let (data, response) = try await session.data(for: request)
+      let data: Data
+      let response: URLResponse
+      do {
+        (data, response) = try await session.data(for: request)
+      } catch let error as URLError
+        where [
+          .networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost,
+          .cannotFindHost, .dnsLookupFailed,
+        ].contains(error.code)
+      {
+        // A phone suspends the app while its user signs in in the browser, and a request sent as
+        // the app comes back can fail on the connection it was left with. The code is still good,
+        // so this asks again, no sooner than the server's interval allows, and half as often
+        // after a timeout (RFC 8628, section 3.5).
+        if error.code == .timedOut { interval = min(interval * 2, 60) }
+        try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        continue
+      }
       guard let response = response as? HTTPURLResponse else {
         throw RemoteOAuthError.invalidAuthorizationResponse
       }
@@ -109,7 +129,10 @@ public enum RemoteOAuth {
     throw RemoteOAuthError.timedOut
   }
 
-  public static func anthropicAuthorization() throws -> RemoteOAuthAuthorization {
+  /// With `showsCode` the sign-in ends on a page of Claude's that shows the code to paste, for
+  /// where its redirect cannot reach the app.
+  public static func anthropicAuthorization(showsCode: Bool) throws -> RemoteOAuthAuthorization {
+    let callbackURL = showsCode ? anthropicCodeCallbackURL : anthropicCallbackURL
     let verifier = randomURLSafeString(byteCount: 32)
     let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString()
     let state = randomURLSafeString(byteCount: 32)
@@ -118,7 +141,7 @@ public enum RemoteOAuth {
       URLQueryItem(name: "code", value: "true"),
       URLQueryItem(name: "client_id", value: anthropicClientID),
       URLQueryItem(name: "response_type", value: "code"),
-      URLQueryItem(name: "redirect_uri", value: anthropicCallbackURL.absoluteString),
+      URLQueryItem(name: "redirect_uri", value: callbackURL.absoluteString),
       URLQueryItem(
         name: "scope",
         value:
@@ -130,7 +153,7 @@ public enum RemoteOAuth {
     ]
     guard let url = components.url else { throw RemoteOAuthError.invalidAuthorizationResponse }
     return RemoteOAuthAuthorization(
-      url: url, callbackURL: anthropicCallbackURL, verifier: verifier, state: state)
+      url: url, callbackURL: callbackURL, verifier: verifier, state: state)
   }
 
   public static func exchangeAnthropicCode(

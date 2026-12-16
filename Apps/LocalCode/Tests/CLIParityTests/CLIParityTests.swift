@@ -296,7 +296,7 @@ final class CLIParityTests: XCTestCase {
   }
 
   func testAnthropicLoginExchangesLoopbackCallback() async throws {
-    let authorization = try RemoteOAuth.anthropicAuthorization()
+    let authorization = try RemoteOAuth.anthropicAuthorization(showsCode: false)
     XCTAssertNotEqual(authorization.state, authorization.verifier)
     CLIURLProtocol.handler = { request in
       XCTAssertEqual(request.url?.host, "platform.claude.com")

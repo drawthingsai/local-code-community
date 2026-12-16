@@ -1,10 +1,11 @@
 import Dispatch
 import Localization
 import RemoteAPI
-import SafariServices
 import UIKit
 
-private var shouldOpenOAuthInSystemBrowser: Bool {
+/// A Mac keeps the app running behind the browser, so a redirect to this device reaches it. A
+/// phone or an iPad suspends the app there.
+private var staysRunningBehindBrowser: Bool {
   #if targetEnvironment(macCatalyst)
     return true
   #else
@@ -14,15 +15,9 @@ private var shouldOpenOAuthInSystemBrowser: Bool {
 
 /// OpenAI's device sign-in: a one-time code for the sign-in sheet to show, then the browser to
 /// enter it in.
-final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
-  private let viewController: UIViewController
-  private var browser: SFSafariViewController?
+final class OpenAIOAuthLogin {
   private var task: Task<Void, Never>?
-  private var completion: ((Result<RemoteOAuthCredential, Error>?) -> Void)?
-
-  init(viewController: UIViewController) {
-    self.viewController = viewController
-  }
+  private var completion: ((Result<RemoteOAuthCredential, Error>) -> Void)?
 
   func requestAuthorization(
     completion: @escaping (Result<OpenAIDeviceAuthorization, Error>) -> Void
@@ -40,35 +35,21 @@ final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
     }
   }
 
-  func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
-    guard completion != nil else { return }
-    browser = nil
-    controller.dismiss(animated: true) {
-      self.finish(nil)
-    }
-  }
-
-  /// Opens the browser for the code and waits for the sign-in. The result is nil when the browser
-  /// is closed first.
-  func presentBrowser(
+  /// Opens the browser for the code and waits for the sign-in. The browser is its own app, so the
+  /// sign-in sheet and its code are there to come back to, as from an authenticator: a browser
+  /// inside this app covers the code, and has none of the browser's own sign-ins.
+  func openBrowser(
     _ authorization: OpenAIDeviceAuthorization,
-    completion: @escaping (Result<RemoteOAuthCredential, Error>?) -> Void
+    completion: @escaping (Result<RemoteOAuthCredential, Error>) -> Void
   ) {
-    guard self.completion == nil, browser == nil else { return }
+    guard self.completion == nil else { return }
     self.completion = completion
-    if shouldOpenOAuthInSystemBrowser {
-      UIApplication.shared.open(authorization.verificationURL) { [weak self] opened in
-        guard !opened else { return }
-        self?.finish(
-          .failure(
-            RemoteOAuthError.authorizationFailed(
-              LocalizedString.forKey("could_not_open_browser"))))
-      }
-    } else {
-      let browser = SFSafariViewController(url: authorization.verificationURL)
-      browser.delegate = self
-      self.browser = browser
-      viewController.present(browser, animated: true)
+    UIApplication.shared.open(authorization.verificationURL) { [weak self] opened in
+      guard !opened else { return }
+      self?.finish(
+        .failure(
+          RemoteOAuthError.authorizationFailed(
+            LocalizedString.forKey("could_not_open_browser"))))
     }
     task = Task { @MainActor [weak self] in
       do {
@@ -76,7 +57,6 @@ final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
         try Task.checkCancellation()
         self?.finish(.success(credential))
       } catch is CancellationError {
-        self?.finish(nil)
       } catch {
         self?.finish(.failure(error))
       }
@@ -90,50 +70,48 @@ final class OpenAIOAuthLogin: NSObject, SFSafariViewControllerDelegate {
     task = nil
   }
 
-  private func finish(_ result: Result<RemoteOAuthCredential, Error>?) {
+  private func finish(_ result: Result<RemoteOAuthCredential, Error>) {
     guard let completion else { return }
     self.completion = nil
     task?.cancel()
     task = nil
-    if let browser {
-      self.browser = nil
-      browser.dismiss(animated: true) {
-        completion(result)
-      }
-    } else {
-      completion(result)
-    }
+    completion(result)
   }
 }
 
-/// Anthropic's sign-in in the browser. Its redirect comes back here on its own; when it cannot,
-/// the sign-in sheet takes the code the page shows.
-final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegate {
-  private let viewController: UIViewController
+/// Anthropic's sign-in in the browser. On a Mac its redirect comes back here on its own. A phone
+/// or an iPad suspends the app behind the browser, so there Claude's page shows a code instead,
+/// which the sign-in sheet takes.
+final class AnthropicOAuthLogin {
   private let authorization: RemoteOAuthAuthorization
-  private let server: RemoteOAuthLoopbackServer
-  private var browser: SFSafariViewController?
+  /// Takes the redirect. Nil where Claude's page shows a code instead.
+  private let server: RemoteOAuthLoopbackServer?
   private var exchangeTask: Task<Void, Never>?
-  private var completion: ((Result<RemoteOAuthCredential, Error>?) -> Void)?
+  private var completion: ((Result<RemoteOAuthCredential, Error>) -> Void)?
   private var isExchanging = false
 
-  init(viewController: UIViewController) throws {
-    let authorization = try RemoteOAuth.anthropicAuthorization()
-    self.viewController = viewController
+  init() throws {
+    let authorization = try RemoteOAuth.anthropicAuthorization(
+      showsCode: !staysRunningBehindBrowser)
     self.authorization = authorization
-    server = try RemoteOAuthLoopbackServer(
-      callbackURL: authorization.callbackURL, expectedState: authorization.state)
-    super.init()
+    server =
+      try staysRunningBehindBrowser
+      ? RemoteOAuthLoopbackServer(
+        callbackURL: authorization.callbackURL, expectedState: authorization.state) : nil
   }
 
-  func start(completion: @escaping (Result<RemoteOAuthCredential, Error>?) -> Void) {
+  func start(completion: @escaping (Result<RemoteOAuthCredential, Error>) -> Void) {
     self.completion = completion
+    guard let server else {
+      openBrowser()
+      return
+    }
     server.start(
       ready: { [weak self] result in
         DispatchQueue.main.async {
           switch result {
           case .success:
-            self?.presentBrowser()
+            self?.openBrowser()
           case .failure(let error):
             self?.finish(.failure(error))
           }
@@ -152,29 +130,14 @@ final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegate {
       })
   }
 
-  func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+  private func openBrowser() {
     guard completion != nil else { return }
-    browser = nil
-    guard !isExchanging else { return }
-    server.cancel()
-    controller.dismiss(animated: true)
-  }
-
-  private func presentBrowser() {
-    guard completion != nil, browser == nil else { return }
-    if shouldOpenOAuthInSystemBrowser {
-      UIApplication.shared.open(authorization.url) { [weak self] opened in
-        guard !opened else { return }
-        self?.finish(
-          .failure(
-            RemoteOAuthError.authorizationFailed(
-              LocalizedString.forKey("could_not_open_browser"))))
-      }
-    } else {
-      let browser = SFSafariViewController(url: authorization.url)
-      browser.delegate = self
-      self.browser = browser
-      viewController.present(browser, animated: true)
+    UIApplication.shared.open(authorization.url) { [weak self] opened in
+      guard !opened else { return }
+      self?.finish(
+        .failure(
+          RemoteOAuthError.authorizationFailed(
+            LocalizedString.forKey("could_not_open_browser"))))
     }
   }
 
@@ -182,7 +145,7 @@ final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegate {
   func exchange(_ input: String) {
     guard completion != nil, !isExchanging else { return }
     isExchanging = true
-    server.cancel()
+    server?.cancel()
     exchangeTask = Task { @MainActor in
       do {
         let credential = try await RemoteOAuth.exchangeAnthropicCode(
@@ -196,25 +159,18 @@ final class AnthropicOAuthLogin: NSObject, SFSafariViewControllerDelegate {
     }
   }
 
-  private func finish(_ result: Result<RemoteOAuthCredential, Error>?) {
+  private func finish(_ result: Result<RemoteOAuthCredential, Error>) {
     guard let completion else { return }
     self.completion = nil
-    server.cancel()
+    server?.cancel()
     exchangeTask?.cancel()
-    if let browser {
-      self.browser = nil
-      browser.dismiss(animated: true) {
-        completion(result)
-      }
-    } else {
-      completion(result)
-    }
+    completion(result)
   }
 
   /// Stops without a result.
   func cancel() {
     completion = nil
-    server.cancel()
+    server?.cancel()
     exchangeTask?.cancel()
   }
 }

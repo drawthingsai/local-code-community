@@ -87,7 +87,7 @@ struct AuthLoginCLI: AsyncParsableCommand {
           return try await RemoteOAuth.completeOpenAIDeviceAuthorization(
             authorization, session: session)
         }
-        let authorization = try RemoteOAuth.anthropicAuthorization()
+        let authorization = try RemoteOAuth.anthropicAuthorization(showsCode: false)
         let server = try RemoteOAuthLoopbackServer(
           callbackURL: authorization.callbackURL, expectedState: authorization.state)
         let callbacks = AsyncThrowingStream<String, Error> { continuation in

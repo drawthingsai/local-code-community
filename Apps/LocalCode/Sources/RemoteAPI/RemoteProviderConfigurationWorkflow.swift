@@ -70,7 +70,7 @@ final class RemoteProviderConfigurationWorkflow: Workflow {
     viewController.delegate = self
     objCResponder.workflow = self
     if provider == .openAI {
-      let openAILogin = OpenAIOAuthLogin(viewController: viewController)
+      let openAILogin = OpenAIOAuthLogin()
       self.openAILogin = openAILogin
       openAILogin.requestAuthorization { [weak self] result in
         guard let self else { return }
@@ -144,7 +144,7 @@ final class RemoteProviderConfigurationWorkflow: Workflow {
     finish(.saved)
   }
 
-  private func save(_ result: Result<RemoteOAuthCredential, Error>?) {
+  private func save(_ result: Result<RemoteOAuthCredential, Error>) {
     switch result {
     case .success(let credential):
       guard let accountEndpoint = try? RemoteProviderAccountEndpoint(provider: provider) else {
@@ -166,10 +166,6 @@ final class RemoteProviderConfigurationWorkflow: Workflow {
       didSave()
     case .failure(let error):
       fail(error)
-    case nil:
-      // The browser was closed before the sign-in finished; the code still works.
-      guard let deviceAuthorization else { return }
-      viewController.state = .deviceCode(deviceAuthorization.userCode)
     }
   }
 }
@@ -190,14 +186,14 @@ extension RemoteProviderConfigurationWorkflow: RemoteProviderConfigurationViewCo
   func didTapSignIn() {
     if let deviceAuthorization {
       viewController.state = .waiting
-      openAILogin?.presentBrowser(deviceAuthorization) { [weak self] result in
+      openAILogin?.openBrowser(deviceAuthorization) { [weak self] result in
         self?.save(result)
       }
       return
     }
     guard provider == .anthropic else { return }
     do {
-      let anthropicLogin = try AnthropicOAuthLogin(viewController: viewController)
+      let anthropicLogin = try AnthropicOAuthLogin()
       self.anthropicLogin = anthropicLogin
       viewController.state = .authorizationCode
       anthropicLogin.start { [weak self] result in
@@ -206,6 +202,11 @@ extension RemoteProviderConfigurationWorkflow: RemoteProviderConfigurationViewCo
     } catch {
       fail(error)
     }
+  }
+
+  func didTapCopyCode() {
+    guard let deviceAuthorization else { return }
+    UIPasteboard.general.string = deviceAuthorization.userCode
   }
 
   func didTapContinue(authorizationCode: String) {

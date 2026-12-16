@@ -9,6 +9,8 @@ protocol RemoteProviderConfigurationViewControllerDelegate: AnyObject {
   func didTapClose()
   /// Continue under OpenAI's one-time code, or Sign in with Claude.
   func didTapSignIn()
+  /// The one-time code's card, which copies the code again.
+  func didTapCopyCode()
   func didTapContinue(authorizationCode: String)
   func didTapSave(model: String, apiKey: String)
   func didTapRemove()
@@ -172,13 +174,48 @@ final class RemoteProviderConfigurationViewController: UIViewController, EscapeK
     return indicator
   }()
 
+  private lazy var codeCopyButton: UIButton = {
+    // The whole card, under its labels. An authenticator's code can take the one-time code's place
+    // on the pasteboard, so a tap copies it again.
+    let button = UIButton(type: .custom)
+    var configuration = UIButton.Configuration.plain()
+    configuration.baseBackgroundColor = .clear
+    configuration.background.cornerRadius = 16
+    button.configuration = configuration
+    // What the card shows are its siblings, so the button says what it does itself.
+    button.accessibilityLabel = LocalizedString.forKey("copy")
+    button.configurationUpdateHandler = {
+      guard var configuration = $0.configuration else { return }
+      configuration.background.backgroundColor = $0.isHighlighted ? .quinaryBackground : .clear
+      $0.configuration = configuration
+    }
+    button.addAction(
+      UIAction { [weak self] _ in
+        guard let self else { return }
+        delegate?.didTapCopyCode()
+        // Copied! is on already, so it comes back in to say so again.
+        copiedButton.alpha = 0
+        UIView.animate(
+          withDuration: 0.2, delay: 0,
+          options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]
+        ) {
+          self.copiedButton.alpha = 1
+        }
+      }, for: .touchUpInside)
+    return button
+  }()
+
   private lazy var codeCardView: UIView = {
     let view = BorderView.defaultBorderView(cornerRadius: 16)
     view.backgroundColor = .tertiaryBackground
+    view.addSubview(codeCopyButton)
     view.addSubview(codeCaptionLabel)
     view.addSubview(copiedButton)
     view.addSubview(codeLabel)
     view.addSubview(codeIndicator)
+    codeCopyButton.snp.makeConstraints { make in
+      make.edges.equalToSuperview()
+    }
     codeCaptionLabel.snp.makeConstraints { make in
       make.top.leading.equalToSuperview().inset(16)
     }
@@ -410,6 +447,7 @@ final class RemoteProviderConfigurationViewController: UIViewController, EscapeK
       isCodeCardHidden = false
       codeLabel.text = code
       copiedButton.isHidden = code == nil
+      codeCopyButton.isEnabled = code != nil
       if let code {
         codeIndicator.stopAnimating()
         messageLabel.text = LocalizedString.format(key: "remote_oauth_device_message", code)
