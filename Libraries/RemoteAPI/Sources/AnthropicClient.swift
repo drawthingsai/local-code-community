@@ -13,14 +13,17 @@ public final class AnthropicClient: RemoteChatProviding {
     configuration: AnthropicConfiguration,
     authorization: any RemoteAuthorizationProviding,
     sessionConfiguration: URLSessionConfiguration = .ephemeral,
+    modelIdentity: RemoteModelIdentity? = nil,
     reasoningEffort: RemoteReasoningEffort? = nil
   ) {
     self.configuration = configuration
     self.authorization = authorization
     self.sessionConfiguration = sessionConfiguration
     self.reasoningEffort = reasoningEffort
-    modelIdentity = RemoteModelIdentity(
-      provider: RemoteProvider.anthropic.rawValue, model: configuration.model)
+    self.modelIdentity =
+      modelIdentity
+      ?? RemoteModelIdentity(
+        provider: RemoteProvider.anthropic.rawValue, model: configuration.model)
   }
 
   @discardableResult

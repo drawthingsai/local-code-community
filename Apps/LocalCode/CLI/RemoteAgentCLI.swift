@@ -5,6 +5,7 @@ import RemoteAPI
 import WebSearch
 
 extension RemoteProvider: @retroactive ExpressibleByArgument {}
+extension RemoteAPIFormat: @retroactive ExpressibleByArgument {}
 extension RemoteReasoningEffort: @retroactive ExpressibleByArgument {}
 
 struct RemoteAgentCLI: AsyncParsableCommand {
@@ -20,6 +21,10 @@ struct RemoteAgentCLI: AsyncParsableCommand {
 
   @Option(help: "API base URL. Defaults to the selected provider's public endpoint.")
   var baseURL: String?
+
+  @Option(
+    help: "API an openai-compatible server supports: chat-completions, responses, or messages.")
+  var apiFormat: RemoteAPIFormat = .chatCompletions
 
   @Option(help: "Environment variable containing the API key.")
   var apiKeyEnvironment: String?
@@ -105,8 +110,11 @@ struct RemoteAgentCLI: AsyncParsableCommand {
     } else {
       endpointBaseURL = nil
     }
+    guard apiFormat == .chatCompletions || provider == .openAICompatible else {
+      throw ValidationError("--api-format requires openai-compatible.")
+    }
     let endpoint = try RemoteProviderEndpoint(
-      provider: provider, baseURL: endpointBaseURL, model: model)
+      provider: provider, baseURL: endpointBaseURL, model: model, apiFormat: apiFormat)
     let authorization = try authorization(endpoint: endpoint)
     let restored = try options.resume.map {
       try JSONDecoder().decode(

@@ -12,8 +12,61 @@ final class CompatibleAPIConfigurationViewController: UIViewController {
   let saveButton = UIButton(type: .system)
   let disconnectButton = UIButton(type: .system)
   let cancelButton = UIButton(type: .system)
+  /// The API the server speaks. Set it before the view loads; the menu changes it after.
+  var apiFormat = RemoteAPIFormat.chatCompletions
 
   private lazy var scrollView = UIScrollView()
+  private lazy var apiFormatButton: UIButton = {
+    var configuration = UIButton.Configuration.plain()
+    configuration.baseForegroundColor = .label
+    configuration.contentInsets = NSDirectionalEdgeInsets(
+      top: 0, leading: 12, bottom: 0, trailing: 12)
+    configuration.background.backgroundColor = .tertiarySystemFill
+    if #available(iOS 26.0, *) {
+      configuration.background.cornerRadius = 12
+    }
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
+      var attributes = $0
+      attributes.font = .preferredFont(forTextStyle: .body)
+      return attributes
+    }
+    let button = UIButton(configuration: configuration)
+    // The title sits where a field's text does; the indicator stays at the trailing edge.
+    button.contentHorizontalAlignment = .leading
+    button.showsMenuAsPrimaryAction = true
+    button.changesSelectionAsPrimaryAction = true
+    button.menu = UIMenu(
+      children: [
+        (RemoteAPIFormat.chatCompletions, "chat_completions_api"), (.responses, "responses_api"),
+        (.messages, "messages_api"),
+      ].map { apiFormat, titleKey in
+        UIAction(
+          title: LocalizedString.forKey(titleKey), state: apiFormat == self.apiFormat ? .on : .off
+        ) { [weak self] _ in
+          self?.apiFormat = apiFormat
+        }
+      })
+    return button
+  }()
+  private lazy var apiFormatSection: UIStackView = {
+    let label = UILabel()
+    label.text = LocalizedString.forKey("api_format")
+    label.font = .preferredFont(forTextStyle: .caption1)
+    label.adjustsFontForContentSizeCategory = true
+    label.numberOfLines = 0
+    label.setContentCompressionResistancePriority(.required, for: .vertical)
+    let tip = UILabel()
+    tip.text = LocalizedString.forKey("api_format_detail")
+    tip.font = .preferredFont(forTextStyle: .caption1)
+    tip.adjustsFontForContentSizeCategory = true
+    tip.textColor = .secondaryLabel
+    tip.numberOfLines = 0
+    tip.setContentCompressionResistancePriority(.required, for: .vertical)
+    let section = UIStackView(arrangedSubviews: [label, tip, apiFormatButton])
+    section.axis = .vertical
+    section.spacing = 4
+    return section
+  }()
 
   init() {
     super.init(nibName: nil, bundle: nil)
@@ -61,14 +114,14 @@ final class CompatibleAPIConfigurationViewController: UIViewController {
     }
 
     let titleLabel = UILabel()
-    titleLabel.text = LocalizedString.forKey("chat_completions_api")
+    titleLabel.text = LocalizedString.forKey("compatible_api")
     titleLabel.font = .preferredFont(forTextStyle: .headline)
     titleLabel.adjustsFontForContentSizeCategory = true
     titleLabel.textAlignment = .center
     titleLabel.numberOfLines = 0
     titleLabel.accessibilityTraits = .header
     let descriptionLabel = UILabel()
-    descriptionLabel.text = LocalizedString.forKey("chat_completions_api_configuration_detail")
+    descriptionLabel.text = LocalizedString.forKey("compatible_api_configuration_detail")
     descriptionLabel.font = .preferredFont(forTextStyle: .footnote)
     descriptionLabel.adjustsFontForContentSizeCategory = true
     descriptionLabel.textAlignment = .center
@@ -142,6 +195,9 @@ final class CompatibleAPIConfigurationViewController: UIViewController {
       section.spacing = 4
       fields.addArrangedSubview(section)
     }
+    // After the header and the server's URL.
+    fields.insertArrangedSubview(apiFormatSection, at: 2)
+    apiFormatButton.snp.makeConstraints { make in make.height.greaterThanOrEqualTo(36) }
 
     let actions = UIStackView()
     actions.axis = .vertical

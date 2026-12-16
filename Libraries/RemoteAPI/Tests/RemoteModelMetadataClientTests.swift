@@ -593,6 +593,104 @@ final class RemoteModelMetadataClientTests: XCTestCase {
     XCTAssertEqual(try result?.get().map(\.id), ["custom-chat", "custom-reasoning"])
   }
 
+  func testMessagesFormatListsModelsAndProbesLimitsWithItsOwnHeaders() throws {
+    let baseURL = try XCTUnwrap(URL(string: "https://gateway.example/anthropic"))
+    MockURLProtocol.handler = { request, urlProtocol in
+      let components = URLComponents(
+        url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)
+      XCTAssertEqual(components?.path, "/anthropic/v1/models")
+      XCTAssertEqual(
+        components?.queryItems?.first(where: { $0.name == "limit" })?.value, "1000")
+      XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "key")
+      XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+      urlProtocol.respond(
+        status: 200,
+        chunks: [
+          Data(#"{"data":[{"id":"m-1","display_name":"Model One"},{"id":"m-2"}]}"#.utf8)
+        ])
+    }
+    let models = expectation(description: "Messages format models")
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
+    _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
+      accountEndpoint: try RemoteProviderAccountEndpoint(
+        provider: .openAICompatible, baseURL: baseURL, apiFormat: .messages),
+      authorization: RemoteAPIKeyAuthorization(apiKey: "key")
+    ) {
+      result = $0
+      models.fulfill()
+    }
+    wait(for: [models], timeout: 1)
+    XCTAssertEqual(try result?.get().map(\.id), ["m-1", "m-2"])
+    XCTAssertEqual(try result?.get().map(\.displayName), ["Model One", "m-2"])
+
+    for listsLimits in [true, false] {
+      var requestedPaths = [String]()
+      MockURLProtocol.handler = { request, urlProtocol in
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "key")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        requestedPaths.append(request.url?.path ?? "")
+        guard request.url?.path == "/anthropic/v1/models" else {
+          urlProtocol.respond(status: 404, chunks: [])
+          return
+        }
+        // The list is paged and only its first page is read for limits.
+        XCTAssertEqual(request.url?.query, "limit=1000")
+        guard listsLimits else {
+          urlProtocol.respond(status: 404, chunks: [])
+          return
+        }
+        urlProtocol.respond(
+          status: 200,
+          chunks: [
+            Data(
+              #"{"data":[{"id":"m-1","max_input_tokens":8192},{"id":"m-2","max_input_tokens":131072,"max_tokens":16384}],"has_more":false}"#
+                .utf8)
+          ])
+      }
+      let limits = expectation(description: "limits")
+      _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetch(
+        endpoint: try RemoteProviderEndpoint(
+          provider: .openAICompatible, baseURL: baseURL, model: "m-2", apiFormat: .messages),
+        authorization: RemoteAPIKeyAuthorization(apiKey: "key")
+      ) {
+        // A server with no model routes falls back, as one in the Chat Completions format does.
+        XCTAssertEqual(
+          try? $0.get(),
+          listsLimits
+            ? RemoteModelLimits(contextWindowTokens: 131_072, maximumOutputTokens: 16_384)
+            : RemoteModelLimits(contextWindowTokens: 16_384, maximumOutputTokens: 4_096))
+        limits.fulfill()
+      }
+      wait(for: [limits], timeout: 2)
+      XCTAssertEqual(
+        requestedPaths,
+        ["/anthropic/v1/models/m-2", "/anthropic/v1/models"]
+          + (listsLimits
+            ? [] : ["/anthropic/api/ps", "/anthropic/api/show", "/anthropic/api/v0/models/m-2"]))
+    }
+  }
+
+  func testResponsesFormatListsModelsLikeTheChatCompletionsFormat() throws {
+    MockURLProtocol.handler = { request, urlProtocol in
+      XCTAssertEqual(request.url?.absoluteString, "https://gateway.example/v1/models")
+      XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer key")
+      urlProtocol.respond(status: 200, chunks: [Data(#"{"data":[{"id":"custom"}]}"#.utf8)])
+    }
+    let expectation = expectation(description: "Responses format models")
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
+    _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
+      accountEndpoint: try RemoteProviderAccountEndpoint(
+        provider: .openAICompatible, baseURL: URL(string: "https://gateway.example/v1/responses")!,
+        apiFormat: .responses),
+      authorization: RemoteAPIKeyAuthorization(apiKey: "key")
+    ) {
+      result = $0
+      expectation.fulfill()
+    }
+    wait(for: [expectation], timeout: 1)
+    XCTAssertEqual(try result?.get().map(\.id), ["custom"])
+  }
+
   func testChatGPTOAuthListsCodexModelsWithoutSelectedModel() throws {
     MockURLProtocol.handler = { request, urlProtocol in
       XCTAssertEqual(

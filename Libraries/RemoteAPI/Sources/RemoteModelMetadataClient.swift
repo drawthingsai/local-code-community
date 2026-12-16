@@ -172,8 +172,8 @@ public final class RemoteModelMetadataClient {
     completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
   ) -> RemoteRequestCancellable {
     fetchModels(
-      provider: endpoint.provider, baseURL: endpoint.baseURL, authorization: authorization,
-      completion: completion)
+      provider: endpoint.provider, baseURL: endpoint.baseURL, apiFormat: endpoint.apiFormat,
+      authorization: authorization, completion: completion)
   }
 
   @discardableResult
@@ -184,17 +184,18 @@ public final class RemoteModelMetadataClient {
   ) -> RemoteRequestCancellable {
     fetchModels(
       provider: accountEndpoint.provider, baseURL: accountEndpoint.baseURL,
-      authorization: authorization, completion: completion)
+      apiFormat: accountEndpoint.apiFormat, authorization: authorization, completion: completion)
   }
 
   private func fetchModels(
-    provider: RemoteProvider, baseURL: URL,
+    provider: RemoteProvider, baseURL: URL, apiFormat: RemoteAPIFormat,
     authorization: any RemoteAuthorizationProviding,
     completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
   ) -> RemoteRequestCancellable {
     guard
       let url = modelListURL(
-        provider: provider, baseURL: baseURL, authenticationKind: authorization.kind)
+        provider: provider, baseURL: baseURL, apiFormat: apiFormat,
+        authenticationKind: authorization.kind)
     else {
       completion(.failure(.invalidModelIdentifier))
       return CompletedRemoteRequest.shared
@@ -209,8 +210,8 @@ public final class RemoteModelMetadataClient {
       }
     ) { [session] value in
       let request = ModelListRequest(
-        session: session, url: url, provider: provider, authorization: value,
-        completion: completion)
+        session: session, url: url, provider: provider, apiFormat: apiFormat,
+        authorization: value, completion: completion)
       request.start()
       return request
     }
@@ -230,13 +231,14 @@ public final class RemoteModelMetadataClient {
       return Self.appendPathParameter(String(components[1]), to: authorURL)
     case .openAI:
       return modelListURL(
-        provider: endpoint.provider, baseURL: endpoint.baseURL,
+        provider: endpoint.provider, baseURL: endpoint.baseURL, apiFormat: endpoint.apiFormat,
         authenticationKind: authenticationKind)
     case .openAICompatible:
       guard authenticationKind == .apiKey || authenticationKind == .unauthenticated else {
         return nil
       }
-      let versionedBaseURL = RemoteEndpointURL.openAICompatibleAPIBaseURL(endpoint.baseURL)
+      let versionedBaseURL = RemoteEndpointURL.compatibleAPIBaseURL(
+        endpoint.baseURL, apiFormat: endpoint.apiFormat)
       return Self.appendPathParameter(
         endpoint.model, to: versionedBaseURL.appendingPathComponent("models"))
     case .anthropic:
@@ -246,7 +248,8 @@ public final class RemoteModelMetadataClient {
   }
 
   private func modelListURL(
-    provider: RemoteProvider, baseURL: URL, authenticationKind: RemoteAuthenticationKind
+    provider: RemoteProvider, baseURL: URL, apiFormat: RemoteAPIFormat,
+    authenticationKind: RemoteAuthenticationKind
   ) -> URL? {
     guard provider != .openAICompatible || authenticationKind != .oauth else { return nil }
     if provider == .openAI {
@@ -259,12 +262,12 @@ public final class RemoteModelMetadataClient {
     }
     let modelListBaseURL: URL
     if provider == .openAICompatible {
-      modelListBaseURL = RemoteEndpointURL.openAICompatibleAPIBaseURL(baseURL)
+      modelListBaseURL = RemoteEndpointURL.compatibleAPIBaseURL(baseURL, apiFormat: apiFormat)
     } else {
       modelListBaseURL = baseURL
     }
     let url = modelListBaseURL.appendingPathComponent("models", isDirectory: false)
-    guard provider == .anthropic else { return url }
+    guard provider == .anthropic || apiFormat == .messages else { return url }
     var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
     components?.queryItems = [URLQueryItem(name: "limit", value: "1000")]
     return components?.url
@@ -283,16 +286,19 @@ public final class RemoteModelMetadataClient {
     _ authorization: RemoteRequestAuthorization, endpoint: RemoteProviderEndpoint,
     to request: inout URLRequest
   ) {
-    applyHeaders(authorization, provider: endpoint.provider, to: &request)
+    applyHeaders(
+      authorization, provider: endpoint.provider, apiFormat: endpoint.apiFormat, to: &request)
   }
 
   private static func applyHeaders(
     _ authorization: RemoteRequestAuthorization, provider: RemoteProvider,
-    to request: inout URLRequest
+    apiFormat: RemoteAPIFormat, to request: inout URLRequest
   ) {
     switch provider {
     case .openAI:
       RemoteAuthorizationHeaders.applyOpenAICodex(authorization, to: &request)
+    case .openAICompatible where apiFormat == .messages:
+      RemoteAuthorizationHeaders.applyAnthropic(authorization, to: &request)
     case .localCode, .openAICompatible, .openRouter:
       RemoteAuthorizationHeaders.applyBearer(authorization, to: &request)
     case .anthropic:
@@ -395,6 +401,7 @@ public final class RemoteModelMetadataClient {
     }
 
     private let session: URLSession
+    private let apiFormat: RemoteAPIFormat
     private let authorization: RemoteRequestAuthorization
     private let fallbackLimits: RemoteModelLimits
     private let completion: (Result<RemoteModelLimits, RemoteModelMetadataError>) -> Void
@@ -411,11 +418,22 @@ public final class RemoteModelMetadataClient {
       completion: @escaping (Result<RemoteModelLimits, RemoteModelMetadataError>) -> Void
     ) {
       self.session = session
+      apiFormat = endpoint.apiFormat
       self.authorization = authorization
       self.fallbackLimits = fallbackLimits
       self.completion = completion
       let model = endpoint.model
-      let versionedBaseURL = RemoteEndpointURL.openAICompatibleAPIBaseURL(endpoint.baseURL)
+      let versionedBaseURL = RemoteEndpointURL.compatibleAPIBaseURL(
+        endpoint.baseURL, apiFormat: endpoint.apiFormat)
+      var modelListURL = versionedBaseURL.appendingPathComponent("models", isDirectory: false)
+      if endpoint.apiFormat == .messages,
+        var components = URLComponents(url: modelListURL, resolvingAgainstBaseURL: false)
+      {
+        // The Messages API pages its list. Only the first page is read here, so ask for the
+        // most a page holds, as the model list does.
+        components.queryItems = [URLQueryItem(name: "limit", value: "1000")]
+        modelListURL = components.url ?? modelListURL
+      }
       var probes = [
         // The model route already selects the requested model. Servers may resolve an alias
         // to a canonical ID, or omit the ID from a successful response.
@@ -427,8 +445,7 @@ public final class RemoteModelMetadataClient {
               maximumOutputTokens: limits.maximumOutputTokens)
           }
         },
-        Probe(url: versionedBaseURL.appendingPathComponent("models", isDirectory: false)) {
-          root in
+        Probe(url: modelListURL) { root in
           guard let models = (root as? [String: Any])?["data"] as? [[String: Any]],
             // llama.cpp serves its one model under any requested name.
             let entry = models.first(where: { $0["id"] as? String == model })
@@ -532,7 +549,8 @@ public final class RemoteModelMetadataClient {
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       }
-      RemoteAuthorizationHeaders.applyBearer(authorization, to: &request)
+      RemoteModelMetadataClient.applyHeaders(
+        authorization, provider: .openAICompatible, apiFormat: apiFormat, to: &request)
       let task = session.dataTask(with: request) { [self] data, response, error in
         handle(index, data: data, response: response, error: error)
       }
@@ -647,6 +665,7 @@ public final class RemoteModelMetadataClient {
     private let session: URLSession
     private let firstURL: URL
     private let provider: RemoteProvider
+    private let apiFormat: RemoteAPIFormat
     private let authorization: RemoteRequestAuthorization
     private let completion: (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
     private let lock = NSLock()
@@ -657,13 +676,14 @@ public final class RemoteModelMetadataClient {
     private var seenCursors = Set<String>()
 
     init(
-      session: URLSession, url: URL, provider: RemoteProvider,
+      session: URLSession, url: URL, provider: RemoteProvider, apiFormat: RemoteAPIFormat,
       authorization: RemoteRequestAuthorization,
       completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
     ) {
       self.session = session
       self.firstURL = url
       self.provider = provider
+      self.apiFormat = apiFormat
       self.authorization = authorization
       self.completion = completion
     }
@@ -691,7 +711,8 @@ public final class RemoteModelMetadataClient {
       var request = URLRequest(url: url)
       request.cachePolicy = .reloadIgnoringLocalCacheData
       request.timeoutInterval = 15
-      RemoteModelMetadataClient.applyHeaders(authorization, provider: provider, to: &request)
+      RemoteModelMetadataClient.applyHeaders(
+        authorization, provider: provider, apiFormat: apiFormat, to: &request)
       let task = session.dataTask(with: request) { [self] data, response, error in
         handle(data: data, response: response, error: error)
       }
@@ -756,11 +777,12 @@ public final class RemoteModelMetadataClient {
         case .openRouter, .localCode:
           name = entry["name"] as? String
         case .openAICompatible:
-          name = nil
+          name = apiFormat == .messages ? entry["display_name"] as? String : nil
         }
         models.append(RemoteModelItem(provider: provider, id: id, name: name))
       }
-      guard provider == .anthropic, root["has_more"] as? Bool == true else {
+      guard provider == .anthropic || apiFormat == .messages, root["has_more"] as? Bool == true
+      else {
         finish(.success(models))
         return
       }

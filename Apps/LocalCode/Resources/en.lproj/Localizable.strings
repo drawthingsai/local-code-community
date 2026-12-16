@@ -2774,8 +2774,13 @@
 "untitled" = "Untitled";
 "cannot_create_directory" = "Cannot Create Directory";
 "cannot_create_directory_message" = "Please choose a valid name that does not already exist.";
+"compatible_api" = "Compatible API";
 "chat_completions_api" = "Chat Completions API";
-"chat_completions_api_configuration_detail" = "Connect to a server that supports the Chat Completions API.";
+"responses_api" = "Responses API";
+"messages_api" = "Messages API";
+"compatible_api_configuration_detail" = "Connect to a server that supports the Chat Completions, Responses or Messages API.";
+"api_format" = "API format";
+"api_format_detail" = "Choose the API the server supports. Most support Chat Completions.";
 "cloud_compute_configuration_detail" = "Sign in to manage Cloud Compute credit, credentials, and hosted models.";
 "remote_api_not_configured" = "Not Configured";
 "base_api_url" = "Base API URL";
@@ -3053,7 +3058,7 @@
 "not_connected" = "Not connected";
 "api_key_connected" = "API key connected";
 "cloud_compute_by_draw_things_detail" = "Connect to cloud-hosted models with your Local Code account. Requires an internet connection. Data leaves your device.";
-"chat_completions_api_detail" = "Use your own endpoint and API key to connect to a provider that supports the Chat Completions API.";
+"compatible_api_detail" = "Use your own endpoint and API key to connect to a provider that supports the Chat Completions, Responses or Messages API.";
 "anthropic_detail" = "Connect to Claude with an API key or sign in with your Anthropic account.";
 "connected_choose_a_model_detail" = "Connected. Choose the model you’d like to use.";
 "connect_your_provider_to_continue" = "Connect your provider to continue.";

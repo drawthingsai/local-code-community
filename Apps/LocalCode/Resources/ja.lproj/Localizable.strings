@@ -2518,8 +2518,13 @@
 "untitled" = "名称未設定";
 "cannot_create_directory" = "フォルダを作成できません";
 "cannot_create_directory_message" = "まだ存在しない有効な名前を選択してください。";
+"compatible_api" = "互換 API";
 "chat_completions_api" = "Chat Completions API";
-"chat_completions_api_configuration_detail" = "Chat Completions API 対応のサーバーに接続します。";
+"responses_api" = "Responses API";
+"messages_api" = "Messages API";
+"compatible_api_configuration_detail" = "Chat Completions、Responses、Messages のいずれかの API に対応したサーバーに接続します。";
+"api_format" = "API 形式";
+"api_format_detail" = "サーバーが対応している API を選択してください。多くは Chat Completions に対応しています。";
 "cloud_compute_configuration_detail" = "サインインして、Cloud Compute のクレジット、認証情報、ホスト型モデルを管理します。";
 "remote_api_not_configured" = "未設定";
 "base_api_url" = "API ベース URL";
@@ -2782,7 +2787,7 @@
 "not_connected" = "未接続";
 "api_key_connected" = "APIキー接続済み";
 "cloud_compute_by_draw_things_detail" = "Local Code アカウントで、クラウドでホストされているモデルに接続します。インターネット接続が必要です。データはデバイスの外に送信されます。";
-"chat_completions_api_detail" = "独自のエンドポイントと API キーを使って、Chat Completions API 対応のプロバイダに接続します。";
+"compatible_api_detail" = "独自のエンドポイントと API キーを使って、Chat Completions、Responses、Messages のいずれかの API に対応したプロバイダに接続します。";
 "anthropic_detail" = "API キーまたは Anthropic アカウントでのサインインで Claude に接続します。";
 "connected_choose_a_model_detail" = "接続しました。使用するモデルを選択してください。";
 "connect_your_provider_to_continue" = "続行するにはプロバイダを接続してください。";

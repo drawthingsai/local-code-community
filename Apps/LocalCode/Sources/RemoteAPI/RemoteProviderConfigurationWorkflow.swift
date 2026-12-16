@@ -12,7 +12,7 @@ protocol RemoteProviderConfigurationWorkflowDelegate: AnyObject {
 }
 
 /// Signs in to OpenAI or Anthropic, or saves an API key for Anthropic or OpenRouter, from a sheet.
-/// Cloud Compute signs in with the app's account, and the Chat Completions API has its own form.
+/// Cloud Compute signs in with the app's account, and the Compatible API has its own form.
 final class RemoteProviderConfigurationWorkflow: Workflow {
   var viewControllable: UIViewController { viewController }
 

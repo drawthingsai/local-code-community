@@ -2495,8 +2495,13 @@
 "untitled" = "未命名";
 "cannot_create_directory" = "無法建立檔案夾";
 "cannot_create_directory_message" = "請選擇一個尚不存在的有效名稱。";
+"compatible_api" = "相容 API";
 "chat_completions_api" = "Chat Completions API";
-"chat_completions_api_configuration_detail" = "連線至支援 Chat Completions API 的伺服器。";
+"responses_api" = "Responses API";
+"messages_api" = "Messages API";
+"compatible_api_configuration_detail" = "連線至支援 Chat Completions、Responses 或 Messages API 的伺服器。";
+"api_format" = "API 格式";
+"api_format_detail" = "選擇伺服器支援的 API。大多數支援 Chat Completions。";
 "cloud_compute_configuration_detail" = "登入以管理 Cloud Compute 額度、憑證和託管模型。";
 "remote_api_not_configured" = "未設定";
 "base_api_url" = "API 基礎 URL";
@@ -2759,7 +2764,7 @@
 "not_connected" = "未連接";
 "api_key_connected" = "API 金鑰已連接";
 "cloud_compute_by_draw_things_detail" = "使用你的 Local Code 帳戶連接雲端託管的模型。需要網際網路連線。資料會離開你的裝置。";
-"chat_completions_api_detail" = "使用你自己的端點和 API 金鑰連接支援 Chat Completions API 的供應商。";
+"compatible_api_detail" = "使用你自己的端點和 API 金鑰連接支援 Chat Completions、Responses 或 Messages API 的供應商。";
 "anthropic_detail" = "使用 API 金鑰或登入你的 Anthropic 帳戶來連接 Claude。";
 "connected_choose_a_model_detail" = "已連接。請選擇要使用的模型。";
 "connect_your_provider_to_continue" = "連接供應商後才能繼續。";

@@ -20,6 +20,12 @@ final class RemoteEndpointTests: XCTestCase {
         provider: .openAICompatible, baseURL: url, model: "m")
       XCTAssertEqual(endpoint.baseURL.scheme, "http")
       XCTAssertEqual(endpoint.baseURL.port, 1234)
+      for apiFormat in [RemoteAPIFormat.responses, .messages] {
+        XCTAssertEqual(
+          try RemoteProviderEndpoint(
+            provider: .openAICompatible, baseURL: url, model: "m", apiFormat: apiFormat
+          ).baseURL, endpoint.baseURL)
+      }
       for provider in [RemoteProvider.openAI, .openRouter, .anthropic, .localCode] {
         XCTAssertThrowsError(try RemoteProviderAccountEndpoint(provider: provider, baseURL: url))
       }
@@ -67,6 +73,7 @@ final class RemoteEndpointTests: XCTestCase {
       ),
       ("https://example.com/v1/models", "https://example.com/v1/chat/completions"),
       ("https://example.com/v1/responses", "https://example.com/v1/chat/completions"),
+      ("https://example.com/v1/messages", "https://example.com/v1/chat/completions"),
       ("https://api.openai.com", "https://api.openai.com/v1/chat/completions"),
     ] {
       let url = try XCTUnwrap(URL(string: base))
@@ -81,6 +88,65 @@ final class RemoteEndpointTests: XCTestCase {
         provider: .openAICompatible, baseURL: URL(string: "https://example.com")!
       ).baseURL.absoluteString,
       "https://example.com")
+  }
+
+  func testMessagesFormatRequestPathsAddTheVersionBaseURLsLeaveOut() throws {
+    for (base, expected) in [
+      ("https://example.com", "https://example.com/v1/messages"),
+      ("http://localhost:1234/", "http://localhost:1234/v1/messages"),
+      ("https://example.com/v1/", "https://example.com/v1/messages"),
+      ("https://example.com/anthropic", "https://example.com/anthropic/v1/messages"),
+      ("https://example.com/proxy%2Ftenant/v1", "https://example.com/proxy%2Ftenant/v1/messages"),
+      ("https://example.com/proxy/v1/messages/", "https://example.com/proxy/v1/messages"),
+      ("https://example.com/messages", "https://example.com/messages"),
+      ("https://example.com/v1/models", "https://example.com/v1/messages"),
+      ("https://example.com/v1/chat/completions", "https://example.com/v1/messages"),
+      ("https://example.com/v1/responses", "https://example.com/v1/messages"),
+      ("https://example.com/chat/completions", "https://example.com/messages"),
+    ] {
+      let url = try XCTUnwrap(URL(string: base))
+      let account = try RemoteProviderAccountEndpoint(
+        provider: .openAICompatible, baseURL: url, apiFormat: .messages)
+      let endpoint = try RemoteProviderEndpoint(
+        provider: .openAICompatible, baseURL: url, model: "m", apiFormat: .messages)
+      XCTAssertEqual(
+        RemoteEndpointURL.messagesAPIBaseURL(endpoint.baseURL).appendingPathComponent(
+          "messages", isDirectory: false
+        ).absoluteString, expected)
+      // The Keychain account is the saved base URL, not the derived API path.
+      XCTAssertEqual(account.baseURL, endpoint.baseURL)
+    }
+    // Anthropic's own endpoint keeps the path it is given.
+    XCTAssertEqual(
+      try AnthropicConfiguration(model: "m", baseURL: URL(string: "https://example.com/proxy")!)
+        .endpointURL.absoluteString, "https://example.com/proxy/messages")
+  }
+
+  func testAFullEndpointSavedForOneFormatServesTheOthers() throws {
+    for route in ["chat/completions", "responses", "messages", "models"] {
+      let url = try XCTUnwrap(URL(string: "https://example.com/proxy/v1/" + route))
+      let configuration = try OpenAICompatibleConfiguration(baseURL: url, model: "m")
+      XCTAssertEqual(
+        configuration.endpointURL.absoluteString, "https://example.com/proxy/v1/chat/completions")
+      XCTAssertEqual(
+        configuration.responsesEndpointURL.absoluteString,
+        "https://example.com/proxy/v1/responses")
+      XCTAssertEqual(
+        try AnthropicConfiguration(
+          model: "m", baseURL: RemoteEndpointURL.messagesAPIBaseURL(url)
+        ).endpointURL.absoluteString, "https://example.com/proxy/v1/messages")
+      for apiFormat in RemoteAPIFormat.allCases {
+        let endpoint = try RemoteProviderEndpoint(
+          provider: .openAICompatible, baseURL: url, model: "m", apiFormat: apiFormat)
+        // Model listing and limits use the same prefix as the chat route.
+        XCTAssertEqual(
+          RemoteEndpointURL.compatibleAPIBaseURL(endpoint.baseURL, apiFormat: apiFormat)
+            .appendingPathComponent("models", isDirectory: false).absoluteString,
+          "https://example.com/proxy/v1/models")
+        // The Keychain account stays the URL as it was saved.
+        XCTAssertEqual(endpoint.baseURL, url)
+      }
+    }
   }
 
   func testBothRequestDelegatesRestrictRedirectsToSameOrigin() throws {
@@ -162,6 +228,99 @@ final class RemoteEndpointTests: XCTestCase {
       done.fulfill()
     }
     wait(for: [done], timeout: 2)
+  }
+
+  func testMessagesFormatChatSendsTheKeyOnlyWhenThereIsOne() throws {
+    let endpoint = try RemoteProviderEndpoint(
+      provider: .openAICompatible, baseURL: URL(string: "http://localhost:1234")!, model: "m",
+      apiFormat: .messages)
+    let authorizations: [(any RemoteAuthorizationProviding, String?)] = [
+      (RemoteUnauthenticatedAuthorization(), nil),
+      (RemoteAPIKeyAuthorization(apiKey: "key"), "key"),
+    ]
+    for (authorization, key) in authorizations {
+      let client = try endpoint.makeChatProvider(
+        authorization: authorization, maximumOutputTokens: 1024,
+        sessionConfiguration: mockSessionConfiguration())
+      XCTAssertEqual(
+        client.modelIdentity, RemoteModelIdentity(provider: "openai-compatible", model: "m"))
+      MockURLProtocol.handler = { request, urlProtocol in
+        XCTAssertEqual(request.url?.absoluteString, "http://localhost:1234/v1/messages")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), key)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01")
+        urlProtocol.respond(
+          status: 200,
+          chunks: [
+            Data(
+              """
+              data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"OK"}}
+
+              data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+              data: {"type":"message_stop"}
+
+
+              """.utf8)
+          ])
+      }
+      let done = expectation(description: "chat")
+      _ = client.streamChat(messages: [.user("Hello")], tools: [], progress: { _ in }) {
+        XCTAssertEqual(try? $0.get().text, "OK")
+        done.fulfill()
+      }
+      wait(for: [done], timeout: 2)
+    }
+  }
+
+  func testResponsesFormatChatUsesTheResponsesRouteOnAnyHost() throws {
+    let endpoint = try RemoteProviderEndpoint(
+      provider: .openAICompatible, baseURL: URL(string: "http://localhost:1234/v1")!, model: "m",
+      apiFormat: .responses)
+    let client = try endpoint.makeChatProvider(
+      authorization: RemoteAPIKeyAuthorization(apiKey: "key"), maximumOutputTokens: 1024,
+      sessionConfiguration: mockSessionConfiguration())
+    XCTAssertEqual(
+      client.modelIdentity, RemoteModelIdentity(provider: "openai-compatible", model: "m"))
+    MockURLProtocol.handler = { request, urlProtocol in
+      XCTAssertEqual(request.url?.absoluteString, "http://localhost:1234/v1/responses")
+      XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer key")
+      urlProtocol.respond(
+        status: 200,
+        chunks: [
+          Data(
+            """
+            data: {"type":"response.output_text.delta","delta":"OK"}
+
+            data: {"type":"response.completed","response":{"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}
+
+
+            """.utf8)
+        ])
+    }
+    let done = expectation(description: "chat")
+    _ = client.streamChat(messages: [.user("Hello")], tools: [], progress: { _ in }) {
+      XCTAssertEqual(try? $0.get().text, "OK")
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 2)
+  }
+
+  func testAServerTheUserEntersHasNoSignInInAnyFormat() throws {
+    for apiFormat in RemoteAPIFormat.allCases {
+      let endpoint = try RemoteProviderEndpoint(
+        provider: .openAICompatible, baseURL: URL(string: "https://example.com/v1")!, model: "m",
+        apiFormat: apiFormat)
+      XCTAssertEqual(endpoint.apiFormat, apiFormat)
+      XCTAssertThrowsError(
+        try endpoint.makeChatProvider(
+          authorization: TestAuthorization(.init(kind: .oauth, token: "token")),
+          maximumOutputTokens: 1024, sessionConfiguration: mockSessionConfiguration()))
+    }
+    // The other providers each have one API, whatever format is passed.
+    XCTAssertEqual(
+      try RemoteProviderEndpoint(provider: .anthropic, model: "m", apiFormat: .responses)
+        .apiFormat, .chatCompletions)
   }
 }
 

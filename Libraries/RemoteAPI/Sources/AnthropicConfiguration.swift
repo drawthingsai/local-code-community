@@ -13,10 +13,12 @@ public struct AnthropicConfiguration: Equatable, Sendable {
   /// The default request limit leaves room for base64 images, each up to RemoteImage.maximumBytes.
   public init(
     model: String, baseURL: URL = AnthropicConfiguration.defaultBaseURL,
-    maximumOutputTokens: Int = 8_192, maximumRequestBytes: Int = 32 * 1_024 * 1_024,
-    maximumEventBytes: Int = 1 * 1_024 * 1_024, maximumErrorBytes: Int = 64 * 1_024
+    allowsLocalHTTP: Bool = false, maximumOutputTokens: Int = 8_192,
+    maximumRequestBytes: Int = 32 * 1_024 * 1_024, maximumEventBytes: Int = 1 * 1_024 * 1_024,
+    maximumErrorBytes: Int = 64 * 1_024
   ) throws {
-    let normalizedBaseURL = try RemoteEndpointURL.normalizedBaseURL(baseURL)
+    let normalizedBaseURL = try RemoteEndpointURL.normalizedBaseURL(
+      baseURL, allowsLocalHTTP: allowsLocalHTTP)
     let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !model.isEmpty else { throw RemoteChatError.missingModel }
     self.baseURL = normalizedBaseURL

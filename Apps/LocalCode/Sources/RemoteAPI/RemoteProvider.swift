@@ -99,11 +99,11 @@ extension RemoteProvider {
         keyRequiredKey: "openrouter_api_key_required")
     case .openAICompatible:
       return RemoteProviderAppConfiguration(
-        title: LocalizedString.forKey("chat_completions_api"),
+        title: LocalizedString.forKey("compatible_api"),
         modelDictionaryKey: "openai_compatible_model",
         modelsDictionaryKey: "openai_compatible_models",
         baseURLDictionaryKey: "openai_compatible_base_url",
-        detailKey: "chat_completions_api_configuration_detail",
+        detailKey: "compatible_api_configuration_detail",
         invalidKey: "remote_api_invalid_configuration",
         keyRequiredKey: "remote_api_key_required")
     case .openAI:
@@ -158,7 +158,13 @@ extension RemoteProvider {
       guard let defaultBaseURL else { return nil }
       baseURL = defaultBaseURL
     }
-    guard let endpoint = try? RemoteProviderAccountEndpoint(provider: self, baseURL: baseURL),
+    // Only a server the user enters has a choice of API; the endpoint ignores it for the others.
+    let apiFormat =
+      workspace.dictionary["openai_compatible_api_format", String.self].flatMap(
+        RemoteAPIFormat.init(rawValue:)) ?? .chatCompletions
+    guard
+      let endpoint = try? RemoteProviderAccountEndpoint(
+        provider: self, baseURL: baseURL, apiFormat: apiFormat),
       let credential = try? RemoteCredentialStore.readCredential(
         account: endpoint.baseURL.absoluteString, provider: self),
       self != .openAI || credential.kind == .oauth,
@@ -173,7 +179,8 @@ extension RemoteProvider {
   func profile(in workspace: SQLiteWorkspace) -> RemoteProviderProfile? {
     guard let account = account(in: workspace), let model = model(in: workspace),
       let endpoint = try? RemoteProviderEndpoint(
-        provider: self, baseURL: account.endpoint.baseURL, model: model)
+        provider: self, baseURL: account.endpoint.baseURL, model: model,
+        apiFormat: account.endpoint.apiFormat)
     else { return nil }
     let reasoningEffort =
       workspace.dictionary["reasoning_effort", ReasoningEffort.self] ?? .high
@@ -276,7 +283,7 @@ enum RemoteProviderConfigurationChange {
 }
 
 enum RemoteProviderConfiguration {
-  /// Cloud Compute's note, or the Chat Completions API's form. The other providers have
+  /// Cloud Compute's note, or the Compatible API's form. The other providers have
   /// RemoteProviderConfigurationWorkflow's sheet.
   static func present(
     _ provider: RemoteProvider, workspace: SQLiteWorkspace, on viewController: UIViewController,
@@ -303,6 +310,9 @@ enum RemoteProviderConfiguration {
     let keyIndex = modelIndex + 1
     let compatibleForm = CompatibleAPIConfigurationViewController()
     compatibleForm.baseURLField.text = currentBaseURL
+    compatibleForm.apiFormat =
+      workspace.dictionary["openai_compatible_api_format", String.self].flatMap(
+        RemoteAPIFormat.init(rawValue:)) ?? .chatCompletions
     compatibleForm.modelField.text = currentModel
     compatibleForm.contextField.text = workspace.dictionary[compatibleContextWindowKey, Int.self]
       .map(String.init)
@@ -315,7 +325,7 @@ enum RemoteProviderConfiguration {
     ]
     let formController: UIViewController = compatibleForm
 
-    let accountEndpointFromFields: () -> RemoteProviderAccountEndpoint? = {
+    let accountEndpointFromFields: () -> RemoteProviderAccountEndpoint? = { [weak compatibleForm] in
       let baseURL: URL
       if hasEditableBaseURL {
         let value = fields[0].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -325,14 +335,17 @@ enum RemoteProviderConfiguration {
         guard let defaultBaseURL = provider.defaultBaseURL else { return nil }
         baseURL = defaultBaseURL
       }
-      return try? RemoteProviderAccountEndpoint(provider: provider, baseURL: baseURL)
+      return try? RemoteProviderAccountEndpoint(
+        provider: provider, baseURL: baseURL,
+        apiFormat: compatibleForm?.apiFormat ?? .chatCompletions)
     }
     let endpointFromFields: () -> RemoteProviderEndpoint? = {
       guard fields.indices.contains(modelIndex), let accountEndpoint = accountEndpointFromFields()
       else { return nil }
       let model = fields[modelIndex].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       return try? RemoteProviderEndpoint(
-        provider: provider, baseURL: accountEndpoint.baseURL, model: model)
+        provider: provider, baseURL: accountEndpoint.baseURL, model: model,
+        apiFormat: accountEndpoint.apiFormat)
     }
     let persistConfiguration: (RemoteProviderAccountEndpoint, RemoteProviderEndpoint?) -> Void = {
       [weak compatibleForm] accountEndpoint, endpoint in
@@ -398,6 +411,8 @@ enum RemoteProviderConfiguration {
           workspace.dictionary[compatibleContextWindowKey, Int.self] =
             fallbackContext
           workspace.dictionary[compatibleMaximumOutputKey, Int.self] = fallbackOutput
+          workspace.dictionary["openai_compatible_api_format", String.self] =
+            accountEndpoint.apiFormat.rawValue
         }
         persistConfiguration(accountEndpoint, endpoint)
       }

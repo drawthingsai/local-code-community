@@ -1577,9 +1577,14 @@ final class CLIParityTests: XCTestCase {
       unsetenv(environmentName)
     }
     let endpoints =
-      RemoteProvider.allCases.filter { $0 != .openAI }.map { ($0, "https://cli-parity.invalid/v1") }
-      + [(.openAICompatible, "https://api.openai.com")]
-    for (provider, baseURL) in endpoints {
+      RemoteProvider.allCases.filter { $0 != .openAI }.map {
+        ($0, "https://cli-parity.invalid/v1", RemoteAPIFormat.chatCompletions)
+      } + [
+        (.openAICompatible, "https://api.openai.com", .chatCompletions),
+        (.openAICompatible, "https://cli-parity.invalid/v1", .responses),
+        (.openAICompatible, "https://cli-parity.invalid", .messages),
+      ]
+    for (provider, baseURL, apiFormat) in endpoints {
       var requests = 0
       CLIURLProtocol.handler = { request in
         requests += 1
@@ -1587,7 +1592,7 @@ final class CLIParityTests: XCTestCase {
           return #"{"context_length":32768,"max_output_tokens":1024}"#
         }
         XCTAssertEqual(request.httpMethod, "POST")
-        if baseURL == "https://api.openai.com" {
+        if baseURL == "https://api.openai.com" || apiFormat == .responses {
           XCTAssertEqual(request.url?.path, "/v1/responses")
           return """
             data: {"type":"response.output_text.delta","delta":"FACTORY_OK"}
@@ -1597,7 +1602,8 @@ final class CLIParityTests: XCTestCase {
 
             """
         }
-        if provider == .anthropic {
+        if provider == .anthropic || apiFormat == .messages {
+          XCTAssertEqual(request.url?.path, "/v1/messages")
           return """
             data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"FACTORY_OK"}}
 
@@ -1612,17 +1618,31 @@ final class CLIParityTests: XCTestCase {
           "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"FACTORY_OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
       }
       let record = directory.appendingPathComponent("\(provider.rawValue).json")
-      var command = try RemoteAgentCLI.parse([
-        "--provider", provider.rawValue, "--base-url", baseURL,
-        "--model", "fixture/model", "--api-key-environment", environmentName,
-        "--project", directory.path, "--message", "fixture", "--result-json", record.path,
-      ])
+      var command = try RemoteAgentCLI.parse(
+        [
+          "--provider", provider.rawValue, "--base-url", baseURL,
+          "--model", "fixture/model", "--api-key-environment", environmentName,
+          "--project", directory.path, "--message", "fixture", "--result-json", record.path,
+        ]
+          + (apiFormat == .chatCompletions ? [] : ["--api-format", apiFormat.rawValue]))
       try await command.run(sessionConfiguration: session)
       XCTAssertEqual(requests, 2)
       let result = try XCTUnwrap(
         JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any])
       XCTAssertEqual(result["finalText"] as? String, "FACTORY_OK")
       XCTAssertEqual(result["provider"] as? String, provider.rawValue)
+    }
+    // Only a server the user enters has a choice of API.
+    var command = try RemoteAgentCLI.parse([
+      "--provider", "anthropic", "--api-format", "responses", "--model", "fixture/model",
+      "--api-key-environment", environmentName, "--project", directory.path, "--message",
+      "fixture",
+    ])
+    do {
+      try await command.run(sessionConfiguration: session)
+      XCTFail("Expected --api-format to be refused for anthropic.")
+    } catch {
+      XCTAssertTrue(error is ValidationError, "\(error)")
     }
   }
 

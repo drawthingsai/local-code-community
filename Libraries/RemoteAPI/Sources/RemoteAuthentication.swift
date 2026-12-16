@@ -73,14 +73,17 @@ enum RemoteAuthorizationHeaders {
   static func applyAnthropic(
     _ authorization: RemoteRequestAuthorization, to request: inout URLRequest
   ) {
-    if authorization.kind == .oauth {
+    switch authorization.kind {
+    case .oauth:
       applyBearer(authorization, to: &request)
       request.setValue(
         "claude-code-20250219,oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
       request.setValue("claude-cli/2.1.75", forHTTPHeaderField: "user-agent")
       request.setValue("cli", forHTTPHeaderField: "x-app")
-    } else {
+    case .apiKey:
       request.setValue(authorization.token, forHTTPHeaderField: "x-api-key")
+    case .unauthenticated:
+      break
     }
     request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
     request.setValue("true", forHTTPHeaderField: "anthropic-dangerous-direct-browser-access")

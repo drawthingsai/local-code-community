@@ -227,7 +227,7 @@ final class OnboardingWorkflow: Workflow {
           detail = LocalizedString.forKey("cloud_compute_by_draw_things_detail")
         case .openAICompatible:
           title = provider.title
-          detail = LocalizedString.forKey("chat_completions_api_detail")
+          detail = LocalizedString.forKey("compatible_api_detail")
         case .anthropic:
           title = provider.title
           detail = LocalizedString.forKey("anthropic_detail")

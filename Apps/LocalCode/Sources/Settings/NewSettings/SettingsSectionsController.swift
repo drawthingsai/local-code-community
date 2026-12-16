@@ -645,7 +645,7 @@ final class SettingsSectionsController {
       } else if account?.authorization.kind == .oauth {
         title = LocalizedString.format(key: "signed_into_x", provider.title)
       } else {
-        // The Chat Completions API names no server, so its row names the host.
+        // The Compatible API names no server, so its row names the host.
         title = LocalizedString.format(
           key: "connected_to_x",
           provider == .openAICompatible

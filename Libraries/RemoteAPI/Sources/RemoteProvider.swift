@@ -45,23 +45,46 @@ enum RemoteEndpointURL {
     }
   }
 
-  static func openAICompatibleAPIBaseURL(_ baseURL: URL) -> URL {
-    var url = baseURL
-    for suffix in ["/chat/completions", "/responses", "/models"] {
-      if URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath.hasSuffix(
-        suffix)
-        == true
+  /// The API prefix of a full endpoint URL, or nil when the URL is not one. The saved URL can
+  /// be an endpoint of any format, because the format can change after it is saved.
+  private static func endpointSuffixRemoved(_ baseURL: URL) -> URL? {
+    for suffix in ["/chat/completions", "/responses", "/messages", "/models"] {
+      if URLComponents(url: baseURL, resolvingAgainstBaseURL: false)?.percentEncodedPath
+        .hasSuffix(suffix) == true
       {
+        var url = baseURL
         for _ in suffix.split(separator: "/") { url.deleteLastPathComponent() }
-        // A full endpoint can explicitly select an unversioned API at the server root.
         return url
       }
     }
+    return nil
+  }
+
+  static func openAICompatibleAPIBaseURL(_ baseURL: URL) -> URL {
+    // A full endpoint can explicitly select an unversioned API at the server root.
+    if let url = endpointSuffixRemoved(baseURL) { return url }
+    var url = baseURL
     // Preserve existing root-level APIs and their Keychain account URLs.
     if RemoteProvider.isOpenAIAPIHost(url), url.path.isEmpty || url.path == "/" {
       url.appendPathComponent("v1", isDirectory: true)
     }
     return url
+  }
+
+  /// The Messages API's routes sit under /v1, which its base URLs leave out by convention.
+  static func messagesAPIBaseURL(_ baseURL: URL) -> URL {
+    // A full endpoint can explicitly select an unversioned API at the server root.
+    if let url = endpointSuffixRemoved(baseURL) { return url }
+    var url = baseURL
+    if url.lastPathComponent != "v1" {
+      url.appendPathComponent("v1", isDirectory: true)
+    }
+    return url
+  }
+
+  /// Where the routes of a server the user enters begin.
+  static func compatibleAPIBaseURL(_ baseURL: URL, apiFormat: RemoteAPIFormat) -> URL {
+    apiFormat == .messages ? messagesAPIBaseURL(baseURL) : openAICompatibleAPIBaseURL(baseURL)
   }
 
   static let redirectPolicyMessage =
@@ -116,6 +139,13 @@ public enum RemoteProvider: String, CaseIterable, Equatable, Sendable {
   }
 }
 
+/// The API a server the user enters speaks. The other providers each have their own.
+public enum RemoteAPIFormat: String, CaseIterable, Equatable, Sendable {
+  case chatCompletions = "chat-completions"
+  case responses
+  case messages
+}
+
 public enum RemoteReasoningEffort: String, Codable, Equatable, Sendable {
   case low
   case medium
@@ -126,9 +156,13 @@ public enum RemoteReasoningEffort: String, Codable, Equatable, Sendable {
 public struct RemoteProviderAccountEndpoint: Equatable, Sendable {
   public let provider: RemoteProvider
   public let baseURL: URL
+  public let apiFormat: RemoteAPIFormat
 
-  public init(provider: RemoteProvider, baseURL: URL? = nil) throws {
+  public init(
+    provider: RemoteProvider, baseURL: URL? = nil, apiFormat: RemoteAPIFormat = .chatCompletions
+  ) throws {
     self.provider = provider
+    self.apiFormat = provider == .openAICompatible ? apiFormat : .chatCompletions
     guard let baseURL = baseURL ?? provider.defaultBaseURL else {
       throw RemoteChatError.invalidBaseURL
     }
@@ -144,10 +178,16 @@ public struct RemoteProviderEndpoint: Equatable, Sendable {
   public let provider: RemoteProvider
   public let baseURL: URL
   public let model: String
+  public let apiFormat: RemoteAPIFormat
 
-  public init(provider: RemoteProvider, baseURL: URL? = nil, model: String) throws {
-    let accountEndpoint = try RemoteProviderAccountEndpoint(provider: provider, baseURL: baseURL)
+  public init(
+    provider: RemoteProvider, baseURL: URL? = nil, model: String,
+    apiFormat: RemoteAPIFormat = .chatCompletions
+  ) throws {
+    let accountEndpoint = try RemoteProviderAccountEndpoint(
+      provider: provider, baseURL: baseURL, apiFormat: apiFormat)
     self.provider = provider
+    self.apiFormat = accountEndpoint.apiFormat
     switch provider {
     case .localCode, .openRouter, .openAI, .openAICompatible:
       let configuration = try OpenAICompatibleConfiguration(
@@ -198,11 +238,19 @@ public struct RemoteProviderEndpoint: Equatable, Sendable {
         sessionConfiguration: sessionConfiguration, reasoningEffort: reasoningEffort)
     case .openAICompatible:
       guard authorization.kind == .apiKey || authorization.kind == .unauthenticated else {
-        throw RemoteChatError.authentication("Chat Completions API does not support OAuth.")
+        throw RemoteChatError.authentication("Compatible API does not support OAuth.")
+      }
+      if apiFormat == .messages {
+        return AnthropicClient(
+          configuration: try AnthropicConfiguration(
+            model: model, baseURL: RemoteEndpointURL.messagesAPIBaseURL(baseURL),
+            allowsLocalHTTP: true, maximumOutputTokens: maximumOutputTokens),
+          authorization: authorization, sessionConfiguration: sessionConfiguration,
+          modelIdentity: modelIdentity, reasoningEffort: reasoningEffort)
       }
       let configuration = try OpenAICompatibleConfiguration(
         baseURL: baseURL, model: model, maximumOutputTokens: maximumOutputTokens)
-      if RemoteProvider.isOpenAIAPIHost(baseURL) {
+      if apiFormat == .responses || RemoteProvider.isOpenAIAPIHost(baseURL) {
         return OpenAIResponsesClient(
           configuration: configuration, authorization: authorization,
           sessionConfiguration: sessionConfiguration,
