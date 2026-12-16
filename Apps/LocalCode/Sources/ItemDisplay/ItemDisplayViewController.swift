@@ -606,9 +606,10 @@ extension ItemDisplayViewController: UITextFieldDelegate {
             isCollapsed: false)
         }
         section.items = section.items.filter {
-          guard $0.titleString.lowercased().contains(searchText.lowercased()) else { return false }
-          guard let flag = self.flag else { return true }
-          return $0.flag.contains(flag)
+          if let flag = self.flag, !$0.flag.contains(flag) { return false }
+          if $0.titleString.localizedCaseInsensitiveContains(searchText) { return true }
+          guard case .itemAcronymViewModel(let item) = $0 else { return false }
+          return item.searchAlias?.localizedCaseInsensitiveContains(searchText) == true
         }
         guard section.items.count > 0 else { return nil }
         return section
@@ -762,7 +763,7 @@ extension ItemDisplayViewController {
   private final class SectionHeaderView: UICollectionReusableView {
     struct ViewModel: Hashable & Equatable {
       var title: String
-      var image: String?
+      var image: UIImage?
       var isCollapsed: Bool
       var isCollapsible: Bool
     }
@@ -802,7 +803,7 @@ extension ItemDisplayViewController {
       let imageView = UIImageView(frame: .zero)
       imageView.isUserInteractionEnabled = false
       imageView.tintColor = .secondaryText
-      imageView.contentMode = .center
+      imageView.contentMode = .scaleAspectFit
       return imageView
     }()
 
@@ -824,15 +825,8 @@ extension ItemDisplayViewController {
         addSubview(titleLabel)
       }
 
-      // Configure section icon
-      if let image = viewModel.image {
-        imageView.image = UIImage(imageLiteralResourceName: image).withRenderingMode(
-          .alwaysTemplate)
-        imageView.isHidden = false
-      } else {
-        imageView.image = nil
-        imageView.isHidden = true
-      }
+      imageView.image = viewModel.image
+      imageView.isHidden = viewModel.image == nil
 
       // Configure expand/collapse chevron
       if viewModel.isCollapsible {

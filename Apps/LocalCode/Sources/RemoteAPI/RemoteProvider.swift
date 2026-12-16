@@ -15,7 +15,6 @@ private func isChinaMainlandStorefront(in workspace: SQLiteWorkspace) -> Bool {
 
 struct RemoteProviderAppConfiguration {
   var title: String
-  var profileTitle: String
   var modelDictionaryKey: String
   var modelsDictionaryKey: String
   var baseURLDictionaryKey: String?
@@ -31,6 +30,51 @@ extension RemoteProvider {
     appConfiguration.title
   }
 
+  var icon: UIImage {
+    switch self {
+    case .localCode:
+      return #imageLiteral(resourceName: "draw-things-app-icon").withRenderingMode(.alwaysOriginal)
+    case .openAI:
+      return #imageLiteral(resourceName: "openai-20")
+    case .anthropic:
+      return #imageLiteral(resourceName: "anthropic-20")
+    case .openRouter:
+      return #imageLiteral(resourceName: "openrouter-20")
+    case .openAICompatible:
+      return #imageLiteral(resourceName: "cloud-compute-24").withRenderingMode(.alwaysTemplate)
+    }
+  }
+
+  func modelImage(for model: String?) -> UIImage {
+    guard self == .localCode, let model else { return icon }
+    // Cloud Compute IDs use the router's vendor/model format, including for saved threads.
+    switch model.split(separator: "/", maxSplits: 1).first {
+    case "z-ai":
+      return #imageLiteral(resourceName: "zai-20").withRenderingMode(.alwaysTemplate)
+    case "deepseek":
+      return #imageLiteral(resourceName: "deepseek-20")
+    case "moonshotai":
+      return #imageLiteral(resourceName: "kimi-20")
+    case "qwen":
+      return #imageLiteral(resourceName: "qwen-20")
+    case "xiaomi":
+      return #imageLiteral(resourceName: "mimo-20")
+    case "openai":
+      return RemoteProvider.openAI.icon
+    case "anthropic":
+      return #imageLiteral(resourceName: "claude-20")
+    case "x-ai":
+      return #imageLiteral(resourceName: "grok-20")
+    case "meta":
+      return #imageLiteral(resourceName: "meta-20")
+    case "google":
+      return model.hasPrefix("google/gemma-")
+        ? #imageLiteral(resourceName: "gemma-20") : #imageLiteral(resourceName: "gemini-20")
+    default:
+      return icon
+    }
+  }
+
   var configurationDetail: String {
     LocalizedString.forKey(appConfiguration.detailKey)
   }
@@ -40,7 +84,6 @@ extension RemoteProvider {
     case .localCode:
       return RemoteProviderAppConfiguration(
         title: LocalizedString.forKey("cloud_compute"),
-        profileTitle: LocalizedString.forKey("cloud_compute"),
         modelDictionaryKey: "localcode_model", modelsDictionaryKey: "localcode_models",
         baseURLDictionaryKey: nil,
         detailKey: "cloud_compute_configuration_detail",
@@ -48,7 +91,7 @@ extension RemoteProvider {
         keyRequiredKey: "remote_api_key_required")
     case .openRouter:
       return RemoteProviderAppConfiguration(
-        title: "OpenRouter", profileTitle: "OpenRouter",
+        title: "OpenRouter",
         modelDictionaryKey: "openrouter_model", modelsDictionaryKey: "openrouter_models",
         baseURLDictionaryKey: nil,
         detailKey: "openrouter_api_configuration_detail",
@@ -57,7 +100,6 @@ extension RemoteProvider {
     case .openAICompatible:
       return RemoteProviderAppConfiguration(
         title: LocalizedString.forKey("chat_completions_api"),
-        profileTitle: LocalizedString.forKey("chat_completions_api"),
         modelDictionaryKey: "openai_compatible_model",
         modelsDictionaryKey: "openai_compatible_models",
         baseURLDictionaryKey: "openai_compatible_base_url",
@@ -66,7 +108,7 @@ extension RemoteProvider {
         keyRequiredKey: "remote_api_key_required")
     case .openAI:
       return RemoteProviderAppConfiguration(
-        title: "OpenAI", profileTitle: "OpenAI",
+        title: "OpenAI",
         modelDictionaryKey: "openai_model", modelsDictionaryKey: "openai_models",
         baseURLDictionaryKey: nil,
         detailKey: "openai_sign_in_configuration_detail",
@@ -74,7 +116,7 @@ extension RemoteProvider {
         keyRequiredKey: "remote_api_key_required")
     case .anthropic:
       return RemoteProviderAppConfiguration(
-        title: "Anthropic", profileTitle: "Claude",
+        title: "Anthropic",
         modelDictionaryKey: "anthropic_model", modelsDictionaryKey: "anthropic_models",
         baseURLDictionaryKey: nil,
         detailKey: "claude_api_configuration_detail",
@@ -136,7 +178,10 @@ extension RemoteProvider {
     let reasoningEffort =
       workspace.dictionary["reasoning_effort", ReasoningEffort.self] ?? .high
     return RemoteProviderProfile(
-      endpoint: endpoint, modelDisplayName: modelDisplayName(model, in: workspace),
+      endpoint: endpoint,
+      modelDisplayName: RemoteModelItem(
+        provider: self, id: model, name: modelNames(in: workspace)[model]
+      ).displayName,
       credentialIdentifier: account.credentialIdentifier,
       authorization: account.authorization,
       reasoningEffort: RemoteReasoningEffort(rawValue: reasoningEffort.rawValue) ?? .high,
@@ -151,9 +196,8 @@ extension RemoteProvider {
         : .openAICompatibleFallback)
   }
 
-  func modelDisplayName(_ model: String, in workspace: SQLiteWorkspace) -> String {
-    guard self == .localCode else { return model }
-    return workspace.dictionary["localcode_model_names", [String: String].self]?[model] ?? model
+  private func modelNames(in workspace: SQLiteWorkspace) -> [String: String] {
+    workspace.dictionary[modelDictionaryKey + "_names", [String: String].self] ?? [:]
   }
 
   func model(in workspace: SQLiteWorkspace) -> String? {
@@ -166,30 +210,30 @@ extension RemoteProvider {
     workspace.dictionary[appConfiguration.modelDictionaryKey, String.self] = model
   }
 
-  func cachedModels(in workspace: SQLiteWorkspace) -> [String] {
+  func cachedModels(in workspace: SQLiteWorkspace) -> [RemoteModelItem] {
     var seen = Set<String>()
+    let names = modelNames(in: workspace)
     let models =
       workspace.dictionary[appConfiguration.modelsDictionaryKey, [String].self]
       ?? [model(in: workspace)].compactMap { $0 }
     return models.compactMap { model in
       let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !model.isEmpty, seen.insert(model).inserted else { return nil }
-      return model
+      return RemoteModelItem(provider: self, id: model, name: names[model])
     }
   }
 
-  func setCachedModels(_ models: [String], in workspace: SQLiteWorkspace) {
-    var seen = Set<String>()
-    let models = models.compactMap { model -> String? in
-      let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !model.isEmpty, seen.insert(model).inserted else { return nil }
-      return model
+  func setCachedModels(_ models: [RemoteModelItem], in workspace: SQLiteWorkspace) {
+    var ids = models.map(\.id)
+    if self == .openAICompatible, let model = model(in: workspace), !ids.contains(model) {
+      ids.append(model)
     }
-    var cachedModels = models
-    if self == .openAICompatible, let model = model(in: workspace), !seen.contains(model) {
-      cachedModels.append(model)
+    var names = [String: String]()
+    for model in models where model.displayName != model.id {
+      names[model.id] = model.displayName
     }
-    workspace.dictionary[appConfiguration.modelsDictionaryKey, [String].self] = cachedModels
+    workspace.dictionary[modelDictionaryKey + "_names", [String: String].self] = names
+    workspace.dictionary[appConfiguration.modelsDictionaryKey, [String].self] = ids
   }
 
   func hasCachedModel(_ model: String, in workspace: SQLiteWorkspace) -> Bool {
@@ -215,7 +259,7 @@ struct RemoteProviderProfile: Equatable {
   var model: String { endpoint.model }
 
   var title: String {
-    "\(endpoint.provider.appConfiguration.profileTitle) · \(modelDisplayName)"
+    "\(endpoint.provider.title) · \(modelDisplayName)"
   }
 
   static func == (lhs: RemoteProviderProfile, rhs: RemoteProviderProfile) -> Bool {

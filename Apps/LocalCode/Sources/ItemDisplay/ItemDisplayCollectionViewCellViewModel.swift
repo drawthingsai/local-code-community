@@ -80,6 +80,7 @@ public struct ItemAcronymViewModel: Hashable & Equatable {
 
   var title: ItemDisplayTitle
   var detail: String
+  var searchAlias: String?
   // A short secondary line under the detail, such as a model's download size.
   var caption: String
   var backgroundColor: UIColor
@@ -105,7 +106,7 @@ public struct ItemAcronymViewModel: Hashable & Equatable {
   var flag: ItemViewModel.ItemFlag
   public init(
     itemIdentifier: ItemViewModel.ItemIdentifier, title: ItemDisplayTitle, backgroundColor: UIColor,
-    detail: String, caption: String = "",
+    detail: String, caption: String = "", searchAlias: String? = nil,
     thumbnail: ItemAcronymViewModelDisplayThumbnail, isList: Bool, canExport: Bool = false,
     canDelete: Bool = false, isDownloaded: Bool? = nil,
     file: String? = nil, isFP16: Bool? = nil, is8Bit: Bool? = nil, canQuantize: Bool? = nil,
@@ -118,6 +119,7 @@ public struct ItemAcronymViewModel: Hashable & Equatable {
     self.title = title
     self.backgroundColor = backgroundColor
     self.detail = detail
+    self.searchAlias = searchAlias
     self.caption = caption
     self.thumbnail = thumbnail
     self.isList = isList
@@ -143,6 +145,7 @@ public struct ItemAcronymViewModel: Hashable & Equatable {
     self.title = viewModel.title
     self.backgroundColor = viewModel.backgroundColor
     self.detail = viewModel.detail
+    self.searchAlias = viewModel.searchAlias
     self.caption = viewModel.caption
     self.thumbnail = viewModel.thumbnail
     self.thumbnailTintColor = viewModel.thumbnailTintColor
@@ -237,7 +240,7 @@ public enum ItemDisplaySectionIdentity: Equatable & Hashable {
   }
   case noSection
   case section(
-    name: KeyOrTitle, image: String?, disambiguator: Int = 0, isCollapsible: Bool = false,
+    name: KeyOrTitle, image: UIImage?, disambiguator: Int = 0, isCollapsible: Bool = false,
     isCollapsed: Bool = false)
 
   public func withCollapsedState(_ collapsed: Bool) -> ItemDisplaySectionIdentity {

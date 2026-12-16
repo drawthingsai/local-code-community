@@ -41,9 +41,8 @@ extension ChatWorkflow {
       remoteChatProvider.provider.rawValue
     codeAgentWrapper = .remote(remoteChatProvider)
     settingsWorkflow.setRemoteContextStatus(nil)
-    chatInputController.setModel(
-      name: remoteChatProvider.title,
-      image: Self.modelImage(for: remoteChatProvider.provider))
+    let label = remoteChatProvider.modelLabel
+    chatInputController.setModel(name: label.name, image: label.image)
     settingsWorkflow.setRemoteMetrics(nil)
   }
 
@@ -134,11 +133,9 @@ extension ChatWorkflow {
   }
 
   func remoteModelSection(
-    provider: RemoteProvider, models: [String]
+    provider: RemoteProvider, models: [RemoteModelItem]
   ) -> ItemDisplaySectionModel {
-    // One image for every row: a provider lists hundreds of models, and the section is made again
-    // whenever any list in the selector changes.
-    let thumbnail = ItemAcronymViewModelDisplayThumbnail.image(Self.modelImage(for: provider))
+    let providerIcon = provider.icon
     // A provider with no account has a row that signs in to it, in place of its models.
     guard provider.account(in: workspace) != nil else {
       let viewModel = ItemAcronymViewModel(
@@ -146,19 +143,23 @@ extension ChatWorkflow {
         title: .title(
           LocalizedString.forKey(
             provider == .openRouter || provider == .openAICompatible ? "connect" : "sign_in")),
-        backgroundColor: .secondaryFill, detail: "", thumbnail: thumbnail, isList: true,
+        backgroundColor: .secondaryFill, detail: "", thumbnail: .image(providerIcon), isList: true,
         thumbnailTintColor: .primaryText)
       return ItemDisplaySectionModel(
         identifier: .noSection,
         items: [ItemDisplayCollectionViewCellViewModel.itemAcronymViewModel(viewModel)])
     }
     let viewModels = models.map { model in
+      // Reuse the provider image across the hundreds of rows in a catalog like OpenRouter's.
+      let image = provider == .localCode ? provider.modelImage(for: model.id) : providerIcon
       let viewModel = ItemAcronymViewModel(
-        itemIdentifier: .identifier(remoteThreadModelIdentifier(provider: provider, model: model)),
-        title: .title(provider.modelDisplayName(model, in: workspace)),
+        itemIdentifier: .identifier(
+          remoteThreadModelIdentifier(provider: provider, model: model.id)),
+        title: .title(model.displayName),
         backgroundColor: .secondaryFill,
         // The provider is the same for every row, so a remote model has no detail to show.
-        detail: "", thumbnail: thumbnail, isList: true, thumbnailTintColor: .primaryText)
+        detail: "", searchAlias: model.id, thumbnail: .image(image), isList: true,
+        thumbnailTintColor: .primaryText)
       return ItemDisplayCollectionViewCellViewModel.itemAcronymViewModel(viewModel)
     }
     return ItemDisplaySectionModel(identifier: .noSection, items: viewModels)
@@ -187,6 +188,12 @@ extension ChatWorkflow {
           let cachedModels = provider.cachedModels(in: self.workspace)
           provider.setCachedModels(models, in: self.workspace)
           guard provider.cachedModels(in: self.workspace) != cachedModels else { return }
+          if case .some(.remote(let selected)) = self.codeAgentWrapper,
+            selected.provider == provider
+          {
+            let label = selected.modelLabel
+            self.chatInputController.setModel(name: label.name, image: label.image)
+          }
           modelSelectWorkflow.setViewModels(self.modelSelectorSections(), flag: nil)
           if let identifier = self.remoteChatProviderIdentifier {
             modelSelectWorkflow.selectItem(at: .identifier(identifier))
@@ -385,9 +392,8 @@ extension ChatWorkflow {
     remoteChatProvider.statusRequest?.request.cancel()
     remoteChatProvider.statusRequest = nil
     settingsWorkflow.setRemoteContextStatus(nil)
-    chatInputController.setModel(
-      name: remoteChatProvider.title,
-      image: Self.modelImage(for: remoteChatProvider.provider))
+    let label = remoteChatProvider.modelLabel
+    chatInputController.setModel(name: label.name, image: label.image)
     restoreRemoteConversation()
   }
 

@@ -145,8 +145,14 @@ final class OnboardingWorkflow: Workflow {
     viewController.state = state
     viewController.selectedLocalModel = selectedLocalModel?.file
     viewController.options = modelOptions
-    viewController.models = provider?.cachedModels(in: workspace) ?? []
-    viewController.selectedModel = provider?.model(in: workspace)
+    let models = provider?.cachedModels(in: workspace) ?? []
+    let selectedModel: RemoteModelItem?
+    if let provider, let id = provider.model(in: workspace) {
+      selectedModel = models.first { $0.id == id } ?? RemoteModelItem(provider: provider, id: id)
+    } else {
+      selectedModel = nil
+    }
+    viewController.setModels(models, selectedModel: selectedModel)
     viewController.connectionMessage = LocalizedString.forKey(
       state.isProviderConnected
         ? "connected_choose_a_model_detail" : "connect_your_provider_to_continue")

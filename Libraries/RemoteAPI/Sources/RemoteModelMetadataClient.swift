@@ -1,5 +1,43 @@
 import Foundation
 
+public struct RemoteModelItem: Equatable, Sendable {
+  public let id: String
+  public let displayName: String
+
+  public init(provider: RemoteProvider, id: String, name: String? = nil) {
+    self.id = id
+    if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !name.isEmpty, name != id
+    {
+      displayName = name
+    } else if provider == .openAI, id.hasPrefix("gpt-") {
+      // Codex can repeat the slug as its display name.
+      let parts = id.dropFirst(4).split(separator: "-").map { part in
+        switch part {
+        case "4o": return "4o"
+        case "oss": return "OSS"
+        default: return part.capitalized
+        }
+      }
+      displayName = (["GPT"] + parts).joined(separator: " ")
+    } else if provider == .anthropic, id.hasPrefix("claude-") {
+      // A saved selection can predate the catalog of display names.
+      var parts = id.split(separator: "-").map { $0.capitalized }
+      // Claude 3 puts the version before the family, Claude 4 puts it after.
+      if let major = parts.firstIndex(where: { Int($0) != nil }),
+        parts.indices.contains(major + 1), parts[major + 1].count <= 2,
+        Int(parts[major + 1]) != nil
+      {
+        let minor = parts.remove(at: major + 1)
+        parts[major] += "." + minor
+      }
+      displayName = parts.joined(separator: " ")
+    } else {
+      displayName = id
+    }
+  }
+}
+
 public struct RemoteModelLimits: Equatable, Sendable {
   // A fallback, not a claim about the server's actual model capacity. The output limit only caps
   // openAICompatibleOutputTokens, so a larger context still reserves more output.
@@ -131,7 +169,7 @@ public final class RemoteModelMetadataClient {
   @discardableResult
   public func fetchModels(
     endpoint: RemoteProviderEndpoint, authorization: any RemoteAuthorizationProviding,
-    completion: @escaping (Result<[String], RemoteModelMetadataError>) -> Void
+    completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
   ) -> RemoteRequestCancellable {
     fetchModels(
       provider: endpoint.provider, baseURL: endpoint.baseURL, authorization: authorization,
@@ -142,7 +180,7 @@ public final class RemoteModelMetadataClient {
   public func fetchModels(
     accountEndpoint: RemoteProviderAccountEndpoint,
     authorization: any RemoteAuthorizationProviding,
-    completion: @escaping (Result<[String], RemoteModelMetadataError>) -> Void
+    completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
   ) -> RemoteRequestCancellable {
     fetchModels(
       provider: accountEndpoint.provider, baseURL: accountEndpoint.baseURL,
@@ -152,7 +190,7 @@ public final class RemoteModelMetadataClient {
   private func fetchModels(
     provider: RemoteProvider, baseURL: URL,
     authorization: any RemoteAuthorizationProviding,
-    completion: @escaping (Result<[String], RemoteModelMetadataError>) -> Void
+    completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
   ) -> RemoteRequestCancellable {
     guard
       let url = modelListURL(
@@ -559,9 +597,11 @@ public final class RemoteModelMetadataClient {
         load(index + 1)
         return
       }
-      maximumOutputTokens = maximumOutputTokens ?? limits.maximumOutputTokens.flatMap {
-        $0 > 0 ? $0 : nil
-      }
+      maximumOutputTokens =
+        maximumOutputTokens
+        ?? limits.maximumOutputTokens.flatMap {
+          $0 > 0 ? $0 : nil
+        }
       if let trained = limits.trainedContextWindowTokens, trained > 0 {
         trainedContextWindowTokens = min(trainedContextWindowTokens ?? trained, trained)
       }
@@ -608,18 +648,18 @@ public final class RemoteModelMetadataClient {
     private let firstURL: URL
     private let provider: RemoteProvider
     private let authorization: RemoteRequestAuthorization
-    private let completion: (Result<[String], RemoteModelMetadataError>) -> Void
+    private let completion: (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
     private let lock = NSLock()
     private var task: URLSessionDataTask?
     private var isFinished = false
-    private var modelIDs = [String]()
+    private var models = [RemoteModelItem]()
     private var seenModelIDs = Set<String>()
     private var seenCursors = Set<String>()
 
     init(
       session: URLSession, url: URL, provider: RemoteProvider,
       authorization: RemoteRequestAuthorization,
-      completion: @escaping (Result<[String], RemoteModelMetadataError>) -> Void
+      completion: @escaping (Result<[RemoteModelItem], RemoteModelMetadataError>) -> Void
     ) {
       self.session = session
       self.firstURL = url
@@ -696,18 +736,32 @@ public final class RemoteModelMetadataClient {
       }
       guard let data,
         let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let pageModelIDs = Self.modelIDs(in: root, provider: provider)
+        let page = root[provider == .openAI ? "models" : "data"] as? [[String: Any]]
       else {
         finish(.failure(.modelsUnavailable))
         return
       }
-      for modelID in pageModelIDs {
-        let modelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !modelID.isEmpty, seenModelIDs.insert(modelID).inserted else { continue }
-        modelIDs.append(modelID)
+      for entry in page {
+        let identifiers = provider == .openAI ? [entry["slug"], entry["model"]] : [entry["id"]]
+        guard
+          let id = identifiers.compactMap({
+            ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+          }).first(where: { !$0.isEmpty }),
+          seenModelIDs.insert(id).inserted
+        else { continue }
+        let name: String?
+        switch provider {
+        case .openAI, .anthropic:
+          name = entry["display_name"] as? String
+        case .openRouter, .localCode:
+          name = entry["name"] as? String
+        case .openAICompatible:
+          name = nil
+        }
+        models.append(RemoteModelItem(provider: provider, id: id, name: name))
       }
       guard provider == .anthropic, root["has_more"] as? Bool == true else {
-        finish(.success(modelIDs))
+        finish(.success(models))
         return
       }
       guard
@@ -729,7 +783,7 @@ public final class RemoteModelMetadataClient {
       load(nextURL)
     }
 
-    private func finish(_ result: Result<[String], RemoteModelMetadataError>) {
+    private func finish(_ result: Result<[RemoteModelItem], RemoteModelMetadataError>) {
       lock.lock()
       guard !isFinished else {
         lock.unlock()
@@ -739,21 +793,6 @@ public final class RemoteModelMetadataClient {
       task = nil
       lock.unlock()
       completion(result)
-    }
-
-    private static func modelIDs(
-      in root: [String: Any], provider: RemoteProvider
-    ) -> [String]? {
-      if provider == .openAI {
-        guard let models = root["models"] as? [[String: Any]] else { return nil }
-        return models.compactMap { model in
-          [model["slug"], model["model"]].compactMap { $0 as? String }.first {
-            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          }
-        }
-      }
-      guard let models = root["data"] as? [[String: Any]] else { return nil }
-      return models.compactMap { $0["id"] as? String }
     }
   }
 }

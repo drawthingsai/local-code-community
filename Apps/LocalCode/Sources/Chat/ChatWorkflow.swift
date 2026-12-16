@@ -352,8 +352,7 @@ final class ChatWorkflow: Workflow {
     let modelImage: UIImage
     switch initialCodeAgentWrapper {
     case .some(.remote(let remoteChatProvider)):
-      modelName = remoteChatProvider.title
-      modelImage = Self.modelImage(for: remoteChatProvider.provider)
+      (modelName, modelImage) = remoteChatProvider.modelLabel
     case .some(.local):
       modelName = initialLLM.map { LLMZoo.humanReadableNameForModel($0) }
       modelImage = Self.modelImage(for: initialLLM)
@@ -940,20 +939,13 @@ final class ChatWorkflow: Workflow {
     case .glm_5_3_flash:
       // The Z.ai mark is a flat dark glyph; template rendering keeps it visible in dark mode.
       return #imageLiteral(resourceName: "zai-20").withRenderingMode(.alwaysTemplate)
-    case .inkling_2_small, .inkling_2_mini:
-      // Thinking Machines' mark is a flat dark square; template rendering keeps it visible in dark
-      // mode, as for Z.ai's.
-      return #imageLiteral(resourceName: "thinkingmachines-20").withRenderingMode(.alwaysTemplate)
+    case .inkling_2_mini:
+      return #imageLiteral(resourceName: "inkling-mini-20")
+    case .inkling_2_small:
+      return #imageLiteral(resourceName: "inkling-small-20")
     case nil:
       return #imageLiteral(resourceName: "cube").withRenderingMode(.alwaysTemplate)
     }
-  }
-
-  static func modelImage(for provider: RemoteProvider) -> UIImage {
-    if provider == .localCode {
-      return #imageLiteral(resourceName: "draw-things-app-icon").withRenderingMode(.alwaysOriginal)
-    }
-    return #imageLiteral(resourceName: "cloud-compute-24").withRenderingMode(.alwaysTemplate)
   }
 
   /// The local models a model selector lists, marking the ones still to download. Of the ones
@@ -1004,16 +996,16 @@ final class ChatWorkflow: Workflow {
     let sections = selectedModelSources.map { provider in
       guard let provider else {
         return ItemDisplaySectionModel(
-          identifier: .section(name: .key("on_device"), image: "cpu"),
+          identifier: .section(
+            name: .key("on_device"),
+            image: #imageLiteral(resourceName: "cpu").withRenderingMode(.alwaysTemplate)),
           items: Self.localModelSection(
             selectedModel: selectedLLM, workspace: workspace,
             userInterfaceIdiom: userInterfaceIdiom
           ).items)
       }
       return ItemDisplaySectionModel(
-        identifier: .section(
-          name: .title(provider.title),
-          image: provider == .localCode ? "cloud-compute-16" : "cloud-16"),
+        identifier: .section(name: .title(provider.title), image: provider.icon),
         items: remoteModelSection(
           provider: provider, models: provider.cachedModels(in: workspace)
         ).items)
@@ -1849,9 +1841,8 @@ final class ChatWorkflow: Workflow {
           codeAgentWrapper = .remote(remoteChatProvider)
           workspace.dictionary["chat_backend", String.self] = remoteModel.provider.rawValue
           settingsWorkflow.setRemoteContextStatus(nil)
-          chatInputController.setModel(
-            name: remoteChatProvider.title,
-            image: Self.modelImage(for: remoteChatProvider.provider))
+          let label = remoteChatProvider.modelLabel
+          chatInputController.setModel(name: label.name, image: label.image)
         } else if DeviceCapability.canRunLocalModel(
           threadModel, userInterfaceIdiom: userInterfaceIdiom)
         {
@@ -1896,9 +1887,8 @@ final class ChatWorkflow: Workflow {
         let remoteChatProvider = remoteChatProvider(for: provider)
         codeAgentWrapper = .remote(remoteChatProvider)
         settingsWorkflow.setRemoteContextStatus(nil)
-        chatInputController.setModel(
-          name: remoteChatProvider.title,
-          image: Self.modelImage(for: provider))
+        let label = remoteChatProvider.modelLabel
+        chatInputController.setModel(name: label.name, image: label.image)
       } else if let selectedLLM,
         DeviceCapability.canRunLocalModel(selectedLLM, userInterfaceIdiom: userInterfaceIdiom)
       {

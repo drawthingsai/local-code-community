@@ -26,7 +26,7 @@ final class RemoteModelMetadataClientTests: XCTestCase {
       _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
         endpoint: endpoint, authorization: RemoteUnauthenticatedAuthorization()
       ) {
-        XCTAssertEqual(try? $0.get(), ["custom-chat"])
+        XCTAssertEqual(try? $0.get().map(\.id), ["custom-chat"])
         models.fulfill()
       }
       wait(for: [models], timeout: 2)
@@ -114,7 +114,10 @@ final class RemoteModelMetadataClientTests: XCTestCase {
         "Ollama that cannot load the model",
         ["/api/show": (200, #"{"model_info":{"llama.context_length":8192}}"#)],
         RemoteModelLimits(contextWindowTokens: 8_192, maximumOutputTokens: 2_048),
-        [detail, "/v1/models", "/api/ps", "/api/show", "/api/generate", "/api/ps", "/api/v0/models/m"]
+        [
+          detail, "/v1/models", "/api/ps", "/api/show", "/api/generate", "/api/ps",
+          "/api/v0/models/m",
+        ]
       ),
       (
         "LM Studio with the model loaded",
@@ -491,6 +494,26 @@ final class RemoteModelMetadataClientTests: XCTestCase {
       RemoteModelLimits(contextWindowTokens: 200_000, maximumOutputTokens: 10_000))
   }
 
+  func testModelNamesWithoutCatalogMetadata() {
+    XCTAssertEqual(RemoteModelItem(provider: .openAI, id: "gpt-4o").displayName, "GPT 4o")
+    XCTAssertEqual(
+      RemoteModelItem(provider: .openAI, id: "gpt-4o-mini").displayName, "GPT 4o Mini")
+    XCTAssertEqual(
+      RemoteModelItem(provider: .openAI, id: "gpt-oss-120b").displayName, "GPT OSS 120B")
+    XCTAssertEqual(
+      RemoteModelItem(provider: .anthropic, id: "claude-3-5-sonnet-20241022").displayName,
+      "Claude 3.5 Sonnet 20241022")
+    XCTAssertEqual(
+      RemoteModelItem(provider: .openAI, id: "gpt-6.2-astra-pro").displayName,
+      "GPT 6.2 Astra Pro")
+    XCTAssertEqual(
+      RemoteModelItem(provider: .anthropic, id: "claude-opus-4-5").displayName,
+      "Claude Opus 4.5")
+    XCTAssertEqual(
+      RemoteModelItem(provider: .openAICompatible, id: "gpt-custom").displayName,
+      "gpt-custom")
+  }
+
   func testOpenRouterListsTrimmedDeduplicatedModels() throws {
     MockURLProtocol.handler = { request, urlProtocol in
       XCTAssertEqual(request.url?.absoluteString, "https://openrouter.ai/api/v1/models")
@@ -499,12 +522,12 @@ final class RemoteModelMetadataClientTests: XCTestCase {
         status: 200,
         chunks: [
           Data(
-            #"{"data":[{"id":" vendor/model "},{"id":"other/model"},{"id":"vendor/model"},{"id":"  "}]}"#
+            #"{"data":[{"id":" vendor/model ","name":" Vendor: Model "},{"id":"other/model","name":"  "},{"id":"vendor/model"},{"id":"  "}]}"#
               .utf8)
         ])
     }
     let expectation = expectation(description: "OpenRouter models")
-    var result: Result<[String], RemoteModelMetadataError>?
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
     _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
       endpoint: try RemoteProviderEndpoint(provider: .openRouter, model: "vendor/model"),
       authorization: RemoteAPIKeyAuthorization(apiKey: "key")
@@ -514,7 +537,8 @@ final class RemoteModelMetadataClientTests: XCTestCase {
     }
     wait(for: [expectation], timeout: 1)
 
-    XCTAssertEqual(try result?.get(), ["vendor/model", "other/model"])
+    XCTAssertEqual(try result?.get().map(\.id), ["vendor/model", "other/model"])
+    XCTAssertEqual(try result?.get().map(\.displayName), ["Vendor: Model", "other/model"])
   }
 
   func testLocalCodeListsModelsThroughManagedRouter() throws {
@@ -524,15 +548,16 @@ final class RemoteModelMetadataClientTests: XCTestCase {
         "https://router.test/v1/openrouter/models")
       XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer dk_key")
       urlProtocol.respond(
-        status: 200, chunks: [Data(#"{"data":[{"id":"vendor/model"}]}"#.utf8)])
+        status: 200,
+        chunks: [Data(#"{"data":[{"id":"meta/muse-spark-1.3","name":"Muse Spark 1.3"}]}"#.utf8)])
     }
     let expectation = expectation(description: "LocalCode models")
-    var result: Result<[String], RemoteModelMetadataError>?
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
     _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
       endpoint: try RemoteProviderEndpoint(
         provider: .localCode,
         baseURL: URL(string: "https://router.test/v1/openrouter")!,
-        model: "vendor/model"),
+        model: "meta/muse-spark-1.3"),
       authorization: RemoteAPIKeyAuthorization(apiKey: "dk_key")
     ) {
       result = $0
@@ -540,7 +565,8 @@ final class RemoteModelMetadataClientTests: XCTestCase {
     }
     wait(for: [expectation], timeout: 1)
 
-    XCTAssertEqual(try result?.get(), ["vendor/model"])
+    XCTAssertEqual(try result?.get().map(\.id), ["meta/muse-spark-1.3"])
+    XCTAssertEqual(try result?.get().map(\.displayName), ["Muse Spark 1.3"])
   }
 
   func testOpenAICompatibleListsModelsFromCustomEndpointWithoutSelectedModel() throws {
@@ -552,7 +578,7 @@ final class RemoteModelMetadataClientTests: XCTestCase {
         chunks: [Data(#"{"data":[{"id":"custom-chat"},{"id":"custom-reasoning"}]}"#.utf8)])
     }
     let expectation = expectation(description: "OpenAI-compatible models")
-    var result: Result<[String], RemoteModelMetadataError>?
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
     _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
       accountEndpoint: try RemoteProviderAccountEndpoint(
         provider: .openAICompatible,
@@ -564,7 +590,7 @@ final class RemoteModelMetadataClientTests: XCTestCase {
     }
     wait(for: [expectation], timeout: 1)
 
-    XCTAssertEqual(try result?.get(), ["custom-chat", "custom-reasoning"])
+    XCTAssertEqual(try result?.get().map(\.id), ["custom-chat", "custom-reasoning"])
   }
 
   func testChatGPTOAuthListsCodexModelsWithoutSelectedModel() throws {
@@ -578,12 +604,12 @@ final class RemoteModelMetadataClientTests: XCTestCase {
         status: 200,
         chunks: [
           Data(
-            #"{"models":[{"slug":"gpt-codex"},{"model":"gpt-codex-mini"},{"slug":" gpt-codex "}]}"#
+            #"{"models":[{"slug":"gpt-codex","display_name":"Codex"},{"model":"gpt-codex-mini","display_name":"gpt-codex-mini"},{"slug":" gpt-codex "}]}"#
               .utf8)
         ])
     }
     let expectation = expectation(description: "OAuth models")
-    var result: Result<[String], RemoteModelMetadataError>?
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
     _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
       accountEndpoint: try RemoteProviderAccountEndpoint(provider: .openAI),
       authorization: TestAuthorization(
@@ -594,7 +620,8 @@ final class RemoteModelMetadataClientTests: XCTestCase {
     }
     wait(for: [expectation], timeout: 1)
 
-    XCTAssertEqual(try result?.get(), ["gpt-codex", "gpt-codex-mini"])
+    XCTAssertEqual(try result?.get().map(\.id), ["gpt-codex", "gpt-codex-mini"])
+    XCTAssertEqual(try result?.get().map(\.displayName), ["Codex", "GPT Codex Mini"])
   }
 
   func testAnthropicListsEveryPageWithoutSelectedModel() throws {
@@ -613,7 +640,7 @@ final class RemoteModelMetadataClientTests: XCTestCase {
           status: 200,
           chunks: [
             Data(
-              #"{"data":[{"id":"claude-one"},{"id":" claude-two "}],"has_more":true,"last_id":"page-one"}"#
+              #"{"data":[{"id":"claude-one","display_name":"Claude One"},{"id":" claude-two "}],"has_more":true,"last_id":"page-one"}"#
                 .utf8)
           ])
       } else {
@@ -624,13 +651,13 @@ final class RemoteModelMetadataClientTests: XCTestCase {
           status: 200,
           chunks: [
             Data(
-              #"{"data":[{"id":"claude-two"},{"id":"claude-three"}],"has_more":false,"last_id":"page-two"}"#
+              #"{"data":[{"id":"claude-two"},{"id":"claude-three","display_name":"Claude III"}],"has_more":false,"last_id":"page-two"}"#
                 .utf8)
           ])
       }
     }
     let expectation = expectation(description: "Anthropic models")
-    var result: Result<[String], RemoteModelMetadataError>?
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
     _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
       accountEndpoint: try RemoteProviderAccountEndpoint(provider: .anthropic),
       authorization: RemoteAPIKeyAuthorization(apiKey: "key")
@@ -640,7 +667,9 @@ final class RemoteModelMetadataClientTests: XCTestCase {
     }
     wait(for: [expectation], timeout: 1)
 
-    XCTAssertEqual(try result?.get(), ["claude-one", "claude-two", "claude-three"])
+    XCTAssertEqual(try result?.get().map(\.id), ["claude-one", "claude-two", "claude-three"])
+    XCTAssertEqual(
+      try result?.get().map(\.displayName), ["Claude One", "Claude Two", "Claude III"])
   }
 
   func testModelListHTTPErrorRedactsCredential() throws {
@@ -650,7 +679,7 @@ final class RemoteModelMetadataClientTests: XCTestCase {
         chunks: [Data(#"{"error":{"message":"key secret-key was rejected"}}"#.utf8)])
     }
     let expectation = expectation(description: "redacted error")
-    var result: Result<[String], RemoteModelMetadataError>?
+    var result: Result<[RemoteModelItem], RemoteModelMetadataError>?
     _ = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration()).fetchModels(
       endpoint: try RemoteProviderEndpoint(provider: .openRouter, model: "vendor/model"),
       authorization: RemoteAPIKeyAuthorization(apiKey: "secret-key")
@@ -667,7 +696,7 @@ final class RemoteModelMetadataClientTests: XCTestCase {
   func testCancellingModelListCompletesOnce() throws {
     MockURLProtocol.handler = { _, _ in }
     let expectation = expectation(description: "cancelled")
-    var results = [Result<[String], RemoteModelMetadataError>]()
+    var results = [Result<[RemoteModelItem], RemoteModelMetadataError>]()
     let request = RemoteModelMetadataClient(sessionConfiguration: mockSessionConfiguration())
       .fetchModels(
         endpoint: try RemoteProviderEndpoint(provider: .openRouter, model: "vendor/model"),

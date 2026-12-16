@@ -83,8 +83,8 @@ final class OnboardingViewController: UIViewController {
       if isViewLoaded, options != oldValue { renderModelOptions() }
     }
   }
-  var models: [String] = [] { didSet { if isViewLoaded { renderModelMenu() } } }
-  var selectedModel: String? { didSet { if isViewLoaded { renderModelMenu() } } }
+  private var models: [RemoteModelItem] = []
+  private var selectedModel: RemoteModelItem?
   var localModels: [LocalModelOption] = [] {
     didSet {
       if isViewLoaded, localModels != oldValue { renderLocalModels() }
@@ -1371,16 +1371,31 @@ final class OnboardingViewController: UIViewController {
     )?.withRenderingMode(.alwaysTemplate)
   }
 
+  func setModels(_ models: [RemoteModelItem], selectedModel: RemoteModelItem?) {
+    self.models = models
+    self.selectedModel = selectedModel
+    if isViewLoaded { renderModelMenu() }
+  }
+
   private func renderModelMenu() {
     modelButton.configuration?.title =
       isLoadingModels
       ? LocalizedString.forKey("loading_models")
-      : selectedModel ?? LocalizedString.forKey("choose_a_model")
+      : selectedModel?.displayName ?? LocalizedString.forKey("choose_a_model")
+    let icon: UIImage?
+    if case .remote(let provider) = state.selection {
+      icon = provider.icon
+    } else {
+      icon = nil
+    }
     modelButton.menu = UIMenu(
       children: models.map { model in
-        UIAction(title: model, state: model == selectedModel ? .on : .off) { [weak self] _ in
+        UIAction(
+          title: model.displayName, image: icon, state: model.id == selectedModel?.id ? .on : .off
+        ) {
+          [weak self] _ in
           guard let self else { return }
-          self.delegate?.onboarding(self, didSelectModel: model)
+          self.delegate?.onboarding(self, didSelectModel: model.id)
         }
       })
     modelButton.isEnabled = !isLoadingModels && !models.isEmpty

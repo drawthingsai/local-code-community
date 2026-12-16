@@ -3,6 +3,7 @@ import Foundation
 import ProjectHistoryManager
 import RemoteAPI
 import SQLiteDflat
+import UIKit
 import WebSearch
 
 final class RemoteChatProvider {
@@ -95,8 +96,10 @@ final class RemoteChatProvider {
     provider.profile(in: workspace)
   }
 
-  var title: String {
-    profile?.title ?? provider.title
+  var modelLabel: (name: String, image: UIImage) {
+    // Sign-out keeps the model preference, but the button represents the provider alone.
+    guard let profile else { return (provider.title, provider.icon) }
+    return (profile.title, provider.modelImage(for: profile.model))
   }
 
   init(provider: RemoteProvider, workspace: SQLiteWorkspace) {
