@@ -16,7 +16,7 @@ extension DeviceCapability.WeightsStreaming {
   // 12.34 MiB). See Debug/DeepSeek4_1ResidentSlots.md for the fit and validation.
   var expertResidentSlotsForDeepSeek4_1: [Int] {
     switch self {
-    case ._8GiB, ._16GiB:
+    case .minimal, ._8GiB, ._16GiB:
       return [
         12, 12, 20, 16, 16, 20, 16, 16, 16, 20,
         16, 16, 16, 20, 20, 16, 16, 20, 20, 20,
@@ -99,9 +99,7 @@ extension DeviceCapability.WeightsStreaming {
   // smallest tier when none fits.
   func residentTierForDeepSeek4_1(availableMemory: UInt64, draft: Bool) -> Self {
     let budget = availableMemory / 4 * 3
-    // allCases ascends by resident size, ending with .disabled, which maps the whole checkpoint.
-    let ceiling = Self.allCases.firstIndex(of: self)!
-    return Self.allCases[...ceiling].last {
+    return residentTiers.last {
       $0.residentSizeForDeepSeek4_1(draft: draft) <= budget
     } ?? ._8GiB
   }

@@ -229,9 +229,8 @@ public struct Inkling2MiniTextGenerator {
 
   /// A configuration whose layers stream is used as it is. Otherwise, with nil the experts stream
   /// on devices with less than 32 GiB of memory, `.disabled` keeps every weight resident, and any
-  /// other tier streams when the store is larger than it. Streaming that way uses the device's plan
-  /// (`streamingExpertResidentSlots`), prefills at most 1,024 tokens a chunk and decodes without the
-  /// drafter.
+  /// numeric tier streams when the store is larger than it. Minimal always streams with the
+  /// smallest plan. Streaming prefills at most 1,024 tokens a chunk and skips the drafter.
   public init(
     filePath: String, configuration: Inkling2MiniConfiguration = .inkling2Mini,
     chunkedPrefillMaxLength: Int, compilePrefillHeadroom: Int = 64 * 1_024,
@@ -243,6 +242,8 @@ public struct Inkling2MiniTextGenerator {
     var configuration = configuration
     let isStreaming: Bool
     switch weightsStreaming {
+    case .minimal:
+      isStreaming = true
     case .disabled:
       isStreaming = false
     case .none:
@@ -257,7 +258,7 @@ public struct Inkling2MiniTextGenerator {
     self.drafterFile = drafterFile
     self.compilePrefillHeadroom = compilePrefillHeadroom
     if isStreaming, !(0..<configuration.layers).contains(where: configuration.isStreamingLayer) {
-      configuration.expertResidentSlots = Self.streamingExpertResidentSlots
+      configuration.expertResidentSlots = Self.streamingExpertResidentSlots(for: weightsStreaming)
       // Measured on 3-bit S at the 3 GiB plan with caches for 64K
       // (benchmark-results/inkling2-mini-streaming-20261121):
       // staging one bank at a time keeps a prompt's peak at 7.2 GB with 1,024-token chunks, against
@@ -286,12 +287,11 @@ extension Inkling2MiniTextGenerator {
   /// The decode pool slots the experts stream with: the 2.3 GiB plan on an iPhone, a Mac with less
   /// than 16 GiB of memory and an iPad with 8 GiB or less, the 3 GiB plan on a 12 GiB iPad, the
   /// 4.5 GiB plan on any other device with less than 24 GiB (a 16 or 18 GiB Mac and a 16 GiB iPad),
-  /// and the 6 GiB plan from 24 GiB. A weights-streaming tier doesn't change the plan. A device with
-  /// 32 GiB or more streams only at a tier smaller than the store.
-  static let streamingExpertResidentSlots: [Int] = {
+  /// and the 6 GiB plan from 24 GiB. Minimal overrides these defaults with the 2.3 GiB plan.
+  static func streamingExpertResidentSlots(for tier: DeviceCapability.WeightsStreaming?) -> [Int] {
     let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
     let physicalMemory = ProcessInfo.processInfo.physicalMemory
-    if DeviceCapability.isPhone() { return expertResidentSlotsAt2_3GiB }
+    if tier == .minimal || DeviceCapability.isPhone() { return expertResidentSlotsAt2_3GiB }
     // A Mac has 8 GiB, or 16 GiB and more. An iPad reports somewhat less than it has: a 12 GiB one
     // more than 11 GiB, a 16 GiB one more than 15 GiB. An iPad app on a Mac counts as a Mac.
     #if os(macOS)
@@ -304,7 +304,7 @@ extension Inkling2MiniTextGenerator {
         ? expertResidentSlotsAt2_3GiB : expertResidentSlotsAt3GiB
     }
     return physicalMemory < 24 * gibibyte ? expertResidentSlotsAt4_5GiB : expertResidentSlotsAt6GiB
-  }()
+  }
 
   /// 64K tokens where the experts stream, whose caches take 2.4 GB of the memory left; 256K
   /// otherwise.

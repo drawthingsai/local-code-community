@@ -36,6 +36,16 @@ final class ResidentWeightsSizeTests: XCTestCase {
       weightsStreaming: weightsStreaming)
   }
 
+  func testMinimalUsesEightGiBTier() {
+    let minimal = DeviceCapability.WeightsStreaming.minimal
+    XCTAssertEqual(minimal.residentTierForDeepSeek4(availableMemory: .max), ._8GiB)
+    XCTAssertEqual(minimal.residentTierForDeepSeek4_1(availableMemory: .max, draft: true), ._8GiB)
+    XCTAssertEqual(deepSeek4(.minimal).residentWeightsSize, deepSeek4(._8GiB).residentWeightsSize)
+    XCTAssertEqual(
+      deepSeek4_1(.minimal, drafterExists: true).residentWeightsSize,
+      deepSeek4_1(._8GiB, drafterExists: true).residentWeightsSize)
+  }
+
   func testDeepSeek4_1StreamingTierHoldsItsTier() {
     XCTAssertEqual(
       deepSeek4_1(._48GiB, drafterExists: false).residentWeightsSize, 48 * Self.gibibyte)

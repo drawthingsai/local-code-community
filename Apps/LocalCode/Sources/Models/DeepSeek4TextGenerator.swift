@@ -12,7 +12,7 @@ import os.lock
 extension DeviceCapability.WeightsStreaming {
   fileprivate var expertResidentSlotsForDeepSeek4: [Int] {
     switch self {
-    case ._8GiB:
+    case .minimal, ._8GiB:
       return [
         6, 6, 6, 10, 12, 12, 12, 12, 12, 7, 12, 12, 12, 12, 12, 12, 12, 12, 6, 11, 6, 6, 6,
         12, 12, 6, 12, 6, 6, 12, 6, 6, 12, 12, 12, 6, 12, 6, 6, 6, 6, 6, 6,
@@ -54,6 +54,8 @@ extension DeviceCapability.WeightsStreaming {
   // What the weights hold at this tier.
   var residentSizeForDeepSeek4: UInt64 {
     switch self {
+    case .minimal:
+      return Self._8GiB.residentSizeForDeepSeek4
     case ._8GiB, ._16GiB, ._24GiB, ._32GiB, ._40GiB, ._48GiB:
       return UInt64(rawValue) * 1_024 * 1_024 * 1_024
     case ._56GiB, ._64GiB:
@@ -67,9 +69,7 @@ extension DeviceCapability.WeightsStreaming {
   // fit in 72% of available memory, falling back to the smallest tier when none fits.
   func residentTierForDeepSeek4(availableMemory: UInt64) -> Self {
     let budget = availableMemory / 25 * 18
-    // allCases ascends by resident size, ending with .disabled.
-    let ceiling = Self.allCases.firstIndex(of: self)!
-    return Self.allCases[...ceiling].last { $0.residentSizeForDeepSeek4 <= budget } ?? ._8GiB
+    return residentTiers.last { $0.residentSizeForDeepSeek4 <= budget } ?? ._8GiB
   }
 
   // An explicit .disabled always loads every weight. Otherwise the requested tier, or the automatic

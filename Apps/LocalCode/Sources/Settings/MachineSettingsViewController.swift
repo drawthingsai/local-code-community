@@ -206,6 +206,8 @@ private func makeUseAppleNeuralEngineMenu(
 extension DeviceCapability.WeightsStreaming {
   fileprivate var title: String {
     switch self {
+    case .minimal:
+      return LocalizedString.forKey("minimal")
     case .disabled:
       return LocalizedString.forKey("disabled")
     case ._8GiB, ._16GiB, ._24GiB, ._32GiB, ._40GiB, ._48GiB, ._56GiB, ._64GiB, ._72GiB:

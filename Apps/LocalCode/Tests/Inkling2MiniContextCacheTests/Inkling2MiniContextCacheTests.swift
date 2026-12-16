@@ -1,3 +1,4 @@
+import DataModels
 import Dflat
 import Foundation
 import LLM
@@ -53,6 +54,27 @@ final class Inkling2MiniContextCacheTests: XCTestCase {
     cache.tokenLength = length
     cache.slidingTokenLength = 20
     return cache
+  }
+
+  func testMinimalAlwaysStreamsWithSmallestPlan() {
+    XCTAssertEqual(
+      Inkling2MiniTextGenerator.streamingExpertResidentSlots(for: .minimal),
+      Inkling2MiniTextGenerator.expertResidentSlotsAt2_3GiB)
+    let minimal = Inkling2MiniTextGenerator(
+      filePath: modelPath, chunkedPrefillMaxLength: 2_048, weightsStreaming: .minimal)
+    XCTAssertEqual(minimal.chunkedPrefillMaxLength, 1_024)
+    XCTAssertEqual(minimal.residentWeightsSize, 3 * 1_024 * 1_024 * 1_024)
+    let numeric = Inkling2MiniTextGenerator(
+      filePath: modelPath, chunkedPrefillMaxLength: 2_048, weightsStreaming: ._8GiB)
+    XCTAssertEqual(numeric.chunkedPrefillMaxLength, 2_048)
+  }
+
+  func testInklingSmallMinimalUsesEightGiBTier() {
+    let minimal = DeviceCapability.WeightsStreaming.minimal
+    XCTAssertEqual(minimal.residentTierForInkling2Small(availableMemory: .max, draft: true), ._8GiB)
+    XCTAssertEqual(
+      minimal.residentSizeForInkling2Small(draft: false),
+      DeviceCapability.WeightsStreaming._8GiB.residentSizeForInkling2Small(draft: false))
   }
 
   func testCheckpointsShareSlicesAndRestoreLatestSnapshot() throws {

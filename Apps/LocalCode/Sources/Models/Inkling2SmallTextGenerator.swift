@@ -17,7 +17,7 @@ extension DeviceCapability.WeightsStreaming {
   // benchmark-results/inkling2-small-generator-20261117).
   fileprivate var expertResidentSlotsForInkling2Small: [Int] {
     switch self {
-    case ._8GiB, ._16GiB:
+    case .minimal, ._8GiB, ._16GiB:
       return [
         20, 20, 12, 8, 8, 8, 12, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 16, 20, 20, 24, 20, 24,
         24, 20, 24, 20, 24, 24, 24, 20, 20, 20, 24, 24, 24, 20, 20, 20, 20, 20, 16, 20, 20, 24, 24,
@@ -75,7 +75,7 @@ extension DeviceCapability.WeightsStreaming {
   func residentSizeForInkling2Small(draft: Bool) -> UInt64 {
     let weightsSize: UInt64
     switch self {
-    case ._8GiB:
+    case .minimal, ._8GiB:
       weightsSize = 16 * 1_024 * 1_024 * 1_024
     case ._16GiB, ._24GiB, ._32GiB, ._40GiB, ._48GiB, ._56GiB, ._64GiB, ._72GiB:
       weightsSize = UInt64(rawValue) * 1_024 * 1_024 * 1_024
@@ -97,9 +97,7 @@ extension DeviceCapability.WeightsStreaming {
   // tier when none fits.
   func residentTierForInkling2Small(availableMemory: UInt64, draft: Bool) -> Self {
     let budget = availableMemory / 25 * 18
-    // allCases ascends by resident size, ending with .disabled.
-    let ceiling = Self.allCases.firstIndex(of: self)!
-    return Self.allCases[...ceiling].last {
+    return residentTiers.last {
       $0.residentSizeForInkling2Small(draft: draft) <= budget
     }
       ?? ._8GiB

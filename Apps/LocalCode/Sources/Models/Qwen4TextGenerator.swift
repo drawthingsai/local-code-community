@@ -207,7 +207,7 @@ public struct Qwen4TextGenerator: TextGenerator {
   private let weightsStreamingWatermarkBytes: Int?
 
   /// As for Inkling 2 Mini, a streaming configuration takes precedence. Otherwise stream
-  /// below 32 GiB, or when the checkpoint exceeds an explicit tier.
+  /// below 32 GiB, when the checkpoint exceeds a numeric tier, or always for Minimal.
   public init(
     filePath: String, ngramFilePath: String, configuration: Qwen4ModelConfiguration = .qwen4_35BA3B,
     chunkedPrefillMaxLength: Int = 2_048, weightsStreaming: DeviceCapability.WeightsStreaming? = nil
@@ -216,6 +216,8 @@ public struct Qwen4TextGenerator: TextGenerator {
     var configuration = configuration
     let isStreaming: Bool
     switch weightsStreaming {
+    case .minimal:
+      isStreaming = true
     case .disabled:
       isStreaming = false
     case .none:
@@ -229,7 +231,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     self.filePath = filePath
     self.ngramFilePath = ngramFilePath
     if isStreaming, !(0..<configuration.layers).contains(where: configuration.isStreamingLayer) {
-      configuration.expertResidentSlots = Self.streamingExpertResidentSlots
+      configuration.expertResidentSlots = Self.streamingExpertResidentSlots(for: weightsStreaming)
       // Stage one bank at a time during prefill.
       weightsStreamingWatermarkBytes = 1
       self.chunkedPrefillMaxLength = min(chunkedPrefillMaxLength, 1_024)
@@ -247,11 +249,11 @@ public struct Qwen4TextGenerator: TextGenerator {
 
   /// The same device tiers as Inkling 2 Mini. At 64K, Qwen 4's caches use 1.565 GiB
   /// versus Mini's 2.318 GiB with 1,024-token chunks, leaving 0.75 GiB more for weights.
-  /// An explicit streaming tier decides whether to stream. The device picks the pool sizes.
-  static var streamingExpertResidentSlots: [Int] {
+  /// Minimal overrides the device's pool sizes with the 3.05 GiB plan.
+  static func streamingExpertResidentSlots(for tier: DeviceCapability.WeightsStreaming?) -> [Int] {
     let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
     let physicalMemory = ProcessInfo.processInfo.physicalMemory
-    if DeviceCapability.isPhone() { return expertResidentSlotsAt3_05GiB }
+    if tier == .minimal || DeviceCapability.isPhone() { return expertResidentSlotsAt3_05GiB }
     // A Mac has 8 GiB, or 16 GiB and more. An iPad reports somewhat less than it has: a 12 GiB one
     // more than 11 GiB, a 16 GiB one more than 15 GiB. An iPad app on a Mac counts as a Mac.
     #if os(macOS)

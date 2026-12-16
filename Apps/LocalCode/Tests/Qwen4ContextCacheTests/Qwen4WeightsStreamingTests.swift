@@ -90,6 +90,12 @@ final class Qwen4WeightsStreamingTests: XCTestCase {
         weightsStreaming: tier)
     }
     XCTAssertEqual(generator(._8GiB).chunkedPrefillMaxLength, 2_048)
+    XCTAssertEqual(
+      Qwen4TextGenerator.streamingExpertResidentSlots(for: .minimal),
+      Qwen4TextGenerator.expertResidentSlotsAt3_05GiB)
+    let minimal = generator(.minimal)
+    XCTAssertEqual(minimal.chunkedPrefillMaxLength, 1_024)
+    XCTAssertEqual(minimal.residentWeightsSize, 3_976 * 1_024 * 1_024)
     try file.truncate(atOffset: threshold + 1)
     XCTAssertEqual(generator(.disabled).chunkedPrefillMaxLength, 2_048)
     XCTAssertEqual(generator(._8GiB, chunk: 512).chunkedPrefillMaxLength, 512)

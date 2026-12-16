@@ -15,7 +15,7 @@ extension DeviceCapability.WeightsStreaming {
   // only the routing width.
   var expertResidentSlotsForGLM5_3: [Int] {
     switch self {
-    case ._8GiB:
+    case .minimal, ._8GiB:
       return Array(repeating: 8, count: 42)
     case ._16GiB:
       return [
@@ -74,7 +74,7 @@ extension DeviceCapability.WeightsStreaming {
   func residentSizeForGLM5_3(draft: Bool) -> UInt64 {
     let weightsSize: UInt64
     switch self {
-    case ._8GiB:
+    case .minimal, ._8GiB:
       // The other text weights and 8 experts of 11.53125 MiB per layer.
       weightsSize = 9_877_086_584 + 42 * 8 * 12_091_392
     case ._16GiB, ._24GiB, ._32GiB, ._40GiB, ._48GiB, ._56GiB, ._64GiB, ._72GiB:
@@ -95,9 +95,7 @@ extension DeviceCapability.WeightsStreaming {
   // tier when none fits.
   func residentTierForGLM5_3(availableMemory: UInt64, draft: Bool) -> Self {
     let budget = availableMemory / 4 * 3
-    // allCases ascends by resident size, ending with .disabled, which loads every weight.
-    let ceiling = Self.allCases.firstIndex(of: self)!
-    return Self.allCases[...ceiling].last { $0.residentSizeForGLM5_3(draft: draft) <= budget }
+    return residentTiers.last { $0.residentSizeForGLM5_3(draft: draft) <= budget }
       ?? ._8GiB
   }
 
