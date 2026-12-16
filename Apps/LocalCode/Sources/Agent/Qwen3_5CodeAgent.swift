@@ -84,7 +84,7 @@ extension Qwen3_5CodeAgent {
     var isOn: Bool { self != .none }
   }
 
-  private struct SuspendedGeneration: Codable {
+  private struct SuspendedGeneration: Codable, CodeAgentGeneration {
     var userTurnTokens: [Int32]
     var baseContextTokens: [Int32]
     var userTurnEmbedSpans: [EmbedSpan]?
@@ -558,7 +558,7 @@ extension Qwen3_5CodeAgent {
         let partialResult = latestParsed.result(toolCallHistory: state.toolCallHistory)
         if let pending = toolExecution.pending {
           switch waitForToolResponses(
-            pending, partialResult: partialResult, progress: progress)
+            pending.group, generation: generation, partialResult: partialResult, progress: progress)
           {
           case .continue, .checkpoint:
             break
@@ -614,9 +614,9 @@ extension Qwen3_5CodeAgent {
       let tokenOffset: Int
       let contextTokens: [Int32]
       if cachedTokenLength < generation.baseContextTokens.count {
-        let replayedOutputCount =
-          cachedTokenLength == 0 ? max(0, existingOutputTokens.count - 1) : 0
-        outputTokensBeforeDecode = Array(existingOutputTokens.prefix(replayedOutputCount))
+        // Replay all but the last output token, which decoding predicts again. An interrupted
+        // replay can leave the cache partway through the base context, so replay from there.
+        outputTokensBeforeDecode = Array(existingOutputTokens.dropLast())
         let replayContextTokens = generation.baseContextTokens + outputTokensBeforeDecode
         tokenOffset = cachedTokenLength
         inputTokens = Array(replayContextTokens.dropFirst(cachedTokenLength))
@@ -659,7 +659,8 @@ extension Qwen3_5CodeAgent {
               prefillTokensSoFar: generatorStatistics.prefillTokensSoFar,
               tokenGenerationDurationSoFar: generatorStatistics.tokenGenerationDurationSoFar,
               tokenGeneratedSoFar: generatorStatistics.tokenGeneratedSoFar,
-              contextUsedTokens: contextTokens.count + generatedTokens.count,
+              contextUsedTokens: generation.contextUsedTokens(
+                inputCount: contextTokens.count, generatedCount: generatedTokens.count),
               contextWindowTokens: Self.maximumContextLength)
             guard !generatedTokens.isEmpty else {
               cachedTokenLength = tokenOffset + prefillStart
@@ -728,7 +729,11 @@ extension Qwen3_5CodeAgent {
         }
       }
       state.ropeDelta = textGenerator.ropeDelta
-      generation.outputTokens = outputTokensBeforeDecode + generated
+      let decodedOutputTokens = outputTokensBeforeDecode + generated
+      // A replay stopped before it predicts the dropped token again keeps the saved output.
+      generation.outputTokens =
+        decodedOutputTokens.count < existingOutputTokens.count
+        ? existingOutputTokens : decodedOutputTokens
       latestParsed = parseSuspendedGeneration(
         generation.outputTokens, thinkingBudget: generation.thinkingBudget)
       if didPause {
@@ -993,18 +998,6 @@ extension Qwen3_5CodeAgent {
     state.userTokens = state.compactionPromptTokens
   }
 
-  private func waitForToolResponses(
-    _ pending: PendingToolInvocations, partialResult: CodeAgentResult,
-    progress: (CodeAgentProgress, CodeAgentStatistics) -> ContinuationState
-  ) -> ContinuationState {
-    guard pending.group.wait(timeout: .now()) == .timedOut else { return .continue }
-    let continuation = progress(.toolsWait(partialResult), statistics)
-    if continuation != .pause {
-      pending.group.wait()
-    }
-    return continuation
-  }
-
   func suspendedToolResultTokens(
     for toolCalls: [ToolCall], responses: [Int32: ToolResponse],
     environment: any CodeAgentEnvironment
@@ -1172,7 +1165,8 @@ public final class Qwen3_5CodeAgent: CodeAgent {
       prefillTokensSoFar: statistics.prefillTokensSoFar,
       tokenGenerationDurationSoFar: statistics.tokenGenerationDurationSoFar,
       tokenGeneratedSoFar: statistics.tokenGeneratedSoFar,
-      contextUsedTokens: systemTokens.count + prefixTokens.count,
+      contextUsedTokens: suspensionState?.currentGeneration?.contextUsedTokens
+        ?? (systemTokens.count + prefixTokens.count),
       contextWindowTokens: Self.maximumContextLength)
   }
 

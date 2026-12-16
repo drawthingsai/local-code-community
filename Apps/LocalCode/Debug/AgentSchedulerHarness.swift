@@ -1052,10 +1052,10 @@ private struct AgentSchedulerHarness {
   // stopped turn can return a nonempty response and lose foreground status before completion.
   private static func runCompletionReasons() throws {
     final class Agent: CodeAgent {
-      let bashUserInteraction = BashUserInteraction()
+      var bashUserInteraction = BashUserInteraction()
       var thinkingBudget: Int32 = 0
       var deterministic = true
-      var statistics = CodeAgentStatistics()
+      var statistics = CodeAgentStatistics(contextUsedTokens: 10, contextWindowTokens: 128)
       var suspendedResult: CodeAgentResult? { nil }
       var lastAskWasTemporary = false
       var continuation: ContinuationState?
@@ -1072,6 +1072,7 @@ private struct AgentSchedulerHarness {
         progress: (CodeAgentProgress, CodeAgentStatistics) -> ContinuationState
       ) -> CodeAgentResult {
         lastAskWasTemporary = temporary
+        bashUserInteraction = BashUserInteraction()
         return resume(progress: progress)
       }
 
@@ -1080,7 +1081,11 @@ private struct AgentSchedulerHarness {
       ) -> CodeAgentResult {
         var result = CodeAgentResult.empty
         result.output = "A response, possibly interrupted"
-        continuation = progress(.generate(result), statistics)
+        var generating = statistics
+        generating.contextUsedTokens += 5
+        continuation = progress(.generate(result), generating)
+        // A pause keeps the pending prediction. Completion appends a terminal token.
+        if !lastAskWasTemporary { statistics.contextUsedTokens += 6 }
         return result
       }
 
@@ -1109,22 +1114,28 @@ private struct AgentSchedulerHarness {
     let agent = Agent()
     let stateObserver = SchedulerStateObserver(threadId: 1)
     scheduler.delegate = stateObserver
+    func selectThread() -> AgentScheduler.TurnSnapshot? {
+      scheduler.setForeground(projectPath: projectURL.path, threadId: 1)
+    }
     for shouldStop in [false, true, false] {
       var receivedReason: AgentScheduler.CompletionReason?
       var receivedNonemptyResult = false
       var completionCount = 0
+      var active: AgentScheduler.TurnSnapshot?
+      let initialCount = agent.statistics.contextUsedTokens
       let completed = DispatchSemaphore(value: 0)
+      queue.suspend()
       scheduler.setForeground(agent)
       scheduler.ask(
         agent, threadId: 1, "Test", isMemoryEnabled: false, projectPath: projectURL.path,
         projectWorkspace: workspace, workspacePath: projectURL.path,
         webSearchProvider: .disabled,
         progress: { _, _ in
-          if shouldStop {
-            onMainQueue {
-              scheduler.stop(agent)
-              scheduler.setForeground(nil)
-            }
+          onMainQueue {
+            if shouldStop { scheduler.stop(agent) }
+            scheduler.setForeground(nil)
+            active = selectThread()
+            if shouldStop { scheduler.setForeground(nil) }
           }
         },
         completion: { result, reason in
@@ -1133,7 +1144,19 @@ private struct AgentSchedulerHarness {
           completionCount += 1
           completed.signal()
         })
+      let queued = selectThread()
+      queue.resume()
       try wait(completed, timeout: 10, scenario: "completion-reasons")
+      guard let queued, queued.codeAgent === agent, queued.hasActiveTurn, queued.progress == nil,
+        queued.statistics.contextUsedTokens == initialCount,
+        let active, active.hasActiveTurn, active.isStopping == shouldStop,
+        active.progress != nil, active.statistics.contextUsedTokens == initialCount + 5,
+        active.progress?.bashUserInteraction === agent.bashUserInteraction,
+        let finished = selectThread(), !finished.hasActiveTurn,
+        !finished.isStopping, finished.statistics.contextUsedTokens == initialCount + 6
+      else {
+        throw HarnessError.invariant("Incorrect queued, active or completed turn snapshot")
+      }
       guard completionCount == 1, receivedNonemptyResult,
         receivedReason == (shouldStop ? .stopped : .finished)
       else {
@@ -1182,7 +1205,7 @@ private struct AgentSchedulerHarness {
       throw HarnessError.invariant("Idle cleanup did not preserve resident conversation resources")
     }
     // Opening a queued background review must not show the preceding user turn's progress.
-    guard scheduler.latestProgress(projectPath: projectURL.path, threadId: 1) != nil else {
+    guard let previous = selectThread(), previous.progress != nil else {
       throw HarnessError.invariant("Missing progress from the completed user turn")
     }
     let backgroundCompleted = DispatchSemaphore(value: 0)
@@ -1198,16 +1221,28 @@ private struct AgentSchedulerHarness {
         backgroundReason = reason
         backgroundCompleted.signal()
       })
-    let hadStaleProgress =
-      scheduler.latestProgress(projectPath: projectURL.path, threadId: 1) != nil
+    let queuedReview = selectThread()
+    scheduler.setForeground(nil)
     queue.resume()
     try wait(backgroundCompleted, timeout: 10, scenario: "background temporary review")
-    guard !hadStaleProgress, backgroundReason == .finished, agent.lastAskWasTemporary,
-      !scheduler.isForeground(agent), !scheduler.hasActiveTurn(agent)
+    guard let queuedReview, queuedReview.progress == nil,
+      queuedReview.statistics.contextUsedTokens == previous.statistics.contextUsedTokens,
+      backgroundReason == .finished, agent.lastAskWasTemporary,
+      !scheduler.isForeground(agent), !scheduler.hasActiveTurn(agent),
+      selectThread()?.statistics.contextUsedTokens == previous.statistics.contextUsedTokens
     else {
       throw HarnessError.invariant("Background review reused stale progress or failed to finish")
     }
-    scheduler.setForeground(agent)
+    // Switch away mid-decode, then reopen the paused thread before hibernation removes it.
+    let other = Agent()
+    var paused: AgentScheduler.TurnSnapshot?
+    queue.suspend()
+    scheduler.setForeground(other)
+    scheduler.ask(
+      other, threadId: 2, "Pause", isMemoryEnabled: false, projectPath: projectURL.path,
+      projectWorkspace: workspace, workspacePath: projectURL.path, webSearchProvider: .disabled,
+      progress: { _, _ in onMainQueue { scheduler.setForeground(agent) } },
+      completion: { _, _ in })
 
     let hibernated = DispatchSemaphore(value: 0)
     var receivedReason: AgentScheduler.CompletionReason?
@@ -1219,6 +1254,7 @@ private struct AgentSchedulerHarness {
       projectWorkspace: workspace, workspacePath: projectURL.path,
       webSearchProvider: .disabled,
       progress: { _, _ in
+        paused = onMainQueue { scheduler.setForeground(projectPath: projectURL.path, threadId: 2) }
         scheduler.hibernateAll { result in
           hibernationResult = result
           hibernated.signal()
@@ -1228,11 +1264,18 @@ private struct AgentSchedulerHarness {
         receivedReason = reason
         completionCount += 1
       })
+    queue.resume()
     try wait(hibernated, timeout: 10, scenario: "temporary hibernation completion")
     try hibernationResult?.get()
+    guard other.continuation == .pause, other.hibernateCount == 1,
+      let paused, paused.codeAgent === other, paused.hasActiveTurn,
+      paused.statistics.contextUsedTokens == other.statistics.contextUsedTokens
+    else {
+      throw HarnessError.invariant("Paused snapshot missed the pending prediction")
+    }
     guard agent.lastAskWasTemporary, agent.continuation == .abort, agent.hibernateCount == 0,
       completionCount == 1, receivedReason == .stopped, !scheduler.hasActiveTurn(agent),
-      scheduler.residentCodeAgent(projectPath: projectURL.path, threadId: 1) == nil
+      selectThread() == nil, !scheduler.isForeground(agent), !scheduler.isForeground(other)
     else {
       throw HarnessError.invariant("Temporary hibernation did not cancel and release the turn")
     }

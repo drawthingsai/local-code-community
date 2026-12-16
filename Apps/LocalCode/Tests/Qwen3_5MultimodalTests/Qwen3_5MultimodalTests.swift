@@ -881,6 +881,80 @@ final class Qwen3_5MultimodalTests: XCTestCase {
     }
     XCTAssertEqual(callbacks, 1)
   }
+
+  func testInterruptedColdReplayKeepsSavedOutput() throws {
+    let graph = DynamicGraph()
+    let path = directory.appendingPathComponent("test.ckpt").path
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    let agent = Qwen3_5CodeAgent(
+      textGenerator: Qwen3_5TextGenerator(
+        filePath: path, configuration: configuration, tieEmbedding: true, chunkedPrefillMaxLength: 4
+      ),
+      graph: graph, streamContext: StreamContext(.GPU(0)),
+      unsafeTokenizer: Qwen3_5TextGenerator.unsafeTokenizer,
+      safeTokenizer: Qwen3_5TextGenerator.safeTokenizer, systemPromptTemplate: "You are helpful.")
+    agent.thinkingBudget = 0
+    _ = agent.ask("Count to ten", isMemoryEnabled: false, threadId: 1, environment: environment) {
+      _, _ in .pause
+    }
+    try agent.hibernate(threadId: 1)
+    let cache = Qwen3_5ContextCache(projectPath: directory.path, checkpointStride: 4)
+    let data = try XCTUnwrap(cache.loadSuspension(threadId: 1))
+    var state = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var generation = try XCTUnwrap(state["currentGeneration"] as? [String: Any])
+    let base = try XCTUnwrap(generation["baseContextTokens"] as? [Int]).map(Int32.init)
+    let saved = Qwen3_5TextGenerator.safeTokenizer.tokenize(
+      text: "One two three four", addSpecialTokens: false
+    ).0
+    generation["outputTokens"] = saved
+    state["currentGeneration"] = generation
+    cache.saveSuspension(try JSONSerialization.data(withJSONObject: state), threadId: 1)
+
+    // Restore a checkpoint inside the prompt. The decoder reports its offset before loading weights.
+    graph.withNoGrad {
+      let conv = graph.variable(
+        .GPU(0), .NHWC(1, 3, 1, configuration.linearConvDim), of: Float16.self)
+      let recurrent = graph.variable(.GPU(0), .NHWC(1, 1, 64, 64), of: Float.self)
+      let key = graph.variable(.GPU(0), .NHWC(1, 4, 1, 64), of: Float16.self)
+      conv.full(0)
+      recurrent.full(0)
+      key.full(0)
+      var hasher = ContextCachePrefixHasher(modelFilePath: path)
+      cache.save(
+        graph: graph, tokens: base, checkpointLength: 4, configuration: configuration,
+        isMTPEnabled: false, kvCache: [conv, recurrent, key, key], draftCache: [], hasher: &hasher)
+    }
+    XCTAssertTrue(try agent.restoreSuspension(threadId: 1, environment: environment))
+    let count = base.count + saved.count
+    var callbacks = 0
+    _ = agent.resume { progress, statistics in
+      callbacks += 1
+      XCTAssertEqual(statistics.contextUsedTokens, count)
+      if callbacks == 1 { return .continue }
+      guard case .prefill(_, 4, _) = progress else {
+        XCTFail("Expected a partial cache restore")
+        return .pause
+      }
+      return .pause
+    }
+    XCTAssertEqual(callbacks, 2)
+    XCTAssertEqual(agent.suspendedResult?.outputTokens, saved)
+    // Replay still includes the saved output up to the pending prediction on every interruption.
+    for decision in [ContinuationState.pause, .abort] {
+      let result = agent.resume { progress, statistics in
+        if case .prefill(_, _, let length) = progress {
+          XCTAssertEqual(length, count - 1 - 4)
+        } else {
+          XCTFail("Expected replay prefill")
+        }
+        XCTAssertEqual(statistics.contextUsedTokens, count)
+        return decision
+      }
+      XCTAssertTrue(result.outputTokens.starts(with: saved))
+    }
+    XCTAssertNil(agent.suspendedResult)
+  }
+
   func testCheckpointRestoresScalarGDNAndMTPAndHashesImages() throws {
     let graph = DynamicGraph()
     try graph.withNoGrad {

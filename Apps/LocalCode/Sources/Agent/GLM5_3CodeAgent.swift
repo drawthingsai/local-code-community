@@ -135,7 +135,8 @@ public final class GLM5_3CodeAgent: CodeAgent {
       prefillTokensSoFar: statistics.prefillTokensSoFar,
       tokenGenerationDurationSoFar: statistics.tokenGenerationDurationSoFar,
       tokenGeneratedSoFar: statistics.tokenGeneratedSoFar,
-      contextUsedTokens: systemTokens.count + prefixTokens.count,
+      contextUsedTokens: suspensionState?.thisGeneration?.contextUsedTokens
+        ?? (systemTokens.count + prefixTokens.count),
       contextWindowTokens: Self.maximumContextLength)
   }
 
@@ -282,7 +283,7 @@ public final class GLM5_3CodeAgent: CodeAgent {
     }
   }
 
-  private struct SuspendedGeneration: Codable {
+  private struct SuspendedGeneration: Codable, CodeAgentGeneration {
     var userTurnTokens: [Int32]
     var baseContextTokens: [Int32]
     var userTurnEmbedSpans: [EmbedSpan]?
@@ -843,7 +844,8 @@ public final class GLM5_3CodeAgent: CodeAgent {
             let partialResult = latestParsed.result(toolCallHistory: toolCallHistory)
             if let pending = toolExecution.pending {
               switch waitForToolResponses(
-                pending, partialResult: partialResult, progress: progress)
+                pending.group, generation: generation, partialResult: partialResult,
+                progress: progress)
               {
               case .continue, .checkpoint:
                 break
@@ -988,7 +990,8 @@ public final class GLM5_3CodeAgent: CodeAgent {
               prefillTokensSoFar: generatorStatistics.prefillTokensSoFar,
               tokenGenerationDurationSoFar: generatorStatistics.tokenGenerationDurationSoFar,
               tokenGeneratedSoFar: generatorStatistics.tokenGeneratedSoFar,
-              contextUsedTokens: contextTokens.count + tokens.count,
+              contextUsedTokens: generation.contextUsedTokens(
+                inputCount: contextTokens.count, generatedCount: tokens.count),
               contextWindowTokens: Self.maximumContextLength)
             if shouldRestoreFromCache, prefillStart > 0 {
               restoredTokenLength = contextCache.restoredTokenLength ?? 0
@@ -1392,18 +1395,6 @@ public final class GLM5_3CodeAgent: CodeAgent {
       output: safeTokenizer.decode(
         outputTokens, specialTokens: GLM5_3ToolCallParser.toolCallSpecialTokens),
       parser: parser)
-  }
-
-  private func waitForToolResponses(
-    _ pending: PendingToolInvocations, partialResult: CodeAgentResult,
-    progress: (CodeAgentProgress, CodeAgentStatistics) -> ContinuationState
-  ) -> ContinuationState {
-    guard pending.group.wait(timeout: .now()) == .timedOut else { return .continue }
-    let continuation = progress(.toolsWait(partialResult), statistics)
-    if continuation != .pause {
-      pending.group.wait()
-    }
-    return continuation
   }
 }
 

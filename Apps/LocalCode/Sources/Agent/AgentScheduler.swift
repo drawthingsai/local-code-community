@@ -1,3 +1,4 @@
+import BashToolContext
 import Dispatch
 import Foundation
 import SQLiteDflat
@@ -21,6 +22,14 @@ final class AgentScheduler {
   enum State: Equatable {
     case active
     case hibernated
+  }
+
+  struct TurnSnapshot {
+    let codeAgent: any CodeAgent
+    let hasActiveTurn: Bool
+    let isStopping: Bool
+    let progress: (event: CodeAgentProgress, bashUserInteraction: BashUserInteraction)?
+    let statistics: CodeAgentStatistics
   }
 
   // UI-facing methods are main-queue-only; `hibernateAll` and `isIdle` also support `queue`.
@@ -50,8 +59,8 @@ final class AgentScheduler {
     var turn: Turn?
     var isWaitingForTools = false
     var mayBlockForTools = false
-    var latestProgress: CodeAgentProgress?
-    var latestStatistics = CodeAgentStatistics()
+    var latestProgress: (event: CodeAgentProgress, bashUserInteraction: BashUserInteraction)?
+    var latestStatistics: CodeAgentStatistics
     var hasSuspendedTurn = false
     var isCompleted = false
     var isHot: Bool
@@ -67,6 +76,8 @@ final class AgentScheduler {
       self.threadId = threadId
       self.projectResources = projectResources
       self.isHot = isHot
+      // Capture the initial statistics before the first turn hands the agent to the generation queue.
+      latestStatistics = codeAgent.statistics
     }
   }
 
@@ -301,15 +312,39 @@ final class AgentScheduler {
   func setForeground(_ codeAgent: (any CodeAgent)?) {
     dispatchPrecondition(condition: .onQueue(.main))
     os_unfair_lock_lock(&lock)
+    defer { os_unfair_lock_unlock(&lock) }
+    setForegroundWhileLocked(codeAgent.map(ObjectIdentifier.init))
+  }
+
+  // Select the resident and capture the progress it has already reported under the same lock.
+  // Hibernation can remove the entry, and subsequent progress must reach the foreground.
+  func setForeground(projectPath: String, threadId: Int64) -> TurnSnapshot? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let path = Self.canonicalProjectPath(projectPath)
+    os_unfair_lock_lock(&lock)
+    defer { os_unfair_lock_unlock(&lock) }
+    guard
+      let entry = entries.values.first(where: {
+        $0.projectPath == path && $0.threadId == threadId
+      })
+    else { return nil }
+    let identifier = entry.identifier
+    setForegroundWhileLocked(identifier)
+    return TurnSnapshot(
+      codeAgent: entry.codeAgent, hasActiveTurn: activeTurnIdentifiers.contains(identifier),
+      isStopping: stopRequests.contains(identifier), progress: entry.latestProgress,
+      statistics: entry.latestStatistics)
+  }
+
+  private func setForegroundWhileLocked(_ identifier: ObjectIdentifier?) {
     let previousForegroundIdentifier = foregroundIdentifier
-    foregroundIdentifier = codeAgent.map(ObjectIdentifier.init)
+    foregroundIdentifier = identifier
     if previousForegroundIdentifier != foregroundIdentifier,
       let previousForegroundIdentifier,
       let previousEntry = entries[previousForegroundIdentifier], previousEntry.isCompleted
     {
       releaseCompletedEntry(previousEntry)
     }
-    os_unfair_lock_unlock(&lock)
     queue.async { [weak self] in
       self?.acceptPendingTurnsAndRun()
     }
@@ -420,15 +455,6 @@ final class AgentScheduler {
     return activeTurnIdentifiers.contains(identifier)
   }
 
-  /// A stop requested in the foreground holds until the turn ends, in the background too.
-  func isStopping(_ codeAgent: any CodeAgent) -> Bool {
-    dispatchPrecondition(condition: .onQueue(.main))
-    let identifier = ObjectIdentifier(codeAgent)
-    os_unfair_lock_lock(&lock)
-    defer { os_unfair_lock_unlock(&lock) }
-    return stopRequests.contains(identifier)
-  }
-
   // Safe on the main and generation queues. Completion processing may submit a queued turn or
   // memory review, so a turn remains busy until markAsCompleted acknowledges it.
   var isIdle: Bool {
@@ -448,22 +474,6 @@ final class AgentScheduler {
     // New submissions can arrive on main after this snapshot, but their inference is serialized
     // behind this cleanup on queue. Keep entries and project resources available for reuse.
     for agent in agents { agent.unloadCaches() }
-  }
-
-  func latestProgress(
-    projectPath: String, threadId: Int64
-  ) -> (CodeAgentProgress, CodeAgentStatistics)? {
-    dispatchPrecondition(condition: .onQueue(.main))
-    let canonicalProjectPath = Self.canonicalProjectPath(projectPath)
-    os_unfair_lock_lock(&lock)
-    defer { os_unfair_lock_unlock(&lock) }
-    guard
-      let entry = entries.values.first(where: {
-        $0.projectPath == canonicalProjectPath && $0.threadId == threadId
-      }),
-      let progress = entry.latestProgress
-    else { return nil }
-    return (progress, entry.latestStatistics)
   }
 
   func hibernateAll(completion: @escaping (Result<Void, Swift.Error>) -> Void) {
@@ -570,7 +580,12 @@ final class AgentScheduler {
       [weak self, weak entry] progress, statistics in
       guard let self, let entry else { return .abort }
       os_unfair_lock_lock(&self.lock)
-      entry.latestProgress = progress
+      // A new prompt clears latestProgress. The first callback can safely read the agent's
+      // tracker because it runs on the same generation queue where ask installed it.
+      // Later callbacks reuse that reference across pauses and resumes.
+      let bashUserInteraction =
+        entry.latestProgress?.bashUserInteraction ?? codeAgent.bashUserInteraction
+      entry.latestProgress = (progress, bashUserInteraction)
       entry.latestStatistics = statistics
       let foregroundIdentifier = self.foregroundIdentifier
       self.publishActivityWhileLocked()
@@ -677,7 +692,13 @@ final class AgentScheduler {
     }
     isInvokingAgent = false
 
+    // A pause can retain a pending prediction after the last progress callback. Capture it
+    // before hibernation clears the suspension. Completion can also change the final context.
+    let statistics = codeAgent.statistics
     if turn.didRequestPause {
+      os_unfair_lock_lock(&lock)
+      entry.latestStatistics = statistics
+      os_unfair_lock_unlock(&lock)
       turn.prompt = nil
       turn.didRequestPause = false
       entry.turn = turn
@@ -698,6 +719,7 @@ final class AgentScheduler {
       entry.isWaitingForTools = false
       entry.mayBlockForTools = false
       os_unfair_lock_lock(&lock)
+      entry.latestStatistics = statistics
       if stopRequests.remove(entry.identifier) != nil { reason = .stopped }
       activeTurnIdentifiers.remove(entry.identifier)
       publishActivityWhileLocked()
@@ -909,7 +931,7 @@ final class AgentScheduler {
   private func publishActivityWhileLocked() {
     var activity = AgentActivity.idle
     for identifier in activeTurnIdentifiers where activity != .thinking {
-      switch entries[identifier]?.latestProgress {
+      switch entries[identifier]?.latestProgress?.event {
       case .generate?, .timeSliceEnded?:
         activity = .thinking
       case .prefill?, .compact?, .toolsWait?, nil:

@@ -598,13 +598,8 @@ final class ChatWorkflow: Workflow {
       guard case .updated = value else { return }
       DispatchQueue.main.async { self?.storefrontDidChange() }
     }
-    if case .some(.local(_, let codeAgent)) = codeAgentWrapper, let codeAgent {
-      let statistics = codeAgent.statistics
-      settingsWorkflow.setPrefillTokensPerSecond(
-        statistics.prefillTokensPerSecond,
-        tokenGeneratedPerSecond: statistics.tokenGeneratedPerSecond)
-    }
-    setLocalContextUsed()
+    // Opening a project already restored the selected thread and its statistics.
+    if projectWorkspace == nil { setLocalContextUsed() }
     configureDynamicGraph()
     // Delay the warmup call.
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -1238,46 +1233,38 @@ final class ChatWorkflow: Workflow {
   }
 
   private func setLocalContextUsed() {
-    guard case .some(.local(let textGenerator, let existingCodeAgent)) = codeAgentWrapper else {
-      return
-    }
-    let codeAgent: any CodeAgent
-    if let existingCodeAgent {
-      codeAgent = existingCodeAgent
-    } else {
-      let file = URL(fileURLWithPath: textGenerator.filePath).lastPathComponent
-      var prefixTokens = [Int32]()
-      var prefixEmbedSpans = [EmbedSpan]()
-      if let projectHistoryManager,
-        let thread = projectHistoryManager.thread(id: projectHistoryManager.threadId)
-      {
-        if let sourceModel = thread.model, sourceModel != file {
-          let history = projectHistoryManager.history(threadId: thread.id)
-          guard
-            let convertedHistory = convertedHistoryForLocalModel(
-              history, sourceModel: sourceModel, targetModel: file)
-          else {
-            settingsWorkflow.setContextUsed(0, contextWindowTokens: 0)
-            return
-          }
-          (prefixTokens, prefixEmbedSpans) = ProjectHistoryManager.context(
-            history: convertedHistory)
-        } else {
-          (prefixTokens, prefixEmbedSpans) = projectHistoryManager.context(threadId: thread.id)
+    guard case .some(.local(let textGenerator, nil)) = codeAgentWrapper else { return }
+    let file = URL(fileURLWithPath: textGenerator.filePath).lastPathComponent
+    var prefixTokens = [Int32]()
+    var prefixEmbedSpans = [EmbedSpan]()
+    if let projectHistoryManager,
+      let thread = projectHistoryManager.thread(id: projectHistoryManager.threadId)
+    {
+      if let sourceModel = thread.model, sourceModel != file {
+        let history = projectHistoryManager.history(threadId: thread.id)
+        guard
+          let convertedHistory = convertedHistoryForLocalModel(
+            history, sourceModel: sourceModel, targetModel: file)
+        else {
+          settingsWorkflow.setContextUsed(0, contextWindowTokens: 0)
+          return
         }
+        (prefixTokens, prefixEmbedSpans) = ProjectHistoryManager.context(
+          history: convertedHistory)
+      } else {
+        (prefixTokens, prefixEmbedSpans) = projectHistoryManager.context(threadId: thread.id)
       }
-      // Tokenize the same system prompt as generation without activating the scheduler or
-      // loading weights. Keep the agent deferred until the user sends a message.
-      guard
-        case .some(.local(_, let contextCodeAgent)) = codeAgentWrapper(
-          model: file, prefixTokens: prefixTokens, prefixEmbedSpans: prefixEmbedSpans,
-          history: projectHistoryManager.map { $0.history(threadId: $0.threadId) } ?? [],
-          fromSuspension: false),
-        let contextCodeAgent
-      else { return }
-      codeAgent = contextCodeAgent
     }
-    let statistics = codeAgent.statistics
+    // Tokenize the same system prompt as generation without activating the scheduler or
+    // loading weights. Keep the agent deferred until the user sends a message.
+    guard
+      case .some(.local(_, let contextCodeAgent)) = codeAgentWrapper(
+        model: file, prefixTokens: prefixTokens, prefixEmbedSpans: prefixEmbedSpans,
+        history: projectHistoryManager.map { $0.history(threadId: $0.threadId) } ?? [],
+        fromSuspension: false),
+      let contextCodeAgent
+    else { return }
+    let statistics = contextCodeAgent.statistics
     settingsWorkflow.setContextUsed(
       statistics.contextUsedTokens, contextWindowTokens: statistics.contextWindowTokens)
   }
@@ -2001,12 +1988,11 @@ final class ChatWorkflow: Workflow {
       return
     }
     if agentScheduler.file == file,
-      let residentCodeAgent = agentScheduler.residentCodeAgent(
-        projectPath: projectURL.path, threadId: threadId)
+      let snapshot = agentScheduler.setForeground(projectPath: projectURL.path, threadId: threadId)
     {
+      let residentCodeAgent = snapshot.codeAgent
       codeAgentWrapper = .local(textGenerator, residentCodeAgent)
-      agentScheduler.setForeground(residentCodeAgent)
-      let statistics = residentCodeAgent.statistics
+      let statistics = snapshot.statistics
       settingsWorkflow.setPrefillTokensPerSecond(
         statistics.prefillTokensPerSecond,
         tokenGeneratedPerSecond: statistics.tokenGeneratedPerSecond)
@@ -2014,7 +2000,7 @@ final class ChatWorkflow: Workflow {
         statistics.contextUsedTokens,
         contextWindowTokens: statistics.contextWindowTokens)
       var history = projectHistoryManager.history(threadId: threadId)
-      if agentScheduler.hasActiveTurn(residentCodeAgent) {
+      if snapshot.hasActiveTurn {
         viewController.setHistory(historyMessages(from: history))
         viewController.appendAssistant(
           activeMemoryReviews.contains(ObjectIdentifier(residentCodeAgent))
@@ -2022,16 +2008,13 @@ final class ChatWorkflow: Workflow {
           isTransient: true,
           mode: .bringup(
             startTime: CACurrentMediaTime(),
-            bashUserInteraction: residentCodeAgent.bashUserInteraction))
+            bashUserInteraction: snapshot.progress?.bashUserInteraction))
         // A turn stopped, or steered, before the switch is still stopping.
-        chatInputController.sendState =
-          agentScheduler.isStopping(residentCodeAgent) ? .stopping : .sending
-        if let (progress, statistics) = agentScheduler.latestProgress(
-          projectPath: projectURL.path, threadId: threadId)
-        {
+        chatInputController.sendState = snapshot.isStopping ? .stopping : .sending
+        if let (progress, bashUserInteraction) = snapshot.progress {
           renderLocalProgress(
             progress, startTime: CACurrentMediaTime(),
-            bashUserInteraction: residentCodeAgent.bashUserInteraction, statistics: statistics,
+            bashUserInteraction: bashUserInteraction, statistics: statistics,
             codeAgent: residentCodeAgent, projectPath: projectURL.path)
         }
       } else {
@@ -3249,19 +3232,17 @@ extension ChatWorkflow: ChatInputControllerDelegate {
     updateTextHistoryPointers()
   }
 
-  /// Whether the open thread is marked incomplete with a paused turn to go on with. A thread can
-  /// stay marked with none, as when its turn paused on a model that's no longer here; while no
-  /// turn runs, that mark is cleared, so the thread's messages go out instead of waiting on it.
-  private func hasIncompleteResponseToContinue() -> Bool {
+  private func continueIncompleteResponse() {
+    guard chatInputController.sendState == .idle else { return }
     guard let projectHistoryManager,
       let thread = projectHistoryManager.thread(id: projectHistoryManager.threadId),
       thread.hasIncompleteResponse
-    else { return false }
-    // A sending thread is marked until its turn ends, and until then the generation queue owns
-    // its agent's suspension.
-    guard chatInputController.sendState == .idle else { return true }
-    // So is one whose turn a scheduler still holds: running, paused, or being paused by a
-    // retiring scheduler.
+    else {
+      continueWithQueuedItems()
+      return
+    }
+    // Even with the UI idle, a running turn or a retiring scheduler can still own the
+    // suspension. Leave the thread marked incomplete until that scheduler finishes.
     let isRunning =
       projectURL.map { projectURL in
         ([agentScheduler] + retiringAgentSchedulers).contains { scheduler in
@@ -3269,29 +3250,17 @@ extension ChatWorkflow: ChatInputControllerDelegate {
             scheduler.hasActiveTurn) == true
         }
       } ?? false
-    guard !isRunning else { return true }
-    if case .some(.local(_, let codeAgent?)) = codeAgentWrapper, codeAgent.suspendedResult != nil {
-      return true
-    }
-    projectHistoryManager.setThreadHasIncompleteResponse(
-      id: thread.id, hasIncompleteResponse: false)
-    return false
-  }
-
-  private func continueIncompleteResponse() {
-    guard chatInputController.sendState == .idle else { return }
-    // Nothing to go on with: what waited behind the mark goes out now.
-    guard hasIncompleteResponseToContinue() else {
+    guard !isRunning else { return }
+    guard case .some(.local(let textGenerator, let codeAgent?)) = codeAgentWrapper,
+      let suspendedResult = codeAgent.suspendedResult
+    else {
+      // A thread can stay marked when its paused turn belonged to a model no longer here.
+      projectHistoryManager.setThreadHasIncompleteResponse(
+        id: thread.id, hasIncompleteResponse: false)
       continueWithQueuedItems()
       return
     }
-    guard let projectHistoryManager,
-      let projectWorkspace,
-      let projectURL,
-      let thread = projectHistoryManager.thread(id: projectHistoryManager.threadId),
-      case .some(.local(let textGenerator, let codeAgent?)) = codeAgentWrapper,
-      let suspendedResult = codeAgent.suspendedResult
-    else { return }
+    guard let projectWorkspace, let projectURL else { return }
     let file = URL(fileURLWithPath: textGenerator.filePath).lastPathComponent
     // Like a new turn, continuing downloads a model whose files were removed.
     if let specification = LLMZoo.specificationForModel(file),

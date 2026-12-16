@@ -255,6 +255,7 @@ final class Qwen4AgentTests: XCTestCase {
       let state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
       let generation = state["thisGeneration"] as! [String: Any]
       let actual = (generation["baseContextTokens"] as! [Int]).map(Int32.init)
+      XCTAssertEqual(agent.statistics.contextUsedTokens, actual.count)
       let reminder = safe.tokenize(
         text: project.emitAsSystemReminder() + "\n", addSpecialTokens: false
       ).0
@@ -272,11 +273,62 @@ final class Qwen4AgentTests: XCTestCase {
       XCTAssertTrue(
         try restored.restoreSuspension(
           threadId: Int64(index + 1), environment: ProjectEnvironment(projectPath: directory.path)))
+      XCTAssertEqual(restored.statistics.contextUsedTokens, actual.count)
       _ = restored.resume { progress, _ in
         if case .prefill(_, _, let length) = progress { XCTAssertEqual(length, actual.count) }
         return .abort
       }
     }
+  }
+
+  func testContextUsedIncludesToolCallBeforeItsResultIsAppended() throws {
+    let environment = ProjectEnvironment(projectPath: directory.path)
+    let agent = makeAgent()
+    _ = agent.ask("What time is it?", isMemoryEnabled: false, threadId: 1, environment: environment)
+    {
+      _, _ in .pause
+    }
+    try agent.hibernate(threadId: 1)
+    let cache = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 4096)
+    let data = try XCTUnwrap(cache.loadSuspension(threadId: 1))
+    var state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    var generation = state["thisGeneration"] as! [String: Any]
+    let base = (generation["baseContextTokens"] as! [Int]).map(Int32.init)
+
+    // Supply a finished call and its response at the tool wait checkpoint, without model weights.
+    let call = Qwen4CodeAgent.parse([
+      .assistant(
+        text: "", thinking: "Check.", toolCalls: [.init(function: "datetime", parameters: [:])])
+    ])
+    let output = Array(call.dropFirst(Qwen4CodeAgent.assistantTurnStartTokens.count))
+    generation["outputTokens"] = output
+    state["thisGeneration"] = generation
+    let tool = ToolCall(id: 0, request: .init(function: "datetime", parameters: [:]))
+    state["toolExecution"] = [
+      "toolCalls": try JSONSerialization.jsonObject(with: JSONEncoder().encode([tool])),
+      "responses": try JSONSerialization.jsonObject(
+        with: JSONEncoder().encode([Int32(0): ToolResponse(text: "Noon")])),
+    ]
+    cache.saveSuspension(try JSONSerialization.data(withJSONObject: state), threadId: 1)
+    let restored = makeAgent()
+    XCTAssertTrue(try restored.restoreSuspension(threadId: 1, environment: environment))
+    XCTAssertEqual(restored.statistics.contextUsedTokens, base.count + output.count)
+
+    let result = Qwen4CodeAgent.parse([.toolResults([.init(content: "Noon", isError: false)])])
+    let next = base + output + result + Qwen4CodeAgent.assistantTurnStartTokens
+    _ = restored.resume { progress, statistics in
+      guard case .prefill = progress else {
+        XCTFail("Expected the tool result prefill")
+        return .abort
+      }
+      XCTAssertEqual(statistics.contextUsedTokens, next.count)
+      return .pause
+    }
+    try restored.hibernate(threadId: 1)
+    let saved = try XCTUnwrap(cache.loadSuspension(threadId: 1))
+    let resumed = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
+    let nextGeneration = resumed["thisGeneration"] as! [String: Any]
+    XCTAssertEqual((nextGeneration["baseContextTokens"] as! [Int]).map(Int32.init), next)
   }
 
   func testEnablingMemoryInsertsReminderBeforeFirstUserText() throws {

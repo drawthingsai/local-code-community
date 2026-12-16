@@ -1,3 +1,4 @@
+import BashToolContext
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -6,6 +7,8 @@ import NNC
 import ProjectHistoryManager
 import Tokenizer
 import XCTest
+
+import struct LocalCodeCLI.ToolCall
 
 @testable import LocalCodeCLI
 
@@ -139,13 +142,15 @@ final class DeepSeek4AgentTests: XCTestCase {
     }
     XCTAssertEqual(agent.suspendedResult?.outputTokens, saved)
     let base = try XCTUnwrap(recorder.decodes.last?.contextTokens)
+    XCTAssertEqual(agent.statistics.contextUsedTokens, base.count + saved.count)
 
     // A cold resume replays all but the pending token. Pausing partway through that prefill
     // keeps every saved token.
     agent.unloadCaches()
     var prefillCallbacks = 0
-    _ = agent.resume { progress, _ in
+    _ = agent.resume { progress, statistics in
       guard case .prefill = progress else { return .continue }
+      XCTAssertEqual(statistics.contextUsedTokens, base.count + saved.count)
       prefillCallbacks += 1
       return prefillCallbacks == 2 ? .pause : .continue
     }
@@ -159,6 +164,47 @@ final class DeepSeek4AgentTests: XCTestCase {
     XCTAssertEqual(recorder.decodes[replayIndex].contextTokens, base + saved.dropLast())
     XCTAssertEqual(result.outputTokens, saved)
     XCTAssertNil(agent.suspendedResult)
+  }
+
+  func testContextUsedWhileWaitingForTools() throws {
+    final class Environment: CodeAgentEnvironment {
+      var cachePath: String? { nil }
+      var respond: ((ToolResponse) -> Void)?
+      func loadMemoryContext() -> MemoryContext { .empty }
+      func saveToolResponse(_ text: String) -> String? { nil }
+      func invoke(
+        _ request: ToolCall.Request, context: BashToolContext, isImageSupported: Bool,
+        completion: @escaping (ToolResponse) -> Void
+      ) {
+        respond = completion
+      }
+    }
+    let environment = Environment()
+    let recorder = ScriptedDeepSeekGenerator.Recorder()
+    // Leave off the assistant header and final token. The agent closes the call itself.
+    let call = DeepSeekAgent.parse([
+      .assistant(text: "", thinking: "", toolCalls: [.init(function: "datetime", parameters: [:])])
+    ])
+    recorder.replies = [Array(call.dropFirst(2).dropLast())]
+    let agent = makeAgent(generating: [], recorder: recorder)
+    var waitingCount: Int?
+    _ = agent.ask("What time is it?", isMemoryEnabled: false, threadId: 1, environment: environment)
+    {
+      progress, statistics in
+      guard case .toolsWait = progress else { return .continue }
+      waitingCount = statistics.contextUsedTokens
+      return .pause
+    }
+    let respond = try XCTUnwrap(environment.respond)
+    let prompt = try XCTUnwrap(recorder.decodes.first?.contextTokens)
+    let beforeResult = prompt + call.dropFirst(2)
+    XCTAssertEqual(waitingCount, beforeResult.count)
+    XCTAssertEqual(agent.statistics.contextUsedTokens, beforeResult.count)
+    respond(ToolResponse(text: "Noon"))
+    _ = agent.resume { _, _ in .abort }
+    let next = try XCTUnwrap(recorder.decodes.last?.contextTokens)
+    XCTAssertTrue(next.starts(with: beforeResult))
+    XCTAssertGreaterThan(next.count, beforeResult.count)
   }
 
   func testResumingPendingEndOfSentenceEndsTurn() throws {

@@ -1,4 +1,5 @@
 import BashToolContext
+import Dispatch
 import ProjectHistoryManager
 
 public struct CodeAgentStatistics: Sendable {
@@ -107,6 +108,24 @@ public enum CodeAgentProgress: Sendable {
   case timeSliceEnded
 }
 
+protocol CodeAgentGeneration {
+  var baseContextTokens: [Int32] { get }
+  var outputTokens: [Int32] { get }
+}
+
+extension CodeAgentGeneration {
+  // The current turn joins the conversation prefix only after its tools return.
+  @inline(__always)
+  var contextUsedTokens: Int { baseContextTokens.count + outputTokens.count }
+
+  // A replay can leave the last saved token out of prefill to predict it again.
+  // Until decoding resumes, report the full saved turn.
+  @inline(__always)
+  func contextUsedTokens(inputCount: Int, generatedCount: Int) -> Int {
+    generatedCount == 0 ? contextUsedTokens : inputCount + generatedCount
+  }
+}
+
 public protocol CodeAgent: AnyObject {
   var bashUserInteraction: BashUserInteraction { get }
   var thinkingBudget: Int32 { get set }
@@ -148,4 +167,21 @@ public protocol CodeAgent: AnyObject {
   func canStopImmediately(with result: CodeAgentResult) -> Bool
 
   func restoreSuspension(threadId: Int64, environment: any CodeAgentEnvironment) throws -> Bool
+}
+
+extension CodeAgent {
+  @inline(__always)
+  func waitForToolResponses(
+    _ group: DispatchGroup, generation: some CodeAgentGeneration, partialResult: CodeAgentResult,
+    progress: (CodeAgentProgress, CodeAgentStatistics) -> ContinuationState
+  ) -> ContinuationState {
+    guard group.wait(timeout: .now()) == .timedOut else { return .continue }
+    var statistics = self.statistics
+    statistics.contextUsedTokens = generation.contextUsedTokens
+    let continuation = progress(.toolsWait(partialResult), statistics)
+    if continuation != .pause {
+      group.wait()
+    }
+    return continuation
+  }
 }
