@@ -9,7 +9,7 @@ struct OnboardingState {
   /// variant based on the device's memory.
   static func offeredLocalModels(physicalMemory: UInt64) -> [String] {
     let gibibyte: UInt64 = 1_024 * 1_024 * 1_024
-    let deepSeek41 = "deepseek_4.1_flash_1017_i2x.ckpt"
+    let deepSeek41 = "deepseek_4.1_flash_1214_i2x.ckpt"
     let deepSeek4 = "deepseek_4_flash_0731_i2x.ckpt"
     let use4Bit = physicalMemory >= 32 * gibibyte
     let inklingMini = use4Bit ? "inkling_2_mini_i4x.ckpt" : "inkling_2_mini_i2x.ckpt"

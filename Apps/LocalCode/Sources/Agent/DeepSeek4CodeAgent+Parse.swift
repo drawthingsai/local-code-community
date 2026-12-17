@@ -117,6 +117,8 @@ extension DeepSeek4CodeAgent {
         tokens.append(transcriptUserToken)
         appendContent(AgentTranscriptImage.segments(of: text, images: images), images)
       case .assistant(let text, let thinking, let toolCalls):
+        // DeepSeek 4.1 Flash 1214's reference encoder preserves polygon, point, box and ref
+        // markers in assistant text, reasoning and tool arguments. We replay them as literal text.
         tokens.append(transcriptAssistantToken)
         if isThinking || !thinking.isEmpty {
           tokens.append(transcriptThinkStartToken)

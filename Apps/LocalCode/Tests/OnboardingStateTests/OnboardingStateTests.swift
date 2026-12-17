@@ -9,7 +9,7 @@ final class OnboardingStateTests: XCTestCase {
     let qwen2Bit = "qwen_4_35b_a3b_i2x.ckpt"
     let qwen4Bit = "qwen_4_35b_a3b_i4x.ckpt"
     let deepSeek4 = "deepseek_4_flash_0731_i2x.ckpt"
-    let deepSeek41 = "deepseek_4.1_flash_1017_i2x.ckpt"
+    let deepSeek41 = "deepseek_4.1_flash_1214_i2x.ckpt"
     let inklingSmall = "inkling_2_small_i2x.ckpt"
     for memory in [8, 12, 16, 18, 24] {
       XCTAssertEqual(
