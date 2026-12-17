@@ -92,7 +92,7 @@ public final class Qwen4ContextCache: ContextCache {
       let lastSegmentEnd =
         (min(tokens.count - 1, maximumRestoredTokenLength) / stride) * stride
       var segmentHasher = hasher
-      var snapshot: (end: Int, key: String, hasher: ContextCachePrefixHasher)?
+      var snapshots = [(end: Int, key: String, hasher: ContextCachePrefixHasher)]()
       var sliceKeys = [String]()
       for segmentEnd in Swift.stride(from: stride, through: lastSegmentEnd, by: stride) {
         let hash: String = segmentHasher.hash(
@@ -130,24 +130,35 @@ public final class Qwen4ContextCache: ContextCache {
         if let marker = store.read("\(key)/snapshot", kind: .CPU), marker.dataType == .Int32,
           Array(marker.shape) == [1], Tensor<Int32>(marker)[0] == Int32(segmentEnd)
         {
-          snapshot = (segmentEnd, key, segmentHasher)
+          snapshots.append((segmentEnd, key, segmentHasher))
         }
       }
-      guard let snapshot else { return 0 }
       let convShape = [1, configuration.linearConvKernel - 1, 1, configuration.linearConvDim]
       let recurrentShape = [
         1, configuration.linearValueHeads, configuration.linearHeadDim, configuration.linearHeadDim,
       ]
       let pleShape = [1, configuration.pleConvTaps - 1, 1, configuration.hcHiddenSize]
       var states = [(layer: Int, conv: Tensor<Float16>, recurrent: Tensor<Float>)]()
-      for layer in 0..<configuration.layers where configuration.isLinearAttentionLayer(layer) {
-        guard let conv = store.read("\(snapshot.key)/conv/\(layer)", kind: .CPU),
-          conv.dataType == .Float16, Array(conv.shape) == convShape,
-          let recurrent = store.read("\(snapshot.key)/recurrent/\(layer)", kind: .CPU),
-          recurrent.dataType == .Float32, Array(recurrent.shape) == recurrentShape
-        else { return 0 }
-        states.append((layer, Tensor<Float16>(conv), Tensor<Float>(recurrent)))
+      // The latest snapshot whose states are numbers. GPU work that was dropped, as in a GPU
+      // restart, leaves NaN in a Gated DeltaNet state for good, so a snapshot with one is passed
+      // over for the one before it. The saves that follow replace the slices after that.
+      var latestSnapshot: (end: Int, key: String, hasher: ContextCachePrefixHasher)?
+      candidates: while let snapshot = snapshots.popLast() {
+        states.removeAll()
+        for layer in 0..<configuration.layers where configuration.isLinearAttentionLayer(layer) {
+          guard let conv = store.read("\(snapshot.key)/conv/\(layer)", kind: .CPU),
+            conv.dataType == .Float16, Array(conv.shape) == convShape,
+            let recurrent = store.read("\(snapshot.key)/recurrent/\(layer)", kind: .CPU),
+            recurrent.dataType == .Float32, Array(recurrent.shape) == recurrentShape
+          else { return 0 }
+          let recurrentState = Tensor<Float>(recurrent)
+          guard Self.isFinite(recurrentState) else { continue candidates }
+          states.append((layer, Tensor<Float16>(conv), recurrentState))
+        }
+        latestSnapshot = snapshot
+        break
       }
+      guard let snapshot = latestSnapshot else { return 0 }
       guard let ple = store.read("\(snapshot.key)/ple", kind: .CPU), ple.dataType == .Float16,
         Array(ple.shape) == pleShape,
         let ropeDelta = store.read("\(snapshot.key)/rope_delta", kind: .CPU),
@@ -190,9 +201,16 @@ public final class Qwen4ContextCache: ContextCache {
     }
   }
 
-  /// Saves every slice up to `checkpointLength` not saved yet, then the snapshot there.
+  private enum SaveError: Error {
+    case nonFiniteState
+  }
+
+  /// Saves every slice up to `checkpointLength` not saved yet, then the snapshot there. The cache
+  /// held `startLength` tokens when the call that saves began. A slice that ends by the last
+  /// checkpoint at or before that stays as the store has it. A later one holds rows no save has
+  /// covered, and replaces the store's, which may come from a checkpoint no restore has checked.
   func save(
-    graph: DynamicGraph, tokens: [Int32], checkpointLength: Int,
+    graph: DynamicGraph, tokens: [Int32], checkpointLength: Int, startLength: Int,
     configuration: Qwen4ModelConfiguration, kvCache: Qwen4TextGenerator.KVCache,
     hasher: inout ContextCachePrefixHasher, embeddingSpans: [EmbedSpan] = []
   ) {
@@ -210,6 +228,9 @@ public final class Qwen4ContextCache: ContextCache {
     graph.joined()
     var nextHasher = hasher
     let firstSliceEnd = nextHasher.hashedTokenCount + stride
+    // A call that ends short of a checkpoint saves nothing, so the rows since the last checkpoint
+    // are this save's to write, also the ones an earlier call computed.
+    let rewriteAfter = startLength / checkpointStride * checkpointStride
     // The slice the last save or restore ended at, which this save extends.
     var context = Qwen4ContextCacheEvictionManager.Context()
     if nextHasher.hashedTokenCount > 0 {
@@ -218,9 +239,30 @@ public final class Qwen4ContextCache: ContextCache {
       context.parentKey = "\(hash)/qwen4"
     }
     var evictionManager: Qwen4ContextCacheEvictionManager? = nil
-    let result = graph.openStore(storePath, flags: []) { store in
+    // A state that is not finite throws, and the store keeps nothing of this checkpoint.
+    let result = try? graph.openStore(storePath, flags: []) { store in
       let existing = Set(store.keys)
-      store.withTransaction {
+      try store.withTransaction {
+        var checkpointHasher = nextHasher
+        let checkpointHash: String = checkpointHasher.hash(
+          tokens: tokens, to: checkpointLength, embeddingSpans: embeddingSpans)
+        let checkpointKey = "\(checkpointHash)/qwen4"
+        // The snapshot's states go first, a layer at a time. GPU work that was dropped, as in a
+        // GPU restart, leaves NaN in a Gated DeltaNet state for good. Nothing of such a
+        // checkpoint is saved, so a restore resumes at the one before it.
+        for (layerIndex, layer) in kvCache.layers.enumerated() where !layer.convStates.isEmpty {
+          let conv = layer.convStates[0].toCPU()
+          let recurrent = layer.recurrentStates[0].toCPU()
+          graph.joined()
+          guard Self.isFinite(recurrent.rawValue) else { throw SaveError.nonFiniteState }
+          store.write("\(checkpointKey)/conv/\(layerIndex)", tensor: conv.rawValue)
+          store.write("\(checkpointKey)/recurrent/\(layerIndex)", tensor: recurrent.rawValue)
+          if !layer.pleStates.isEmpty {
+            let ple = layer.pleStates[0].toCPU()
+            graph.joined()
+            store.write("\(checkpointKey)/ple", tensor: ple.rawValue)
+          }
+        }
         for end in Swift.stride(from: firstSliceEnd, through: checkpointLength, by: stride) {
           let hash: String = nextHasher.hash(
             tokens: tokens, to: end, embeddingSpans: embeddingSpans)
@@ -235,7 +277,7 @@ public final class Qwen4ContextCache: ContextCache {
               ("kv", keyValues, heads, width), ("indexer", indexer, 1, indexerWidth),
             ] {
               let tensorKey = "\(key)/\(name)/\(layerIndex)"
-              guard !existing.contains(tensorKey) else { continue }
+              guard end > rewriteAfter || !existing.contains(tensorKey) else { continue }
               let slice = tensor.reshaped(
                 .NHWC(1, stride, heads, width), offset: [0, start, 0, 0],
                 strides: [capacity * heads * width, heads * width, width, 1]
@@ -244,7 +286,7 @@ public final class Qwen4ContextCache: ContextCache {
               store.write(tensorKey, tensor: slice.rawValue)
             }
             let pooledKey = "\(key)/pooled/\(layerIndex)"
-            if !existing.contains(pooledKey) {
+            if end > rewriteAfter || !existing.contains(pooledKey) {
               let rows = stride / configuration.indexerPool
               let slice = pooled.reshaped(
                 .WC(rows, indexerWidth), offset: [start / configuration.indexerPool, 0],
@@ -255,26 +297,13 @@ public final class Qwen4ContextCache: ContextCache {
             }
           }
         }
-        let hash: String = nextHasher.hash(
-          tokens: tokens, to: checkpointLength, embeddingSpans: embeddingSpans)
-        let key = "\(hash)/qwen4"
-        for (layerIndex, layer) in kvCache.layers.enumerated() where !layer.convStates.isEmpty {
-          let conv = layer.convStates[0].toCPU()
-          let recurrent = layer.recurrentStates[0].toCPU()
-          graph.joined()
-          store.write("\(key)/conv/\(layerIndex)", tensor: conv.rawValue)
-          store.write("\(key)/recurrent/\(layerIndex)", tensor: recurrent.rawValue)
-          if !layer.pleStates.isEmpty {
-            let ple = layer.pleStates[0].toCPU()
-            graph.joined()
-            store.write("\(key)/ple", tensor: ple.rawValue)
-          }
-        }
         store.write(
-          "\(key)/rope_delta", tensor: Tensor<Int32>([Int32(kvCache.ropeDelta)], .CPU, .C(1)))
+          "\(checkpointKey)/rope_delta",
+          tensor: Tensor<Int32>([Int32(kvCache.ropeDelta)], .CPU, .C(1)))
         // Written last: a snapshot counts only once all of its states are in.
         store.write(
-          "\(key)/snapshot", tensor: Tensor<Int32>([Int32(checkpointLength)], .CPU, .C(1)))
+          "\(checkpointKey)/snapshot",
+          tensor: Tensor<Int32>([Int32(checkpointLength)], .CPU, .C(1)))
       }
       let manager = Qwen4ContextCacheEvictionManager(
         storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
@@ -282,6 +311,10 @@ public final class Qwen4ContextCache: ContextCache {
       evictionManager = manager
     }
     evictionManager?.joined()
-    if case .success = result { hasher = nextHasher }
+    if case .success? = result { hasher = nextHasher }
+  }
+
+  private static func isFinite(_ tensor: Tensor<Float>) -> Bool {
+    tensor.withUnsafeBytes { $0.bindMemory(to: Float.self).allSatisfy { $0.isFinite } }
   }
 }

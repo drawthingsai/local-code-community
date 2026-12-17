@@ -47,8 +47,9 @@ final class Qwen4ContextCacheTests: XCTestCase {
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     for (length, stride, value) in [(4096, 4096, Float(1)), (8192, 8192, 2), (16384, 8192, 3)] {
       Qwen4ContextCache(projectPath: directory.path, checkpointStride: stride).save(
-        graph: graph, tokens: tokens, checkpointLength: length, configuration: configuration,
-        kvCache: makeCache(graph, length: length, value: value), hasher: &hasher)
+        graph: graph, tokens: tokens, checkpointLength: length, startLength: 0,
+        configuration: configuration, kvCache: makeCache(graph, length: length, value: value),
+        hasher: &hasher)
     }
     let context = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 4096)
     for (count, expected, value) in [
@@ -143,8 +144,9 @@ final class Qwen4ContextCacheTests: XCTestCase {
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     for length in [8_192, 16_384] {
       contextCache.save(
-        graph: graph, tokens: x, checkpointLength: length, configuration: configuration,
-        kvCache: makeCache(graph, length: length, value: 1), hasher: &hasher)
+        graph: graph, tokens: x, checkpointLength: length, startLength: 0,
+        configuration: configuration, kvCache: makeCache(graph, length: length, value: 1),
+        hasher: &hasher)
     }
     let xKeys = sliceKeys(x, count: 4)
     var entries = entries(storePath)
@@ -165,8 +167,9 @@ final class Qwen4ContextCacheTests: XCTestCase {
         hasher: &restoredHasher), 8_192)
     overfill(storePath, key: xKeys[0])
     contextCache.save(
-      graph: graph, tokens: y, checkpointLength: 16_384, configuration: configuration,
-      kvCache: makeCache(graph, length: 16_384, value: 2), hasher: &restoredHasher)
+      graph: graph, tokens: y, checkpointLength: 16_384, startLength: 8_192,
+      configuration: configuration, kvCache: makeCache(graph, length: 16_384, value: 2),
+      hasher: &restoredHasher)
 
     let yKeys = sliceKeys(y, count: 4)
     entries = self.entries(storePath)
@@ -185,6 +188,133 @@ final class Qwen4ContextCacheTests: XCTestCase {
           graph: graph, tokens: tokens, configuration: configuration, kvCache: &restored,
           hasher: &restoredHasher), expected)
     }
+  }
+
+  // GPU work that was dropped leaves NaN in a recurrent state. A cache in that state saves
+  // nothing. A checkpoint like it that the store already has is passed over, and replaced whole
+  // once a call computes its rows again, also when no restore read that far.
+  func testNonFiniteCheckpointsAreNotSavedAndAreReplaced() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storePath = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
+    let graph = DynamicGraph()
+    let tokens = (0..<12_289).map(Int32.init)
+    let keys = sliceKeys(tokens, count: 3)
+    let contextCache = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 4_096)
+    var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 4_096, startLength: 0,
+      configuration: configuration, kvCache: makeCache(graph, length: 4_096, value: 1),
+      hasher: &hasher)
+    let poisoned = makeCache(graph, length: 8_192, value: 2)
+    poisoned.layers[2].recurrentStates[0].full(.nan)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 8_192, startLength: 0,
+      configuration: configuration, kvCache: poisoned, hasher: &hasher)
+    XCTAssertEqual(hasher.hashedTokenCount, 4_096)
+    XCTAssertEqual(tensorBytes(storePath, keys[1]), 0)
+    XCTAssertNil(entries(storePath)[keys[1]])
+
+    // The checkpoint as a build without the check stored it.
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 8_192, startLength: 0,
+      configuration: configuration, kvCache: makeCache(graph, length: 8_192, value: 2),
+      hasher: &hasher)
+    _ = graph.openStore(storePath, flags: []) { store in
+      store.write(
+        "\(keys[1])/kv/3",
+        tensor: Tensor<Float16>(
+          [Float16](repeating: .nan, count: 4_096 * 4), .CPU, .NHWC(1, 4_096, 1, 4)))
+      store.write(
+        "\(keys[1])/recurrent/0",
+        tensor: Tensor<Float>([Float](repeating: .nan, count: 4), .CPU, .NHWC(1, 1, 2, 2)))
+    }
+    // A longer prompt reads it and resumes at the checkpoint before. A prompt that ends on it
+    // never reads it.
+    for count in [12_289, 8_192] {
+      var cache = makeCache(graph, length: 0, value: -5)
+      var restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+      XCTAssertEqual(
+        contextCache.restore(
+          graph: graph, tokens: Array(tokens.prefix(count)), configuration: configuration,
+          kvCache: &cache, hasher: &restoredHasher), 4_096)
+      XCTAssertEqual(cache.layers[0].recurrentStates[0].toCPU().rawValue[0, 0, 0, 0], 5)
+      hasher = restoredHasher
+    }
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 8_192, startLength: 4_096,
+      configuration: configuration, kvCache: makeCache(graph, length: 8_192, value: 3),
+      hasher: &hasher)
+    var cache = makeCache(graph, length: 0, value: -5)
+    var restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    XCTAssertEqual(
+      contextCache.restore(
+        graph: graph, tokens: Array(tokens.prefix(8_193)), configuration: configuration,
+        kvCache: &cache, hasher: &restoredHasher), 8_192)
+    XCTAssertEqual(cache.layers[3].keyValues!.toCPU().rawValue[0, 8_191, 0, 3], 3)
+    XCTAssertEqual(cache.layers[0].recurrentStates[0].toCPU().rawValue[0, 0, 0, 0], 7)
+    // A call that goes on from 6,000 tokens computed part of the second slice and all of the
+    // third, and leaves the first as the store has it.
+    hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 12_288, startLength: 6_000,
+      configuration: configuration, kvCache: makeCache(graph, length: 12_288, value: 4),
+      hasher: &hasher)
+    // One that goes on from 12,288 tokens computed none of them.
+    hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 12_288, startLength: 12_288,
+      configuration: configuration, kvCache: makeCache(graph, length: 12_288, value: 6),
+      hasher: &hasher)
+    cache = makeCache(graph, length: 0, value: -5)
+    restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    XCTAssertEqual(
+      contextCache.restore(
+        graph: graph, tokens: tokens, configuration: configuration, kvCache: &cache,
+        hasher: &restoredHasher), 12_288)
+    let keyValues = cache.layers[3].keyValues!.toCPU().rawValue
+    XCTAssertEqual(keyValues[0, 4_095, 0, 3], 1)
+    XCTAssertEqual(keyValues[0, 8_191, 0, 3], 4)
+    XCTAssertEqual(keyValues[0, 12_287, 0, 3], 4)
+    // The snapshot is the latest save's.
+    XCTAssertEqual(cache.layers[0].recurrentStates[0].toCPU().rawValue[0, 0, 0, 0], 10)
+  }
+
+  // With a checkpoint every 8,192 tokens, a call that ends at 6,000 saves nothing. The call that
+  // goes on from there writes the first slice too, over what the store has for it.
+  func testSaveReplacesSlicesSinceTheLastCheckpoint() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let graph = DynamicGraph()
+    let tokens = (0..<16_385).map(Int32.init)
+    let contextCache = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 8_192)
+    var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 8_192, startLength: 0,
+      configuration: configuration, kvCache: makeCache(graph, length: 8_192, value: 1),
+      hasher: &hasher)
+    hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 8_192, startLength: 6_000,
+      configuration: configuration, kvCache: makeCache(graph, length: 8_192, value: 2),
+      hasher: &hasher)
+    // A call that goes on from 14,000 tokens leaves the slices up to the checkpoint at 8,192.
+    hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: tokens, checkpointLength: 16_384, startLength: 14_000,
+      configuration: configuration, kvCache: makeCache(graph, length: 16_384, value: 3),
+      hasher: &hasher)
+    var cache = makeCache(graph, length: 0, value: -5)
+    var restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    XCTAssertEqual(
+      contextCache.restore(
+        graph: graph, tokens: tokens, configuration: configuration, kvCache: &cache,
+        hasher: &restoredHasher), 16_384)
+    let keyValues = cache.layers[3].keyValues!.toCPU().rawValue
+    XCTAssertEqual(keyValues[0, 4_095, 0, 3], 2)
+    XCTAssertEqual(keyValues[0, 8_191, 0, 3], 2)
+    XCTAssertEqual(keyValues[0, 12_287, 0, 3], 3)
+    XCTAssertEqual(keyValues[0, 16_383, 0, 3], 3)
   }
 
   /// The keys of the first `count` slices of `tokens`, as the cache names them.

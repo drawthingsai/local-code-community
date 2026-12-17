@@ -845,8 +845,8 @@ public struct Qwen4TextGenerator: TextGenerator {
           if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
             contextCache.save(
               graph: graph, tokens: contextTokens, checkpointLength: kvCache.tokenLength,
-              configuration: configuration, kvCache: kvCache, hasher: &hasher,
-              embeddingSpans: embedSpans)
+              startLength: tokenOffset + prefillStart, configuration: configuration,
+              kvCache: kvCache, hasher: &hasher, embeddingSpans: embedSpans)
           }
           recentInteractionStatistics[statisticsIndex].prefillDurationSoFar =
             Float(CACurrentMediaTime() - prefillStartTime) + initialPrefillDuration
@@ -963,8 +963,8 @@ public struct Qwen4TextGenerator: TextGenerator {
         if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
           contextCache.save(
             graph: graph, tokens: runningContextTokens, checkpointLength: kvCache.tokenLength,
-            configuration: configuration, kvCache: kvCache, hasher: &hasher,
-            embeddingSpans: embedSpans)
+            startLength: tokenOffset + prefillStart, configuration: configuration,
+            kvCache: kvCache, hasher: &hasher, embeddingSpans: embedSpans)
         }
         recentInteractionStatistics[statisticsIndex].tokenGeneratedSoFar += 1
         recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
