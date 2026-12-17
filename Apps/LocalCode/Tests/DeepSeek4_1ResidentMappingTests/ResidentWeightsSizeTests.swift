@@ -1,5 +1,6 @@
 import DataModels
 import Foundation
+import LLM
 import XCTest
 
 final class ResidentWeightsSizeTests: XCTestCase {
@@ -39,7 +40,8 @@ final class ResidentWeightsSizeTests: XCTestCase {
   func testMinimalUsesEightGiBTier() {
     let minimal = DeviceCapability.WeightsStreaming.minimal
     XCTAssertEqual(minimal.residentTierForDeepSeek4(availableMemory: .max), ._8GiB)
-    XCTAssertEqual(minimal.residentTierForDeepSeek4_1(availableMemory: .max, draft: true), ._8GiB)
+    XCTAssertEqual(
+      minimal.residentTierForDeepSeek4_1(availableMemory: .max, minor: ._1017, draft: true), ._8GiB)
     XCTAssertEqual(deepSeek4(.minimal).residentWeightsSize, deepSeek4(._8GiB).residentWeightsSize)
     XCTAssertEqual(
       deepSeek4_1(.minimal, drafterExists: true).residentWeightsSize,
@@ -79,6 +81,19 @@ final class ResidentWeightsSizeTests: XCTestCase {
       Self.deepSeek4_1Checkpoint + Self.deepSeek4_1Drafter)
   }
 
+  func testDeepSeek4_1SizeUsesMinorBeforeDownload() {
+    let checkpoints: [(LLMVersion.Minor, UInt64)] = [
+      (._1017, Self.deepSeek4_1Checkpoint), (._1214, 173_229_285_376),
+    ]
+    for (minor, size) in checkpoints {
+      let generator = DeepSeek4_1TextGenerator(
+        filePath: "/missing/renamed.ckpt", engramFilePath: "/missing/renamed.engram",
+        minor: minor, weightsStreaming: .disabled)
+      XCTAssertEqual(generator.minor, minor)
+      XCTAssertEqual(generator.residentWeightsSize, size)
+    }
+  }
+
   func testDeepSeek4TierHoldsWhatItsSelectionBudgets() {
     XCTAssertEqual(deepSeek4(._40GiB).residentWeightsSize, 40 * Self.gibibyte)
     XCTAssertEqual(deepSeek4(._56GiB).residentWeightsSize, 48 * Self.gibibyte)
@@ -99,16 +114,16 @@ final class ResidentWeightsSizeTests: XCTestCase {
     let gibibyte = Self.gibibyte
     XCTAssertEqual(
       DeviceCapability.WeightsStreaming._72GiB.residentTierForDeepSeek4_1(
-        availableMemory: 110 * gibibyte, draft: true), ._72GiB)
+        availableMemory: 110 * gibibyte, minor: ._1017, draft: true), ._72GiB)
     XCTAssertEqual(
       DeviceCapability.WeightsStreaming._72GiB.residentTierForDeepSeek4_1(
-        availableMemory: 100 * gibibyte, draft: true), ._64GiB)
+        availableMemory: 100 * gibibyte, minor: ._1017, draft: true), ._64GiB)
     XCTAssertEqual(
       DeviceCapability.WeightsStreaming._72GiB.residentTierForDeepSeek4_1(
-        availableMemory: 100 * gibibyte, draft: false), ._72GiB)
+        availableMemory: 100 * gibibyte, minor: ._1017, draft: false), ._72GiB)
     XCTAssertEqual(
       DeviceCapability.WeightsStreaming._72GiB.residentTierForDeepSeek4_1(
-        availableMemory: 8 * gibibyte, draft: false), ._8GiB)
+        availableMemory: 8 * gibibyte, minor: ._1017, draft: false), ._8GiB)
     XCTAssertEqual(
       DeviceCapability.WeightsStreaming._72GiB.residentTierForDeepSeek4(
         availableMemory: 110 * gibibyte), ._64GiB)

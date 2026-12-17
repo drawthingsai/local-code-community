@@ -1,12 +1,54 @@
 # DeepSeek 4.1 Flash resident-slot allocations
 
-`expertResidentSlotsForDeepSeek4_1` in `DeepSeek4_1TextGenerator.swift` sets the decode expert
-pool of each of the 40 layers per weights-streaming tier. They were fitted on 2026-11-07 for
-`deepseek_4.1_flash_1017_i2x.ckpt` (built as
-`deepseek_4.1_flash_1017_i2xxs_w2q2k_sweep172gb_lgain_ds4_trailer.ckpt`, 172,970,156,032 bytes).
-The previous tables were fitted for the 0910 checkpoint and are replaced.
+`LLMZoo.Specification.minor` selects the allocation and full-residency estimate for
+`DeepSeek4_1TextGenerator`. Both quantizations of 1214 use the 1214 tables. Older releases and
+checkpoints without a catalog minor retain the 1017 tables. The measurements below cover i2x
+only. The 3-bit checkpoints still use 2-bit estimates and can exceed the listed budgets.
 
-## Budget
+Minimal and 8 GiB share the 16 GiB pools. Disabled keeps all 384 experts in each of 40 layers.
+For pruned checkpoints, the loader caps each layer's slots at its remaining expert count.
+
+## 1214 i2x
+
+Fitted on 2026-12-17 for `deepseek_4.1_flash_1214_i2x.ckpt`, with the rowwise INT8 LM head
+(173,229,285,376 bytes, SHA-256 `d19834f3320aff8e0feaf1001a0698b3bccd98f80eb2f2c04d89f9f5ca19bfb6`).
+The loader maps a 9,153,200,128-byte prefix. Inline text tensors add 1,877,440 bytes.
+The gate, up and down weights including scales take 9.35–13.57 MiB per expert depending
+on the layer. Each pool buffer is charged in 16 KiB pages. No layer is fully resident.
+These are weight budgets. KV caches, activations, staging and the optional drafter are extra.
+
+The arrows compare the 1017 allocation with the refit on **the same 1214 routes and sizes**.
+MiB/token estimates logical expert reads. Actual SSD traffic and token throughput depend
+on the runtime and file cache.
+
+| Tier GiB | Slots | Weight GiB | Fit hit | Category holdout | Decode hit | Decode MiB/token | SFT hit |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 760 | 15.983 | 56.11% | 56.03% | 56.41% → 57.97% | 1052.4 → 1017.4 | 52.46% → 54.07% |
+| 24 | 1,580 | 23.980 | 72.31% | 72.25% | 71.46% → 72.24% | 687.7 → 672.7 | 67.99% → 68.79% |
+| 32 | 2,400 | 31.998 | 81.24% | 81.15% | 80.14% → 80.59% | 478.1 → 470.5 | 77.36% → 77.76% |
+| 40 | 3,212 | 39.967 | 86.79% | 86.69% | 85.68% → 85.94% | 344.6 → 340.9 | 83.48% → 83.67% |
+| 48 | 4,028 | 47.967 | 90.46% | 90.37% | 89.43% → 89.68% | 254.8 → 250.5 | 87.60% → 87.80% |
+| 56 | 4,844 | 55.976 | 92.96% | 92.88% | 92.17% → 92.34% | 188.7 → 186.1 | 90.63% → 90.77% |
+| 64 | 5,656 | 63.973 | 94.74% | 94.67% | 94.19% → 94.29% | 140.4 → 138.9 | 92.89% → 92.99% |
+| 72 | 6,472 | 71.977 | 96.06% | 96.00% | 95.66% → 95.75% | 104.7 → 103.5 | 94.59% → 94.69% |
+
+The fit used the 2,345 think-mode records from the V4.1 imatrix corpus described below.
+After filtering, 1,005,217 tokens remained. Each pool warmed up on the first 1,000 tokens.
+The calibration replay tested pools from 8 to 380 slots in steps of four. Each step added
+slots to the layer with the most misses saved per byte that fit within the tier.
+
+The separate decode replay used 40,327 generated tokens from 48 prompts without DSpark.
+The SFT validation replay scored 17,866 assistant tokens from 35 conversations after warmup.
+At 16 GiB, refitting under the previous byte ceiling raised decode hits from 56.41% to
+56.47%. Using another 564 MiB within the tier raised the hit rate to 57.97%.
+
+## 1017 i2x
+
+Fitted on 2026-11-07 for `deepseek_4.1_flash_1017_i2x.ckpt` (built as
+`deepseek_4.1_flash_1017_i2xxs_w2q2k_sweep172gb_lgain_ds4_trailer.ckpt`, 172,970,156,032 bytes).
+The previous tables were fitted for the 0910 checkpoint.
+
+### Budget
 
 The checkpoint stores every text weight but the routed banks first, embedding first, and the
 loader maps and pins (mlocks) that prefix whole: 9,809,818,048 bytes (9.14 GiB). The routed banks
@@ -42,7 +84,7 @@ take more than their tier at every size, which is where their slightly higher hi
 | 64 GiB | 58.62 GiB | 94.3% | 94.3% | 54.86 GiB | 93.6% |
 | 72 GiB | 66.56 GiB | 94.8% | 94.9% | 62.86 GiB | 95.2% |
 
-## Method
+### Method
 
 As for GLM-5.3 (`GLM5_3ResidentSlots.md`). The corpus is ds4's imatrix calibration set rendered
 for V4.1 (`gguf-tools/imatrix/dataset/rendered_prompts_deepseek41_flash.txt`). Only the 2,345
@@ -59,7 +101,7 @@ most misses per byte and still fits, so the larger experts get fewer slots where
 A token shares 1.64 of its 6 experts with the previous one on the corpus and 1.92 in decoding,
 against 0.09 by chance.
 
-## Validation
+### Validation
 
 - Leaving one category out, refitting on the others and scoring it changes the hit rate by at most
   0.1 points.

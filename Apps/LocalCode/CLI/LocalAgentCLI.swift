@@ -310,7 +310,8 @@ struct LocalAgentCLI: ParsableCommand {
       }
       // Without the drafter beside the checkpoint, decoding runs without DSpark.
       let generator = DeepSeek4_1TextGenerator(
-        filePath: checkpoint, engramFilePath: engramPath, chunkedPrefillMaxLength: chunkLength,
+        filePath: checkpoint, engramFilePath: engramPath, minor: specification.minor,
+        chunkedPrefillMaxLength: chunkLength,
         weightsStreaming: weightsStreaming.flatMap(
           DeviceCapability.WeightsStreaming.init(rawValue:)),
         drafterFile: specification.draftFile.map {

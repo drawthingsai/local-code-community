@@ -185,13 +185,6 @@ private final class Probe: ServeControllerDelegate {
 
   private func makeTextGenerator() -> any TextGenerator {
     let chunk = DeviceCapability.chunkedPrefillMaxLength
-    if family == "deepseek_4_1" {
-      let tier = DeviceCapability.WeightsStreaming.residentTierForDeepSeek4_1(
-        requested: weightsStreaming, draft: false)
-      print(
-        "Weights streaming: requested \(String(describing: weightsStreaming)), automatic \(DeviceCapability.weightsStreaming), available \(DeviceCapability.availableMemory / 1_073_741_824) GiB, resolved \(tier)"
-      )
-    }
     switch family {
     case "qwen_3_5_4b":
       return Qwen3_5TextGenerator(
@@ -219,13 +212,20 @@ private final class Probe: ServeControllerDelegate {
         filePath: modelPath, chunkedPrefillMaxLength: chunk, weightsStreaming: weightsStreaming)
     case "deepseek_4_1":
       let url = URL(fileURLWithPath: modelPath)
-      let name = url.deletingPathExtension().lastPathComponent
+      let specification = LLMZoo.specificationForModel(url.lastPathComponent)
+      let engram =
+        specification?.engram ?? "\(url.deletingPathExtension().lastPathComponent).engram"
+      let tier = DeviceCapability.WeightsStreaming.residentTierForDeepSeek4_1(
+        requested: weightsStreaming, minor: specification?.minor, draft: false)
+      print(
+        "Weights streaming: requested \(String(describing: weightsStreaming)), automatic \(DeviceCapability.weightsStreaming), available \(DeviceCapability.availableMemory / 1_073_741_824) GiB, resolved \(tier)"
+      )
       return DeepSeek4_1TextGenerator(
         filePath: modelPath,
-        engramFilePath: url.deletingLastPathComponent().appendingPathComponent(
-          "\(name).engram"
-        ).path,
-        chunkedPrefillMaxLength: chunk, weightsStreaming: weightsStreaming, drafterFile: nil)
+        engramFilePath: url.deletingLastPathComponent().appendingPathComponent(engram).path,
+        minor: specification?.minor, chunkedPrefillMaxLength: chunk,
+        weightsStreaming: weightsStreaming,
+        drafterFile: nil)
     case "glm_5_3":
       return GLM5_3TextGenerator(
         filePath: modelPath, chunkedPrefillMaxLength: chunk, weightsStreaming: weightsStreaming)

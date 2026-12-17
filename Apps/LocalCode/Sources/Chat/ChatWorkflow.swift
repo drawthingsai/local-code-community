@@ -333,7 +333,8 @@ final class ChatWorkflow: Workflow {
         textGenerator = DeepSeek4_1TextGenerator(
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
           engramFilePath: LLMZoo.filePathForModelDownloaded(engram),
-          chunkedPrefillMaxLength: chunkedPrefillMaxLength, weightsStreaming: weightsStreaming,
+          minor: specification.minor, chunkedPrefillMaxLength: chunkedPrefillMaxLength,
+          weightsStreaming: weightsStreaming,
           drafterFile: specification.draftFile.map(LLMZoo.filePathForModelDownloaded))
       case .deepseek_4_flash:
         textGenerator = DeepSeek4TextGenerator(
@@ -1185,7 +1186,8 @@ final class ChatWorkflow: Workflow {
       guard let engram = specification.engram else { return nil }
       return DeepSeek4_1TextGenerator(
         filePath: filePath, engramFilePath: LLMZoo.filePathForModelDownloaded(engram),
-        chunkedPrefillMaxLength: chunkedPrefillMaxLength, weightsStreaming: weightsStreaming,
+        minor: specification.minor, chunkedPrefillMaxLength: chunkedPrefillMaxLength,
+        weightsStreaming: weightsStreaming,
         drafterFile: specification.draftFile.map(LLMZoo.filePathForModelDownloaded))
     case .deepseek_4_flash:
       return DeepSeek4TextGenerator(

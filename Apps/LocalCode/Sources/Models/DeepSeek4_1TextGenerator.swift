@@ -12,9 +12,13 @@ import Tokenizer
 import os.lock
 
 extension DeviceCapability.WeightsStreaming {
-  // Calibrated for deepseek_4.1_flash_1017_i2x.ckpt, whose expert sizes differ by layer (9.35 to
-  // 12.34 MiB). See Debug/DeepSeek4_1ResidentSlots.md for the fit and validation.
-  var expertResidentSlotsForDeepSeek4_1: [Int] {
+  // Each release has different per-layer expert sizes and routing frequencies.
+  // See Debug/DeepSeek4_1ResidentSlots.md for the i2x calibrations.
+  func expertResidentSlotsForDeepSeek4_1(minor: LLMVersion.Minor?) -> [Int] {
+    if minor == ._1214 {
+      return expertResidentSlotsForDeepSeek4_1Flash1214
+    }
+    // Older releases and checkpoints without a known minor keep the 1017 allocation.
     switch self {
     case .minimal, ._8GiB, ._16GiB:
       return [
@@ -77,39 +81,105 @@ extension DeviceCapability.WeightsStreaming {
     }
   }
 
+  private var expertResidentSlotsForDeepSeek4_1Flash1214: [Int] {
+    switch self {
+    case .minimal, ._8GiB, ._16GiB:
+      return [
+        12, 16, 20, 16, 16, 20, 16, 20, 20, 20,
+        20, 20, 20, 20, 20, 20, 20, 16, 24, 16,
+        20, 16, 20, 16, 24, 16, 16, 20, 20, 20,
+        16, 20, 20, 24, 24, 24, 20, 16, 20, 16,
+      ]
+    case ._24GiB:
+      return [
+        72, 44, 44, 36, 44, 36, 32, 32, 44, 36,
+        36, 44, 48, 52, 44, 52, 40, 36, 44, 52,
+        32, 28, 32, 32, 40, 28, 28, 36, 32, 36,
+        32, 32, 36, 44, 44, 40, 36, 36, 52, 36,
+      ]
+    case ._32GiB:
+      return [
+        112, 92, 72, 52, 64, 56, 44, 52, 60, 56,
+        60, 64, 72, 72, 68, 84, 56, 56, 64, 76,
+        52, 40, 52, 52, 56, 40, 44, 52, 44, 56,
+        44, 44, 52, 60, 60, 56, 64, 64, 72, 64,
+      ]
+    case ._40GiB:
+      return [
+        156, 124, 92, 72, 92, 76, 64, 72, 76, 76,
+        80, 84, 92, 96, 88, 112, 72, 76, 80, 104,
+        64, 52, 68, 72, 76, 56, 56, 72, 60, 72,
+        64, 64, 72, 80, 80, 76, 84, 84, 92, 84,
+      ]
+    case ._48GiB:
+      return [
+        192, 164, 116, 92, 112, 104, 80, 92, 92, 92,
+        96, 104, 108, 116, 104, 136, 88, 96, 96, 128,
+        84, 72, 84, 96, 96, 72, 72, 96, 76, 92,
+        76, 84, 88, 100, 96, 96, 112, 104, 116, 108,
+      ]
+    case ._56GiB:
+      return [
+        224, 196, 140, 112, 136, 124, 92, 112, 108, 108,
+        112, 120, 132, 144, 124, 164, 100, 120, 116, 152,
+        100, 84, 100, 120, 116, 84, 92, 124, 92, 112,
+        96, 104, 112, 124, 116, 112, 132, 124, 136, 128,
+      ]
+    case ._64GiB:
+      return [
+        248, 232, 164, 132, 156, 144, 112, 132, 124, 124,
+        128, 140, 148, 164, 144, 188, 116, 140, 132, 176,
+        116, 100, 120, 140, 136, 104, 108, 144, 112, 132,
+        116, 124, 128, 144, 140, 136, 156, 148, 160, 148,
+      ]
+    case ._72GiB:
+      return [
+        280, 260, 188, 144, 180, 168, 124, 148, 140, 140,
+        144, 160, 168, 188, 160, 220, 128, 160, 152, 196,
+        136, 116, 136, 168, 156, 120, 128, 172, 132, 156,
+        136, 144, 148, 164, 160, 160, 176, 168, 180, 168,
+      ]
+    case .disabled:
+      return Array(repeating: 384, count: 40)
+    }
+  }
+
   // What the weights hold at this tier, with the DSpark drafter when it loads.
-  func residentSizeForDeepSeek4_1(draft: Bool) -> UInt64 {
-    // The 8 GiB tier shares the 16 GiB allocation.
-    // TODO: Fully resident, this is the 2-bit checkpoint's size even for the 3-bit checkpoint, so
-    // the tier selection and the hot limit undercount it. Use the selected checkpoint's size.
-    let weightsSize =
-      self == .disabled
-      ? 172_970_156_032  // deepseek_4.1_flash_1017_i2x.ckpt, about 161.09 GiB.
-      : UInt64(max(16, rawValue)) * 1_024 * 1_024 * 1_024
-    // The drafter loads whole at every tier.
-    let drafterSize: UInt64 =
-      draft
-      ? 7_370_686_464  // deepseek_4.1_flash_1017_dspark_i3xxs_w2q4k_trailer.ckpt, 6.86 GiB.
-      : 0
+  func residentSizeForDeepSeek4_1(minor: LLMVersion.Minor?, draft: Bool) -> UInt64 {
+    // Minimal and 8 GiB share the 16 GiB allocation.
+    // TODO: The full-residency estimates use each release's 2-bit checkpoint even for 3-bit.
+    let weightsSize: UInt64
+    if self == .disabled {
+      weightsSize = minor == ._1214 ? 173_229_285_376 : 172_970_156_032
+    } else {
+      weightsSize = UInt64(max(16, rawValue)) * 1_024 * 1_024 * 1_024
+    }
+    // Reserve the full 1017 DSpark i4x size for both releases. The 1214 i4x drafter is
+    // smaller (7,122,960,384 bytes), so this leaves about 236 MiB of headroom on 1214.
+    let drafterSize: UInt64 = draft ? 7_370_686_464 : 0
     return weightsSize + drafterSize
   }
 
   // Treat this tier as a ceiling: pick the largest tier at or below it whose resident weights,
   // with the DSpark drafter when it loads, fit in 75% of available memory, falling back to the
   // smallest tier when none fits.
-  func residentTierForDeepSeek4_1(availableMemory: UInt64, draft: Bool) -> Self {
+  func residentTierForDeepSeek4_1(availableMemory: UInt64, minor: LLMVersion.Minor?, draft: Bool)
+    -> Self
+  {
     let budget = availableMemory / 4 * 3
     return residentTiers.last {
-      $0.residentSizeForDeepSeek4_1(draft: draft) <= budget
+      $0.residentSizeForDeepSeek4_1(minor: minor, draft: draft) <= budget
     } ?? ._8GiB
   }
 
   // An explicit .disabled always loads every weight. Otherwise the requested tier, or the automatic
   // one when nil, is a ceiling for what fits in the memory available now.
-  static func residentTierForDeepSeek4_1(requested: Self?, draft: Bool) -> Self {
+  static func residentTierForDeepSeek4_1(requested: Self?, minor: LLMVersion.Minor?, draft: Bool)
+    -> Self
+  {
     guard requested != .disabled else { return .disabled }
     return (requested ?? DeviceCapability.weightsStreaming).residentTierForDeepSeek4_1(
-      availableMemory: DeviceCapability.availableMemory, draft: draft)
+      availableMemory: DeviceCapability.availableMemory, minor: minor, draft: draft)
   }
 }
 
@@ -300,6 +370,7 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
 
   private final class Storage {
     var lock = os_unfair_lock()
+    let minor: LLMVersion.Minor?
     let requestedWeightsStreaming: DeviceCapability.WeightsStreaming?
     // Expert residency and the checkpoint's expert counts are resolved whenever the decoder is
     // built, so each weights load sees the memory available at that moment, and a checkpoint
@@ -344,15 +415,18 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
         routedExperts: configuration.routedExperts, maximum: configuration.expertCount)
       usesDrafter = drafterFile.map { FileManager.default.fileExists(atPath: $0) } ?? false
       weightsStreaming = DeviceCapability.WeightsStreaming.residentTierForDeepSeek4_1(
-        requested: requestedWeightsStreaming, draft: usesDrafter)
+        requested: requestedWeightsStreaming, minor: minor, draft: usesDrafter)
       if usesDrafter, weightsStreaming != .disabled, weightsStreaming.rawValue <= 16 {
         usesDrafter = false
         weightsStreaming = DeviceCapability.WeightsStreaming.residentTierForDeepSeek4_1(
-          requested: requestedWeightsStreaming, draft: false)
+          requested: requestedWeightsStreaming, minor: minor, draft: false)
       }
       // A pruned layer holding no more experts than the tier's slots stays fully resident.
-      configuration.expertResidentSlots = weightsStreaming.expertResidentSlotsForDeepSeek4_1
-        .enumerated().map { min($0.element, configuration.expertCount(layer: $0.offset)) }
+      let slots = weightsStreaming.expertResidentSlotsForDeepSeek4_1(minor: minor)
+      precondition(slots.count == configuration.layers)
+      configuration.expertResidentSlots = slots.enumerated().map {
+        min($0.element, configuration.expertCount(layer: $0.offset))
+      }
       let config = configuration
       let decoder = ModelBuilder<
         (
@@ -411,11 +485,12 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
     }
 
     init(
-      configuration: DeepSeek4_1ModelConfiguration, filePath: String,
+      configuration: DeepSeek4_1ModelConfiguration, filePath: String, minor: LLMVersion.Minor?,
       weightsStreaming: DeviceCapability.WeightsStreaming?, drafterFile: String?
     ) {
       self.configuration = configuration
       self.filePath = filePath
+      self.minor = minor
       self.drafterFile = drafterFile
       requestedWeightsStreaming = weightsStreaming
       self.weightsStreaming = weightsStreaming ?? DeviceCapability.weightsStreaming
@@ -440,6 +515,7 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
 
   public let filePath: String
   public let engramFilePath: String
+  public let minor: LLMVersion.Minor?
   public let chunkedPrefillMaxLength: Int
   public let compilePrefillHeadroom: Int
   /// The requested tier, or nil for automatic. An explicit `.disabled` disables streaming; otherwise
@@ -482,7 +558,8 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
   private let storage: Storage
 
   public init(
-    filePath: String, engramFilePath: String, chunkedPrefillMaxLength: Int = 4096,
+    filePath: String, engramFilePath: String, minor: LLMVersion.Minor? = nil,
+    chunkedPrefillMaxLength: Int = 4096,
     compilePrefillHeadroom: Int = 64 * 1_024,
     weightsStreaming: DeviceCapability.WeightsStreaming? = nil,
     boundedReplay: Bool = true, drafterFile: String? = nil, dsparkRows: Int? = nil
@@ -494,13 +571,11 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
     precondition(compilePrefillHeadroom.isMultiple(of: Self.cachePageSize))
     precondition(compilePrefillHeadroom <= Self.maximumContextLength)
     let configuration = DeepSeek4_1ModelConfiguration.deepSeekV4_1Flash
-    precondition(
-      configuration.layers
-        == DeviceCapability.weightsStreaming.expertResidentSlotsForDeepSeek4_1.count)
     precondition(configuration.expertCount == 384)
     self.configuration = configuration
     self.filePath = filePath
     self.engramFilePath = engramFilePath
+    self.minor = minor
     self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
     self.compilePrefillHeadroom = compilePrefillHeadroom
     self.weightsStreaming = weightsStreaming
@@ -508,7 +583,8 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
     self.drafterFile = drafterFile
     self.dsparkRows = dsparkRows
     self.storage = Storage(
-      configuration: configuration, filePath: filePath, weightsStreaming: weightsStreaming,
+      configuration: configuration, filePath: filePath, minor: minor,
+      weightsStreaming: weightsStreaming,
       drafterFile: drafterFile)
   }
 }
@@ -530,7 +606,7 @@ extension DeepSeek4_1TextGenerator {
     let draft =
       (drafterFile.map { FileManager.default.fileExists(atPath: $0) } ?? false)
       && (tier == .disabled || tier.rawValue > 16)
-    return tier.residentSizeForDeepSeek4_1(draft: draft)
+    return tier.residentSizeForDeepSeek4_1(minor: minor, draft: draft)
   }
 
   /// The tier the loaded weights use, or nil before they load.
