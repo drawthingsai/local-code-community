@@ -224,6 +224,7 @@
 
 "save_to_dot" = "Lưu vào...";
 
+"open" = "Mở";
 "copy" = "Sao chép";
 
 "copied_to_clipboard" = "Đã sao chép vào bảng nhớ tạm";
@@ -2940,6 +2941,7 @@
 "tool_view_now" = "Đang xem";
 "tool_view_past" = "Đã xem";
 "could_not_run_tool" = "Không thể chạy %@";
+"could_not_open_item" = "Không thể mở “%@”.";
 "could_not_open_browser" = "Không thể mở trình duyệt.";
 "keychain_operation_failed" = "Thao tác với Chuỗi khóa thất bại (%d).";
 "remote_credential_unreadable" = "Không thể đọc thông tin xác thực từ xa đã lưu.";

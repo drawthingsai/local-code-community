@@ -224,6 +224,7 @@
 
 "save_to_dot" = "Save to...";
 
+"open" = "Open";
 "copy" = "Copy";
 
 "copied_to_clipboard" = "Copied to clipboard";
@@ -2940,6 +2941,7 @@
 "tool_view_now" = "Viewing";
 "tool_view_past" = "Viewed";
 "could_not_run_tool" = "Could not run %@";
+"could_not_open_item" = "Could not open “%@”.";
 "could_not_open_browser" = "Could not open the browser.";
 "keychain_operation_failed" = "Keychain operation failed (%d).";
 "remote_credential_unreadable" = "The saved remote credential could not be read.";

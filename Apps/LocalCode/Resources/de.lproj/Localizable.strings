@@ -218,6 +218,7 @@
 
 "save_to_dot" = "Speichern in…";
 
+"open" = "Öffnen";
 "copy" = "Kopieren";
 
 "copied_to_clipboard" = "In die Zwischenablage kopiert";
@@ -2668,6 +2669,7 @@
 "tool_view_now" = "Ansehen";
 "tool_view_past" = "Angesehen";
 "could_not_run_tool" = "%@ konnte nicht ausgeführt werden";
+"could_not_open_item" = "„%@“ konnte nicht geöffnet werden.";
 "could_not_open_browser" = "Der Browser konnte nicht geöffnet werden.";
 "keychain_operation_failed" = "Schlüsselbundvorgang fehlgeschlagen (%d).";
 "remote_credential_unreadable" = "Die gespeicherten Remote-Anmeldedaten konnten nicht gelesen werden.";

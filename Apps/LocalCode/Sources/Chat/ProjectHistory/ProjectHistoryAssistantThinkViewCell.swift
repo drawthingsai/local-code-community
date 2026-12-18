@@ -284,6 +284,12 @@ final class ProjectHistoryAssistantThinkViewCell: UICollectionViewCell {
     }
   }
 
+  func setLinkDelegate(_ delegate: UITextViewDelegate) {
+    markdownTextView.forwardingDelegate = delegate
+    thinkingTextView.forwardingDelegate = delegate
+    outputTextView.forwardingDelegate = delegate
+  }
+
   private func updateShimmering() {
     shimmerView.isShimmering = window != nil && !reducesAnimation
   }

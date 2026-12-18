@@ -92,6 +92,10 @@ protocol ChatViewControllableDelegate: AnyObject {
   /// video, or a file a reply changed.
   func chatViewController(
     _ viewController: UIViewController, didExpandMedia url: URL, from view: UIView)
+  func chatViewController(
+    _ viewController: UIViewController, shouldInteractWith url: URL, in textView: UITextView,
+    range: NSRange, interaction: UITextItemInteraction
+  ) -> Bool
   /// The project folder was asked for, to see it in Finder or the Files app.
   func chatViewControllerDidRequestProjectFolder(_ viewController: UIViewController)
   func chatViewController(
@@ -383,6 +387,7 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
             withReuseIdentifier: ProjectHistoryAssistantThinkViewCell.reusableIdentifier,
             for: indexPath) as! ProjectHistoryAssistantThinkViewCell
         cell.localPathResolver = localPathResolver
+        cell.setLinkDelegate(self)
         cell.isReduceReasoningAnimationEnabled = isReduceReasoningAnimationEnabled
         cell.viewModel = ProjectHistoryAssistantThinkViewCell.ViewModel(
           temporary: text, thinking: thinking, output: output, mode: mode)
@@ -1457,6 +1462,17 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
       section.contentInsetsReference = .layoutMargins
       return section
     }
+  }
+}
+
+extension ChatViewControllerForiPad: UITextViewDelegate {
+  func textView(
+    _ textView: UITextView, shouldInteractWith url: URL, in characterRange: NSRange,
+    interaction: UITextItemInteraction
+  ) -> Bool {
+    delegate?.chatViewController(
+      self, shouldInteractWith: url, in: textView, range: characterRange, interaction: interaction)
+      ?? true
   }
 }
 

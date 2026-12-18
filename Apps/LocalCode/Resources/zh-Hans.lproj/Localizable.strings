@@ -223,6 +223,7 @@
 
 "save_to_dot" = "保存至...";
 
+"open" = "打开";
 "copy" = "复制";
 
 "copied_to_clipboard" = "已复制到剪贴板";
@@ -2644,6 +2645,7 @@
 "tool_view_now" = "查看";
 "tool_view_past" = "已查看";
 "could_not_run_tool" = "无法运行 %@";
+"could_not_open_item" = "无法打开“%@”。";
 "could_not_open_browser" = "无法打开浏览器。";
 "keychain_operation_failed" = "钥匙串操作失败（%d）。";
 "remote_credential_unreadable" = "无法读取已保存的远程凭据。";

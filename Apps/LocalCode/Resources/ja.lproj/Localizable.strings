@@ -218,6 +218,7 @@
 
 "save_to_dot" = "保存先...";
 
+"open" = "開く";
 "copy" = "コピー";
 
 "copied_to_clipboard" = "クリップボードにコピーしました";
@@ -2666,6 +2667,7 @@
 "tool_view_now" = "表示中";
 "tool_view_past" = "表示済み";
 "could_not_run_tool" = "%@ を実行できませんでした";
+"could_not_open_item" = "「%@」を開けませんでした。";
 "could_not_open_browser" = "ブラウザを開けませんでした。";
 "keychain_operation_failed" = "キーチェーン操作に失敗しました（%d）。";
 "remote_credential_unreadable" = "保存されたリモート認証情報を読み取れませんでした。";

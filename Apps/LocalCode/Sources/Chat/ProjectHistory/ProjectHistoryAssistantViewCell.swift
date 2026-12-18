@@ -7,7 +7,7 @@ import Style
 import UIKit
 import UniformTypeIdentifiers
 
-protocol ProjectHistoryAssistantViewCellDelegate: AnyObject {
+protocol ProjectHistoryAssistantViewCellDelegate: UITextViewDelegate {
   func projectHistoryAssistantViewCellDidSelectCopy(_ cell: ProjectHistoryAssistantViewCell)
   func projectHistoryAssistantViewCellDidSelectContinue(_ cell: ProjectHistoryAssistantViewCell)
   /// An image or video, which `view` shows, was expanded, to see it full screen.
@@ -42,7 +42,9 @@ final class ProjectHistoryAssistantViewCell: UICollectionViewCell {
       symbol.draw(at: CGPoint(x: (16 - symbol.size.width) / 2, y: (16 - symbol.size.height) / 2))
     }.withRenderingMode(.alwaysTemplate)
 
-  weak var delegate: ProjectHistoryAssistantViewCellDelegate?
+  weak var delegate: ProjectHistoryAssistantViewCellDelegate? {
+    didSet { markdownTextView.forwardingDelegate = delegate }
+  }
 
   var text: String = "" {
     didSet {

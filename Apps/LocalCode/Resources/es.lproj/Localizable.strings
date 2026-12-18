@@ -223,6 +223,7 @@
 
 "save_to_dot" = "Guardar en...";
 
+"open" = "Abrir";
 "copy" = "Copiar";
 
 "copied_to_clipboard" = "Copiado al portapapeles";
@@ -2628,6 +2629,7 @@
 "tool_view_now" = "Viendo";
 "tool_view_past" = "Visto";
 "could_not_run_tool" = "No se pudo ejecutar %@";
+"could_not_open_item" = "No se pudo abrir «%@».";
 "could_not_open_browser" = "No se pudo abrir el navegador.";
 "keychain_operation_failed" = "Falló la operación del llavero (%d).";
 "remote_credential_unreadable" = "No se pudo leer la credencial remota guardada.";

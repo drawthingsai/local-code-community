@@ -119,6 +119,38 @@ struct LocalPathResolver: Equatable, Sendable {
     resolve(relativePath, from: projectURL, namespace: .project)
   }
 
+  /// A file URL names an absolute path verbatim, without the aliases or trimming of typed text.
+  func resolve(fileURL url: URL) -> Resolution? {
+    guard url.isFileURL, let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      components.scheme != nil, components.user == nil, components.password == nil,
+      components.port == nil, ["", "localhost"].contains(components.host?.lowercased() ?? ""),
+      components.percentEncodedPath.hasPrefix("/"),
+      !components.percentEncodedPath.lowercased().contains("%2f"),
+      let path = components.percentEncodedPath.removingPercentEncoding, !path.contains("\0"),
+      let resolved = Self.canonicalURL(URL(fileURLWithPath: path))
+    else { return nil }
+    return resolution(forAbsoluteURL: resolved)
+  }
+
+  /// Resolves a tapped file link to a readable file or folder.
+  ///
+  /// A path may have disappeared or become a symlink since Markdown was rendered.
+  /// Automatically detected links can also bypass the Markdown resolver.
+  func resolveFileLink(_ url: URL) -> (url: URL, isDirectory: Bool)? {
+    guard let resolution = resolve(fileURL: url),
+      let values = try? resolution.url.resourceValues(forKeys: [
+        .isDirectoryKey, .isRegularFileKey, .isPackageKey, .isReadableKey,
+      ]), values.isReadable == true, values.isDirectory == true || values.isRegularFile == true
+    else { return nil }
+    // Document packages open as a single item. Files can't browse the app's private folders.
+    let isFolder = values.isDirectory == true && values.isPackage != true
+    if isFolder && (resolution.namespace == .temporary || resolution.namespace == .appBundle) {
+      return nil
+    }
+    if resolution.url == appBundleURL { return nil }
+    return (resolution.url, isFolder)
+  }
+
   var fingerprint: AnyHashable {
     "\(projectURL.path)\0\(workspaceURL.path)\0\(temporaryURL.path)\0\(appBundleURL.path)\0"
       + permittedDirectoryURLs.map(\.path).sorted().joined(separator: "\0")

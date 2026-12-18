@@ -223,6 +223,7 @@
 
 "save_to_dot" = "保存到...";
 
+"open" = "開啟";
 "copy" = "複製";
 
 "copied_to_clipboard" = "已複製至剪貼簿";
@@ -2643,6 +2644,7 @@
 "tool_view_now" = "檢視";
 "tool_view_past" = "已檢視";
 "could_not_run_tool" = "無法執行 %@";
+"could_not_open_item" = "無法開啟「%@」。";
 "could_not_open_browser" = "無法開啟瀏覽器。";
 "keychain_operation_failed" = "鑰匙圈操作失敗（%d）。";
 "remote_credential_unreadable" = "無法讀取已儲存的遠端憑證。";

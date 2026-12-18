@@ -218,6 +218,7 @@
 
 "save_to_dot" = "저장 위치...";
 
+"open" = "열기";
 "copy" = "복사";
 
 "copied_to_clipboard" = "클립보드에 복사됨";
@@ -2669,6 +2670,7 @@
 "tool_view_now" = "보는 중";
 "tool_view_past" = "봄";
 "could_not_run_tool" = "%@을(를) 실행할 수 없습니다";
+"could_not_open_item" = "‘%@’을(를) 열 수 없습니다.";
 "could_not_open_browser" = "브라우저를 열 수 없습니다.";
 "keychain_operation_failed" = "키체인 작업에 실패했습니다(%d).";
 "remote_credential_unreadable" = "저장된 원격 자격 증명을 읽을 수 없습니다.";

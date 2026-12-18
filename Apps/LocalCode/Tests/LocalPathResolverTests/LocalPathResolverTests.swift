@@ -145,6 +145,77 @@ struct LocalPathResolverTests {
     #expect(fixture.localPathResolver.resolve(file.absoluteString)?.url == file)
   }
 
+  @Test func fileLinksRequireAnExistingLocalFileOrDirectory() throws {
+    let fixture = try Fixture()
+    let resolver = fixture.localPathResolver
+    let folder = try #require(resolver.resolveFileLink(fixture.projectURL))
+    #expect(folder.isDirectory)
+    let url = fixture.projectURL.appendingPathComponent("a %20 file.txt")
+    #expect(resolver.resolveFileLink(url) == nil)
+    try Data("test".utf8).write(to: url)
+    let file = try #require(resolver.resolveFileLink(url))
+    #expect(!file.isDirectory)
+    #expect(file.url == url)
+    let webURL = try #require(URL(string: "https://example.org" + url.path(percentEncoded: true)))
+    #expect(resolver.resolveFileLink(webURL) == nil)
+  }
+
+  @Test func fileLinksRecheckTheDestinationAfterRendering() throws {
+    let fixture = try Fixture()
+    let resolver = fixture.localPathResolver
+    let file = fixture.projectURL.appendingPathComponent("report.txt")
+    let outside = fixture.rootURL.appendingPathComponent("outside.txt")
+    try Data().write(to: file)
+    try Data().write(to: outside)
+    let link = try #require(resolver.resolve("report.txt")?.url)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
+    #expect(resolver.resolveFileLink(link) == nil)
+  }
+
+  @Test func fileLinksPreserveTrailingSpacesAndRejectNonlocalURLs() throws {
+    let fixture = try Fixture()
+    let resolver = fixture.localPathResolver
+    let file = fixture.projectURL.appendingPathComponent("notes ")
+    try Data().write(to: file)
+    try Data().write(to: fixture.projectURL.appendingPathComponent("notes"))
+    let path = file.path(percentEncoded: true)
+    for host in ["", "localhost", "LOCALHOST"] {
+      let url = try #require(URL(string: "file://\(host)\(path)"))
+      let link = try #require(resolver.resolve(fileURL: url))
+      #expect(link.url == file)
+      #expect(resolver.resolveFileLink(link.url)?.url == file)
+    }
+    for string in [
+      "file:notes", "file://other-host\(path)", "file://user@localhost\(path)",
+      "file:///app_bundle/notes", "file://\(path)%00",
+    ] {
+      let url = try #require(URL(string: string))
+      #expect(resolver.resolve(fileURL: url) == nil)
+      #expect(resolver.resolveFileLink(url) == nil)
+    }
+  }
+
+  @Test func fileLinksOpenPackagesAsDocuments() throws {
+    let fixture = try Fixture()
+    let package = fixture.projectURL.appendingPathComponent("Example.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+    let item = try #require(fixture.localPathResolver.resolveFileLink(package))
+    #expect(!item.isDirectory)
+  }
+
+  @Test func fileLinksAllowPrivateFilesButCannotRevealTheirFolders() throws {
+    let fixture = try Fixture()
+    for root in [fixture.temporaryURL, fixture.appBundleURL] {
+      let folder = root.appendingPathComponent("private", isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let file = folder.appendingPathComponent("notes.txt")
+      try Data().write(to: file)
+      #expect(fixture.localPathResolver.resolveFileLink(folder) == nil)
+      #expect(fixture.localPathResolver.resolveFileLink(file)?.url == file)
+    }
+  }
+
   private final class Fixture {
     let rootURL: URL
     let workspaceURL: URL

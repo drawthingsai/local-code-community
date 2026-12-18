@@ -123,7 +123,7 @@ struct ProjectDirectoryLinkResolver: MarkdownLinkResolver {
   func url(for destination: String) -> URL? {
     if let url = URL(string: destination), url.scheme != nil {
       guard url.isFileURL else { return ExternalURLPolicy.allows(url) ? url : nil }
-      return localPathResolver?.resolve(url.path.removingPercentEncoding ?? url.path)?.url
+      return localPathResolver?.resolve(fileURL: url)?.url
     }
     let path = destination.removingPercentEncoding ?? destination
     return localPathResolver?.resolve(path)?.url

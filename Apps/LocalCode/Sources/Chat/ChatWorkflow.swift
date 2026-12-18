@@ -10,6 +10,7 @@ import Localization
 import ModelZoo
 import NNC
 import ProjectHistoryManager
+import QuickLook
 import RemoteAPI
 import SQLiteDflat
 import Style
@@ -2922,6 +2923,100 @@ extension ChatWorkflow: ChatViewControllableDelegate {
   ) {
     viewController.present(FilePreviewController(url: url, sourceView: view), animated: true)
   }
+
+  func chatViewController(
+    _ viewController: UIViewController, shouldInteractWith url: URL, in textView: UITextView,
+    range: NSRange, interaction: UITextItemInteraction
+  ) -> Bool {
+    #if targetEnvironment(macCatalyst)
+      // Catalyst opens files in their default app.
+      return true
+    #else
+      guard url.isFileURL else { return true }
+      guard interaction == .invokeDefaultAction || interaction == .presentActions else {
+        return false
+      }
+      var linkRect = textView.bounds
+      if let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+        let end = textView.position(from: start, offset: range.length),
+        let link = textView.textRange(from: start, to: end)
+      {
+        let rect = textView.firstRect(for: link)
+        if !rect.isNull && !rect.isInfinite { linkRect = rect }
+      }
+      // Convert the link rect to chat coordinates while the text view is still attached.
+      // This keeps both popovers anchored if the streaming cell is replaced while the menu
+      // is open. This can look awkward on iPad if the link moves, since the popover arrow
+      // still points at the old location, possibly at unrelated text.
+      let sourceRect = textView.convert(linkRect, to: viewController.view)
+      if interaction == .invokeDefaultAction {
+        performFileLinkAction(.open, url: url, sourceRect: sourceRect)
+      } else {
+        // UIKit's Open menu item bypasses this delegate and hands the file URL to iOS.
+        let menu = UIAlertController(
+          title: url.lastPathComponent, message: nil, preferredStyle: .actionSheet)
+        for (action, title) in [
+          (FileLinkAction.open, LocalizedString.forKey("open")),
+          (.copy, LocalizedString.forKey("copy")),
+          (.share, LocalizedString.forKey("share_dot")),
+        ] {
+          menu.addAction(
+            UIAlertAction(title: title, style: .default) { [weak self] _ in
+              self?.performFileLinkAction(action, url: url, sourceRect: sourceRect)
+            })
+        }
+        menu.addAction(UIAlertAction(title: LocalizedString.forKey("cancel"), style: .cancel))
+        menu.popoverPresentationController?.sourceView = viewController.view
+        menu.popoverPresentationController?.sourceRect = sourceRect
+        viewController.present(menu, animated: true)
+      }
+      return false
+    #endif
+  }
+
+  #if !targetEnvironment(macCatalyst)
+    private enum FileLinkAction {
+      case open, copy, share
+    }
+
+    private func performFileLinkAction(_ action: FileLinkAction, url: URL, sourceRect: CGRect) {
+      func showOpenError(on presenter: UIViewController) {
+        let alert = UIAlertController(
+          title: LocalizedString.forKey("error"),
+          message: LocalizedString.format(key: "could_not_open_item", url.lastPathComponent),
+          preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: LocalizedString.forKey("ok"), style: .default))
+        presenter.present(alert, animated: true)
+      }
+
+      guard let file = viewController.localPathResolver?.resolveFileLink(url) else {
+        showOpenError(on: viewController)
+        return
+      }
+      if action == .copy {
+        UIPasteboard.general.url = file.url
+      } else if action == .open && file.isDirectory {
+        UIApplication.shared.open(ExternalURLPolicy.revealURL(forFolder: file.url)) {
+          [weak viewController] opened in
+          if !opened, let viewController { showOpenError(on: viewController) }
+        }
+      } else if action == .open && QLPreviewController.canPreview(file.url as NSURL) {
+        viewController.present(FilePreviewController(url: file.url), animated: true)
+      } else {
+        let activity = UIActivityViewController(
+          activityItems: [file.url], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+          popover.sourceView = viewController.view
+          let bounds = viewController.view.bounds
+          popover.sourceRect =
+            bounds.intersects(sourceRect)
+            ? bounds.intersection(sourceRect)
+            : CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+        }
+        viewController.present(activity, animated: true)
+      }
+    }
+  #endif
 
   func chatViewControllerDidRequestProjectFolder(_ viewController: UIViewController) {
     guard let projectURL else { return }

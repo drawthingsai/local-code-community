@@ -218,6 +218,7 @@
 
 "save_to_dot" = "Enregistrer dans…";
 
+"open" = "Ouvrir";
 "copy" = "Copier";
 
 "copied_to_clipboard" = "Copié dans le presse-papiers";
@@ -2668,6 +2669,7 @@
 "tool_view_now" = "Affichage";
 "tool_view_past" = "Affiché";
 "could_not_run_tool" = "Impossible d’exécuter %@";
+"could_not_open_item" = "Impossible d’ouvrir « %@ ».";
 "could_not_open_browser" = "Impossible d’ouvrir le navigateur.";
 "keychain_operation_failed" = "Échec de l’opération du trousseau (%d).";
 "remote_credential_unreadable" = "Impossible de lire l’identifiant distant enregistré.";

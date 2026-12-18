@@ -213,6 +213,7 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
             withReuseIdentifier: ProjectHistoryAssistantThinkViewCell.reusableIdentifier,
             for: indexPath) as! ProjectHistoryAssistantThinkViewCell
         cell.localPathResolver = localPathResolver
+        cell.setLinkDelegate(self)
         cell.isReduceReasoningAnimationEnabled = isReduceReasoningAnimationEnabled
         cell.viewModel = ProjectHistoryAssistantThinkViewCell.ViewModel(
           temporary: text, thinking: thinking, output: output, mode: mode)
@@ -1016,6 +1017,17 @@ final class ChatViewControllerForiPhone: UIViewController, ChatViewControllable 
       section.contentInsetsReference = .layoutMargins
       return section
     }
+  }
+}
+
+extension ChatViewControllerForiPhone: UITextViewDelegate {
+  func textView(
+    _ textView: UITextView, shouldInteractWith url: URL, in characterRange: NSRange,
+    interaction: UITextItemInteraction
+  ) -> Bool {
+    delegate?.chatViewController(
+      self, shouldInteractWith: url, in: textView, range: characterRange, interaction: interaction)
+      ?? true
   }
 }
 

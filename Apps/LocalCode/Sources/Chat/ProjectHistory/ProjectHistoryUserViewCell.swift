@@ -6,7 +6,7 @@ import SnapKit
 import Style
 import UIKit
 
-protocol ProjectHistoryUserViewCellDelegate: AnyObject {
+protocol ProjectHistoryUserViewCellDelegate: UITextViewDelegate {
   func projectHistoryUserViewCellDidSelectCopy(_ cell: ProjectHistoryUserViewCell)
   /// An image or video, which `view` shows, was expanded, to see it full screen.
   func projectHistoryUserViewCell(
@@ -16,7 +16,9 @@ protocol ProjectHistoryUserViewCellDelegate: AnyObject {
 final class ProjectHistoryUserViewCell: UICollectionViewCell {
   static let reusableIdentifier = "ProjectHistoryUserViewCell"
 
-  weak var delegate: ProjectHistoryUserViewCellDelegate?
+  weak var delegate: ProjectHistoryUserViewCellDelegate? {
+    didSet { markdownTextView.forwardingDelegate = delegate }
+  }
 
   var text: String = "" {
     didSet {
