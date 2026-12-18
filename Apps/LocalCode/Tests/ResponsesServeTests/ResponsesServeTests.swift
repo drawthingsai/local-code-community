@@ -372,20 +372,38 @@ final class ResponsesRequestTests: XCTestCase {
     XCTAssertEqual(request.tools.map(\.name), ["f"])
   }
 
-  func testToolSchemaLineIsStableAcrossKeyOrder() throws {
-    let first = try request([
-      "input": "x",
-      "tools": [
-        [
-          "type": "function", "name": "f", "description": "D",
-          "parameters": ["type": "object", "properties": ["a": ["type": "string"]]],
-        ]
-      ],
-    ])
+  func testToolSchemaLinesAreStableAcrossKeyOrder() throws {
+    let first = try ResponsesRequest(
+      body: Data(
+        #"""
+        {"input":"x","tools":[{"type":"function","name":"f","description":"D",
+          "parameters":{"type":"object","properties":{"b":{"type":"number"},"a":{"type":"string"}}}}]}
+        """#.utf8))
+    let reordered = try ResponsesRequest(
+      body: Data(
+        #"""
+        {"input":"x","tools":[{"type":"function","description":"D","name":"f",
+          "parameters":{"properties":{"a":{"type":"string"},"b":{"type":"number"}},"type":"object"}}]}
+        """#.utf8))
+    let function =
+      #"{"name": "f", "description": "D", "parameters": {"properties": {"a": {"type": "string"}, "b": {"type": "number"}}, "type": "object"}}"#
+    for request in [first, reordered] {
+      let tool = try XCTUnwrap(request.tools.first)
+      XCTAssertEqual(tool.functionSchemaLine, function)
+      XCTAssertEqual(tool.schemaLine, #"{"type": "function", "function": \#(function)}"#)
+    }
+  }
+
+  func testToolSchemaEscapingAndOptionalFields() {
+    let tool = ResponsesRequest.Tool(
+      name: "café", description: "a,b:c\n\"x\"/y",
+      parameters: ["enum": ["z", "a", true, 2.5, NSNull()] as [Any]])
     XCTAssertEqual(
-      first.tools[0].schemaLine,
-      #"{"function":{"description":"D","name":"f","parameters":{"properties":{"a":{"type":"string"}},"type":"object"}},"type":"function"}"#
+      tool.functionSchemaLine,
+      #"{"name": "café", "description": "a,b:c\n\"x\"/y", "parameters": {"enum": ["z", "a", true, 2.5, null]}}"#
     )
+    let minimal = ResponsesRequest.Tool(name: "ping", description: nil, parameters: nil)
+    XCTAssertEqual(minimal.schemaLine, #"{"type": "function", "function": {"name": "ping"}}"#)
   }
 
   func testArgumentsFollowTheToolSchema() throws {

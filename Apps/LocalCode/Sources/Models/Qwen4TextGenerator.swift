@@ -509,10 +509,10 @@ public struct Qwen4TextGenerator: TextGenerator {
         ).toGPU(0)),
       graph.variable(ngramTable),
     ]
-    // Absent token, image or pool inputs are zero-sized.
+    // NNC stops reading dimensions at the first zero, so an empty input starts with zero.
     let emptyTokens = graph.variable(.GPU(0), format: .NHWC, shape: [0], of: Int32.self)
     let emptyInjected = graph.variable(.GPU(0), format: .NHWC, shape: [0], of: Float16.self)
-    let emptyPoolRotary = graph.variable(.GPU(0), .NHWC(1, 0, 1, indexerDim), of: Float16.self)
+    let emptyPoolRotary = graph.variable(.GPU(0), format: .NHWC, shape: [0], of: Float16.self)
     // Tensor.toGPU waits for the GPU, so a step's copies to it run on the stream instead, from CPU
     // tensors kept here until the step has run.
     var tensorsToGPU = [AnyTensor]()
@@ -551,13 +551,15 @@ public struct Qwen4TextGenerator: TextGenerator {
     // rebuilt from scratch. Only the inputs' shapes matter here.
     func compile(cached: Int, count: Int, isEager: Bool) {
       let ids = graph.variable(.GPU(0), format: .NHWC, shape: [count], of: Int32.self)
+      let newPools = (cached + count) / pool - cached / pool
       model.compile(
         (cached: cached, count: count),
         inputs: [
           ids, emptyInjected, emptyTokens,
           graph.variable(.GPU(0), .NHWC(1, count, 1, headDim), of: Float16.self),
           graph.variable(
-            .GPU(0), .NHWC(1, (cached + count) / pool - cached / pool, 1, indexerDim),
+            .GPU(0), format: .NHWC,
+            shape: newPools > 0 ? [1, newPools, 1, indexerDim] : [0],
             of: Float16.self),
           unitHeadWeights(count),
           graph.variable(

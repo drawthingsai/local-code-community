@@ -1,6 +1,6 @@
 # Local Code Computer
 
-- Status: Proposed; product decisions agreed 2026-10-17, 2026-10-18, and 2026-10-27. Computer's side is implemented in `Apps/LocalCodeComputer` and tested against a fake client that connects the way Local Code will (2026-10-27): the job server, the reviewer, the menu, and the approval panel. Local Code's side is not built yet. Computer's side still lacks:
+- Status: Proposed; product decisions agreed 2026-10-17, 2026-10-18, and 2026-10-27. Computer's side is implemented in `Apps/LocalCodeComputer` and tested against a fake client that connects the way Local Code will (2026-10-27): the job server, the reviewer, the menu, and the approval panel. Local Code's side is not built yet (checked 2026-12-18); see [Where Local Code's side stands](#where-local-codes-side-stands). Computer's side still lacks:
     - Sparkle updates, Developer ID signing, and notarization.
     - The App Group entitlement, in both apps. Until then, Computer uses the group container's path directly, which works only because Computer is not sandboxed.
     - A way to get the reviewer checkpoint (see [Open questions](#open-questions)).
@@ -297,6 +297,32 @@ Local Code updates through the Mac App Store, or through Sparkle for the direct 
 - **Schema:** on the Mac, `bash` always has `escalation` (a list of `"gpu"`, `"network"`, and `"unsandboxed"`) and `justification`, so the schema never changes on a switch. The in-process backend reports them as unsupported.
 - **Filesystem:** Bash and the file tools must see the same files ([TerminalBench compatibility](../TerminalBenchCompatibilityHandoff.md), "One task filesystem for every tool"). On the same Mac they do, because Computer opens the project path directly. Folders granted through `permit` become extra writable roots for that project, after the user confirms each one in Computer when it is outside Local Code's container.
 - **Privacy prompts:** macOS attributes Computer's child processes to Computer, so Desktop, Documents, and Downloads prompts name Local Code Computer.
+
+### Where Local Code's side stands
+
+As of 2026-12-18, nothing in `Apps/LocalCode` talks to Computer. What a client needs is checked in:
+
+- **Protocol:** `Libraries/GRPC/Models/Sources/commandExecution` has the proto and its generated client.
+- **Connection:** `Libraries/GRPC/CommandExecution` is shared by both ends. `CommandExecutionConnection` holds the App Group identifier, the socket name, and the metadata key. `SessionPreambleHandler` goes first in the client's pipeline: it checks the server with `PeerIdentity` and reads the secret into a `SessionSecret`.
+- **Reference client:** `Apps/LocalCodeComputer/FakeClient` connects the way Local Code will. It uses async/await, which Local Code's app code does not.
+
+Local Code still needs:
+
+- the backend seam. `Sources/Agent/BashTools.swift` starts every job in process, and `CommandExecutionBackend` exists only in [Containerized Command Execution](../ContainerizedCommandExecution.md);
+- `escalation` and `justification` in the `bash` schema, and the Mac part of the prompt;
+- the App Group entitlement in `SupportingFiles/Mac/AppStore.entitlements` and `Direct.entitlements`;
+- a setting that turns Computer on, and the link that opens or downloads it.
+
+The RPCs, the connection, and its safety were agreed on 2026-10-27 ([Connection and launch](#connection-and-launch)). The rest of this section has not been discussed in the same detail: that was left until Computer's side worked against the fake client. Still to decide:
+
+- **The setting:** where the user turns Computer on, and whether it applies to the Mac, a project, or a thread.
+- **Computer's state:** where Local Code says that Computer is not running, needs an update, or needs Local Code to relaunch.
+- **Order:** experiments 1 to 4 under [Platform facts](#platform-facts) need signed builds of both apps with the App Group entitlement, and the socket depends on their results.
+
+Two unmerged branches change Computer or the protocol:
+
+- `claude/local-code-commit-tags-e0a28c` (PR 353, 2026-10-30) adds `commitTrailer` to `RunRequest` as field 9, and a `git` wrapper to Computer's jobs.
+- `codex/scheduled-tasks` (PR 388, 2026-11-23) adds the App Group entitlement to Local Code's two Mac entitlements files, with the identifier `CommandExecutionConnection` already has, and a scheduled wake trigger to Computer.
 
 ## Platform facts
 

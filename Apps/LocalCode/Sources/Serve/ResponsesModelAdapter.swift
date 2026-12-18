@@ -299,8 +299,7 @@ final class Qwen3_5ResponsesModelAdapter: ResponsesModelAdapter {
           - Required parameters MUST be specified
           - You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after
           - If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls
-          </IMPORTANT>
-          \(instructions.isEmpty ? "" : "\n")
+          </IMPORTANT>\(instructions.isEmpty ? "" : "\n\n")
           """, true
         ))
     }
@@ -629,30 +628,46 @@ final class DeepSeekResponsesModelAdapter<Generator: DeepSeekTextGenerator>: Res
         )
       ], thinkingEnabled: isThinking)
     if !instructions.isEmpty {
-      sections.append((instructions + (tools.isEmpty ? "" : "\n\n"), false))
+      sections.append((instructions, false))
     }
     if !tools.isEmpty {
+      // Both DeepSeek encoders put two newlines before the tools, even with no system text.
       sections.append(
         (
           """
-          ## DSML tools
 
-          You have access to native DSML tools. Invoke tools by writing exactly this shape:
+
+          ## Tools
+
+          You have access to a set of tools to help answer the user's question. You can invoke tools by writing a "\(format.toolCallStart)" block like the following:
 
           \(format.toolCallStart)
           \(format.invokeStart) name="$TOOL_NAME">
           \(format.parameterStart) name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE\(format.parameterEnd)
+          ...
+          \(format.invokeEnd)
+          \(format.invokeStart) name="$TOOL_NAME2">
+          ...
           \(format.invokeEnd)
           \(format.toolCallEnd)
 
-          String parameters use raw text and string="true". All other types (numbers, booleans, arrays, objects) use JSON text and string="false".
+          String parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string="false"`.
 
-          ## Available Tool Schemas
+          If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.
+
+          Otherwise, output directly after </think> with tool calls or final response.
+
+          ### Available Tool Schemas
 
 
           """, true
         ))
-      sections.append((tools.map(\.schemaLine).joined(separator: "\n"), false))
+      sections.append((tools.map(\.functionSchemaLine).joined(separator: "\n"), false))
+      sections.append(
+        (
+          "\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n",
+          true
+        ))
     }
     return sections
   }

@@ -14,26 +14,19 @@ struct ResponsesRequest {
     let description: String?
     let parameters: [String: Any]?
 
-    /// One line in the shape the models' tool schemas use. Keys are sorted so the same tools
-    /// always produce the same tokens, which keeps the context cache's prefix valid.
-    var schemaLine: String { Self.line(["type": "function", "function": function]) }
-
-    /// The function alone, the way GLM's chat template lists a tool.
-    var functionSchemaLine: String { Self.line(function) }
-
-    private var function: [String: Any] {
-      var function: [String: Any] = ["name": name]
-      if let description { function["description"] = description }
-      if let parameters { function["parameters"] = parameters }
-      return function
+    /// Qwen lists one wrapped function per line.
+    var schemaLine: String {
+      #"{"type": "function", "function": \#(functionSchemaLine)}"#
     }
 
-    private static func line(_ object: [String: Any]) -> String {
-      guard
-        let data = try? JSONSerialization.data(
-          withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
-      else { return "" }
-      return String(decoding: data, as: UTF8.self)
+    /// DeepSeek and GLM list the function itself. Keep the field order from the agent prompts
+    /// and sort keys within parameters so reordered dictionaries reuse the same cache prefix.
+    var functionSchemaLine: String {
+      let json = ToolJSON.spaced
+      var line = #"{"name": \#(json.encode(name))"#
+      if let description { line += #", "description": \#(json.encode(description))"# }
+      if let parameters { line += #", "parameters": \#(json.encode(parameters))"# }
+      return line + "}"
     }
   }
 

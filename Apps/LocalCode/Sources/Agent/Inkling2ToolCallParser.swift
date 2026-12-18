@@ -319,55 +319,8 @@ public struct Inkling2ToolCallParser {
     return jsonObject(String(scalars[..<closable.end]) + String(closable.closers.reversed()))
   }
 
-  /// JSON text as Python's `json.dumps(value, sort_keys=True, separators=(",", ":"),
-  /// ensure_ascii=False)` writes it, which the chat template's `tojson` calls.
+  /// Inkling's template uses compact JSON for both declarations and arguments.
   static func json(_ value: Any) -> String {
-    switch value {
-    case let string as String:
-      return jsonString(string)
-    case let number as NSNumber:
-      if CFGetTypeID(number) == CFBooleanGetTypeID() {
-        return number.boolValue ? "true" : "false"
-      }
-      if CFNumberIsFloatType(number) {
-        let double = number.doubleValue
-        guard !double.isNaN else { return "NaN" }
-        guard double.isFinite else { return double > 0 ? "Infinity" : "-Infinity" }
-        return "\(double)"
-      }
-      return number.stringValue
-    case let array as [Any]:
-      return "[" + array.map(json).joined(separator: ",") + "]"
-    case let object as [String: Any]:
-      return "{"
-        + object.keys.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
-        .map { jsonString($0) + ":" + json(object[$0]!) }.joined(separator: ",") + "}"
-    case is NSNull:
-      return "null"
-    default:
-      return "null"
-    }
-  }
-
-  private static func jsonString(_ string: String) -> String {
-    var result = "\""
-    for scalar in string.unicodeScalars {
-      switch scalar {
-      case "\"": result += "\\\""
-      case "\\": result += "\\\\"
-      case "\n": result += "\\n"
-      case "\r": result += "\\r"
-      case "\t": result += "\\t"
-      case "\u{08}": result += "\\b"
-      case "\u{0C}": result += "\\f"
-      default:
-        if scalar.value < 0x20 {
-          result += String(format: "\\u%04x", scalar.value)
-        } else {
-          result.unicodeScalars.append(scalar)
-        }
-      }
-    }
-    return result + "\""
+    ToolJSON.compact.encode(value)
   }
 }

@@ -152,3 +152,63 @@ public struct ToolResponse: Codable, Sendable, Equatable {
     }
   }
 }
+
+/// Python's `json.dumps(ensure_ascii=False, sort_keys=True)` with the separators used by
+/// each chat template. Only dictionary keys are sorted. Arrays keep their original order.
+enum ToolJSON {
+  case compact
+  case spaced
+
+  private var comma: String { self == .compact ? "," : ", " }
+  private var colon: String { self == .compact ? ":" : ": " }
+
+  func encode(_ value: Any) -> String {
+    switch value {
+    case let string as String:
+      return jsonString(string)
+    case let number as NSNumber:
+      if CFGetTypeID(number) == CFBooleanGetTypeID() {
+        return number.boolValue ? "true" : "false"
+      }
+      if CFNumberIsFloatType(number) {
+        let double = number.doubleValue
+        guard !double.isNaN else { return "NaN" }
+        guard double.isFinite else { return double > 0 ? "Infinity" : "-Infinity" }
+        return "\(double)"
+      }
+      return number.stringValue
+    case let array as [Any]:
+      return "[" + array.map(encode).joined(separator: comma) + "]"
+    case let object as [String: Any]:
+      return "{"
+        + object.keys.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
+        .map { jsonString($0) + colon + encode(object[$0]!) }.joined(separator: comma) + "}"
+    case is NSNull:
+      return "null"
+    default:
+      return "null"
+    }
+  }
+
+  private func jsonString(_ string: String) -> String {
+    var result = "\""
+    for scalar in string.unicodeScalars {
+      switch scalar {
+      case "\"": result += "\\\""
+      case "\\": result += "\\\\"
+      case "\n": result += "\\n"
+      case "\r": result += "\\r"
+      case "\t": result += "\\t"
+      case "\u{08}": result += "\\b"
+      case "\u{0C}": result += "\\f"
+      default:
+        if scalar.value < 0x20 {
+          result += String(format: "\\u%04x", scalar.value)
+        } else {
+          result.unicodeScalars.append(scalar)
+        }
+      }
+    }
+    return result + "\""
+  }
+}

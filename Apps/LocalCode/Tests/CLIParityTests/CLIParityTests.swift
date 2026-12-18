@@ -125,6 +125,38 @@ final class CLIParityTests: XCTestCase {
         "<｜begin▁of▁sentence｜>Reasoning Effort: Absolute maximum"))
   }
 
+  func testQwenToolSchemasMatchAcrossTemplates() throws {
+    func schemas(_ prompt: String) throws -> Substring {
+      let start = try XCTUnwrap(prompt.range(of: "<tools>\n")).upperBound
+      let end = try XCTUnwrap(prompt[start...].range(of: "\n</tools>")).lowerBound
+      return prompt[start..<end]
+    }
+    // Qwen 4's full prompt is checked against the reference tokenizer fixture.
+    XCTAssertEqual(try schemas(systemPromptForQwen3_5), try schemas(systemPromptForQwen4))
+  }
+
+  func testDeepSeek41ToolPrompt() throws {
+    let prompt = systemPromptForDeepSeek4_1
+    let tools = try XCTUnwrap(prompt.range(of: "## Tools\n\n"))
+    let schemas = try XCTUnwrap(
+      prompt[tools.upperBound...].range(of: "## Available Tool Schemas\n\n"))
+    let instructions = prompt[tools.upperBound..<schemas.lowerBound]
+    XCTAssertTrue(instructions.contains(#"<｜DSML｜ invoke name="$TOOL_NAME2">"#))
+    let examples = ToolCallParser.parse(
+      String(instructions), format: .init(version: .deepseek_4_1_flash))
+    XCTAssertEqual(examples.map { $0.request.function }, ["read", "edit"])
+
+    let body = prompt[schemas.upperBound...]
+    let end = try XCTUnwrap(body.range(of: "\n\nYou MUST strictly follow"))
+    let names = try body[..<end.lowerBound].split(separator: "\n").map { line in
+      let tool = try XCTUnwrap(
+        JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+      XCTAssertNotNil(tool["parameters"] as? [String: Any])
+      return try XCTUnwrap(tool["name"] as? String)
+    }
+    XCTAssertEqual(names, ToolsRegistry.Tool.allCases.map(\.rawValue))
+  }
+
   func testDeepSeek41ThinkingModeAndEffortSurviveResume() throws {
     typealias Agent = DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>
     let template = "<｜begin▁of▁sentence｜><｜System｜>{{REASONING_EFFORT}}SYSTEM"
