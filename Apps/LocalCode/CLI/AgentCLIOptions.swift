@@ -37,6 +37,9 @@ struct AgentCLIOptions: ParsableArguments {
   @Option(help: "Web-search provider available to the agent.")
   var webSearchProvider: WebSearchProvider = .duckDuckGo
 
+  @Option(help: "SearXNG instance URL, including any path prefix.")
+  var webSearchBaseURL: String?
+
   @Option(help: "Environment variable containing the Kagi or Brave Search API key.")
   var webSearchAPIKeyEnvironment: String?
 
@@ -79,6 +82,9 @@ struct AgentCLIOptions: ParsableArguments {
   }
 
   func configuredWebSearchProvider() throws -> WebSearchProvider {
+    if webSearchBaseURL != nil, webSearchProvider.identifier != "searxng" {
+      throw ValidationError("--web-search-base-url requires --web-search-provider searxng.")
+    }
     switch webSearchProvider {
     case .kagi:
       let name = webSearchAPIKeyEnvironment ?? "KAGI_API_KEY"
@@ -94,6 +100,12 @@ struct AgentCLIOptions: ParsableArguments {
           .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty
       else { throw ValidationError("Set \(name) to the Brave Search API key.") }
       return .brave(apiKey: key)
+    case .searXNG:
+      guard let baseURL = webSearchBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !baseURL.isEmpty
+      else { throw ValidationError("Provide the SearXNG instance URL with --web-search-base-url.") }
+      _ = try SearXNGSearch.searchURL(for: baseURL)
+      return .searXNG(baseURL: baseURL)
     case .duckDuckGo, .sogou, .disabled:
       return webSearchProvider
     }

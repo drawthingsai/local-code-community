@@ -2453,6 +2453,8 @@
 "search_provider_sogou" = "搜狗";
 "search_provider_kagi" = "Kagi";
 "search_provider_brave" = "Brave";
+"searxng" = "SearXNG";
+"instance_url" = "实例 URL";
 "enter_your_api_key" = "请输入您的 API 密钥。";
 "tool_bash_now" = "Bash";
 "tool_bash_past" = "已运行";

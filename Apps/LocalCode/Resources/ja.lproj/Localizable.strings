@@ -2509,6 +2509,8 @@
 "search_provider_sogou" = "Sogou";
 "search_provider_kagi" = "Kagi";
 "search_provider_brave" = "Brave";
+"searxng" = "SearXNG";
+"instance_url" = "インスタンスのURL";
 "enter_your_api_key" = "APIキーを入力してください。";
 "tool_web_search_now" = "Web検索";
 "tool_web_search_past" = "Web検索済み";

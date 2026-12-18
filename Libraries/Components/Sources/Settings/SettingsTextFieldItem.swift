@@ -65,6 +65,7 @@ extension SettingsTextFieldItem {
       textField.text = isSecret ? Self.maskedText(value) : value
       textField.placeholder = item.placeholderText
       textField.delegate = textFieldResponder
+      textField.keyboardType = item.keyboardType
       if isSecret {
         // Monospace puts the bullets and the characters on one grid. The placeholder is prose,
         // so it keeps the proportional font.
@@ -76,12 +77,14 @@ extension SettingsTextFieldItem {
             string: $0.placeholder ?? "",
             attributes: [.font: UIFont.systemFont(ofSize: $1.pointSize)])
         }
-        textField.autocapitalizationType = .none
-        textField.autocorrectionType = .no
       } else {
         FontMetrics.default.scaleFont(.systemFont(ofSize: 14), bindTo: textField) {
           $0.font = $1
         }
+      }
+      if isSecret || item.keyboardType == .URL {
+        textField.autocapitalizationType = .none
+        textField.autocorrectionType = .no
       }
       textField.returnKeyType = .done
 
@@ -155,6 +158,7 @@ public struct SettingsTextFieldItem: SettingsViewObservable {
   public var isHidden: Bool = false
   public var isEnabled: Bool = true
   public var placeholderText: String
+  private let keyboardType: UIKeyboardType
   public var isIncompatible: Bool = false
   public var didChangeText: (String) -> Void
   public var value: String
@@ -163,11 +167,13 @@ public struct SettingsTextFieldItem: SettingsViewObservable {
     value: String,
     placeholderText: String,
     isSecret: Bool = false,
+    keyboardType: UIKeyboardType = .default,
     isIncompatible: Bool = false,
     didChangeText: @escaping (String) -> Void
   ) {
     self.value = value
     self.placeholderText = placeholderText
+    self.keyboardType = keyboardType
     self.isIncompatible = isIncompatible
     self.didChangeText = didChangeText
     self.viewModifying = ViewModifier(

@@ -1228,11 +1228,7 @@ final class ChatWorkflow: Workflow {
 
   /// The web search the settings pick, for an agent's web tools.
   var webSearchProvider: WebSearchProvider {
-    let identifier = workspace.dictionary["web_search_identifier", String.self] ?? "duckduckgo"
-    return WebSearchProvider(
-      identifier: identifier,
-      apiKey: workspace.dictionary["\(identifier)_api_key", String.self] ?? "")
-      ?? .duckDuckGo
+    WebSearchProvider(workspace: workspace)
   }
 
   private func setLocalContextUsed() {

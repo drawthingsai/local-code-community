@@ -1691,6 +1691,21 @@ final class CLIParityTests: XCTestCase {
     XCTAssertEqual(requests, requestsBeforeResume)
   }
 
+  func testSearXNGProviderRequiresExplicitValidInstance() throws {
+    let arguments = ["--message", "hello", "--web-search-provider", "searxng"]
+    var options = try AgentCLIOptions.parse(arguments)
+    XCTAssertThrowsError(try options.configuredWebSearchProvider())
+    for url in ["", "https://user:secret@example.org", "http://example.org"] {
+      options.webSearchBaseURL = url
+      XCTAssertThrowsError(try options.configuredWebSearchProvider())
+    }
+    let url = "http://localhost:8080/instance/"
+    options = try AgentCLIOptions.parse(arguments + ["--web-search-base-url", url])
+    XCTAssertEqual(try options.configuredWebSearchProvider(), .searXNG(baseURL: url))
+    options.webSearchProvider = .duckDuckGo
+    XCTAssertThrowsError(try options.configuredWebSearchProvider())
+  }
+
   func testCLISettingsAndFailureBoundaries() throws {
     let local = ["local-agent", "--model", "qwen_3.8_27b_i4x.ckpt", "--message", "hello"]
     for option in [

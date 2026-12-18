@@ -2452,6 +2452,8 @@
 "search_provider_sogou" = "搜狗";
 "search_provider_kagi" = "Kagi";
 "search_provider_brave" = "Brave";
+"searxng" = "SearXNG";
+"instance_url" = "執行個體 URL";
 "enter_your_api_key" = "請輸入您的 API 金鑰。";
 "tool_bash_now" = "Bash";
 "tool_bash_past" = "已執行";

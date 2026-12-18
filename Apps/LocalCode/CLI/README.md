@@ -88,6 +88,11 @@ the conversation again and may incur additional provider charges.
 requires `KAGI_API_KEY`; `--web-search-provider brave` requires `BRAVE_API_KEY`.
 Either can use the variable named by `--web-search-api-key-environment` instead.
 
+Use `--web-search-provider searxng --web-search-base-url https://example.org/searxng/`
+with a trusted instance that accepts JSON searches. Supply the instance root, including
+any proxy prefix. Local Code appends `/search`. Local HTTP servers such as
+`http://localhost:8080` are supported. See the [server setup](../../../Libraries/WebSearch/README.md#searxng).
+
 For remote image input, select any remote provider (Cloud Compute, OpenRouter, an
 OpenAI-compatible server, OpenAI, or Anthropic) and a model with image input and tool support. Attach files with repeatable
 `--image` options:

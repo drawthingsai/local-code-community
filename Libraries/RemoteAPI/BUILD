@@ -5,6 +5,7 @@ swift_library(
     srcs = glob(["Sources/**/*.swift"]),
     module_name = "RemoteAPI",
     visibility = ["//visibility:public"],
+    deps = ["//Libraries/Utils"],
 )
 
 swift_test(

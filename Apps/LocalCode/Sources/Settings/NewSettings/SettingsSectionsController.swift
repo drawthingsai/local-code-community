@@ -67,6 +67,8 @@ protocol SettingsSectionsControllerDelegate: AnyObject {
     _ controller: SettingsSectionsController, didSearchProviderChange provider: WebSearchProvider)
   func settingsSectionsController(
     _ controller: SettingsSectionsController, didChangeAPIKey apiKey: String)
+  func settingsSectionsController(
+    _ controller: SettingsSectionsController, didChangeSearchBaseURL baseURL: String)
   /// A row of Where Models Run's menu, to check or uncheck. No provider is On Device.
   func settingsSectionsController(
     _ controller: SettingsSectionsController, didSelectRemoteProvider provider: RemoteProvider?,
@@ -96,6 +98,8 @@ extension WebSearchProvider {
       return LocalizedString.forKey("search_provider_kagi")
     case .brave:
       return LocalizedString.forKey("search_provider_brave")
+    case .searXNG:
+      return LocalizedString.forKey("searxng")
     case .disabled:
       return LocalizedString.forKey("disabled")
     }
@@ -146,12 +150,6 @@ final class SettingsSectionsController {
   var searchProvider: WebSearchProvider = .duckDuckGo {
     didSet {
       guard searchProvider != oldValue else { return }
-      updateSettingsSections()
-    }
-  }
-  var webSearchAPIKey = "" {
-    didSet {
-      guard webSearchAPIKey != oldValue else { return }
       updateSettingsSections()
     }
   }
@@ -572,11 +570,23 @@ final class SettingsSectionsController {
   }
 
   private func searchProviderSection() -> SettingsSectionItem {
-    let apiKey = webSearchAPIKey
+    let apiKey: String?
+    let baseURL: String?
+    switch searchProvider {
+    case .kagi(let key), .brave(let key):
+      apiKey = key
+      baseURL = nil
+    case .searXNG(let url):
+      apiKey = nil
+      baseURL = url
+    case .duckDuckGo, .sogou, .disabled:
+      apiKey = nil
+      baseURL = nil
+    }
     var apiKeyPlainTextItem = SettingsPlainTextItem(
       leadingText: LocalizedString.forKey("api_key"), trailingText: "")
     var apiKeyItem = SettingsTextFieldItem(
-      value: apiKey,
+      value: apiKey ?? "",
       placeholderText: LocalizedString.forKey("enter_your_api_key"),
       isSecret: true,
       didChangeText: { [weak self] text in
@@ -584,14 +594,18 @@ final class SettingsSectionsController {
         self.delegate?.settingsSectionsController(
           self, didChangeAPIKey: text)
       })
-    switch searchProvider {
-    case .kagi, .brave:
-      apiKeyPlainTextItem.isHidden = false
-      apiKeyItem.isHidden = false
-    case .duckDuckGo, .sogou, .disabled:
-      apiKeyPlainTextItem.isHidden = true
-      apiKeyItem.isHidden = true
-    }
+    apiKeyPlainTextItem.isHidden = apiKey == nil
+    apiKeyItem.isHidden = apiKey == nil
+    var baseURLPlainTextItem = SettingsPlainTextItem(
+      leadingText: LocalizedString.forKey("instance_url"), trailingText: "")
+    var baseURLItem = SettingsTextFieldItem(
+      value: baseURL ?? "", placeholderText: "https://searxng.example.org", keyboardType: .URL,
+      didChangeText: { [weak self] text in
+        guard let self else { return }
+        self.delegate?.settingsSectionsController(self, didChangeSearchBaseURL: text)
+      })
+    baseURLPlainTextItem.isHidden = baseURL == nil
+    baseURLItem.isHidden = baseURL == nil
     return SettingsSectionItem(
       settingsItems: [
         SettingsButtonItem(
@@ -613,6 +627,8 @@ final class SettingsSectionsController {
           }),
         apiKeyPlainTextItem,
         apiKeyItem,
+        baseURLPlainTextItem,
+        baseURLItem,
       ], title: LocalizedString.forKey("search_provider"),
       detail: LocalizedString.forKey("search_provider_detail"),
       lookUpKey: "local_code_search_provider_detail_hidden", workspace: workspace)

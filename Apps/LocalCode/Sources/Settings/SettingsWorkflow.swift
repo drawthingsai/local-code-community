@@ -19,6 +19,17 @@ import UniformTypeIdentifiers
 import UserAccount
 import WebSearch
 
+extension WebSearchProvider {
+  init(workspace: SQLiteWorkspace) {
+    let identifier = workspace.dictionary["web_search_identifier", String.self] ?? "duckduckgo"
+    self =
+      WebSearchProvider(
+        identifier: identifier,
+        apiKey: workspace.dictionary["\(identifier)_api_key", String.self] ?? "",
+        baseURL: workspace.dictionary["searxng_base_url", String.self] ?? "") ?? .duckDuckGo
+  }
+}
+
 protocol SettingsWorkflowDelegate: AnyObject {
   func settingsWorkflow(
     _ workflow: SettingsWorkflow, residentProjectWorkspace projectPath: String
@@ -175,9 +186,7 @@ final class SettingsWorkflow: Workflow {
   private var workAttitudeSubscription: Workspace.Subscription?
   private var memoryEnabledSubscription: Workspace.Subscription?
   private var thinkingBudgetSubscription: Workspace.Subscription?
-  private var webSearchIdentifierSubscription: Workspace.Subscription?
-  private var kagiAPIKeySubscription: Workspace.Subscription?
-  private var braveAPIKeySubscription: Workspace.Subscription?
+  private var webSearchSubscriptions = [Workspace.Subscription]()
   private var remoteProviderSubscription: Workspace.Subscription?
   private var storefrontSubscription: Workspace.Subscription?
   private var workspaceFolderWatcher: DispatchSourceFileSystemObject?
@@ -612,73 +621,15 @@ final class SettingsWorkflow: Workflow {
           min(max(thinkingBudget, 0), 256 * 1024))
       }
     }
-    webSearchIdentifierSubscription = workspace.dictionary.subscribe(
-      "web_search_identifier", of: String.self
-    ) { [weak self] value in
-      guard let self else { return }
-      let identifier: String
-      switch value {
-      case .deleted:
-        identifier = "duckduckgo"
-      case .initial(let value):
-        identifier = value ?? "duckduckgo"
-      case .updated(let value):
-        identifier = value
-      }
-      let apiKey = workspace.dictionary["\(identifier)_api_key", String.self] ?? ""
-      let searchProvider =
-        WebSearchProvider(identifier: identifier, apiKey: apiKey) ?? .duckDuckGo
-      DispatchQueue.main.async {
-        self.settingsSectionsController.webSearchAPIKey = apiKey
-        self.settingsSectionsController.searchProvider = searchProvider
-      }
-    }
-    kagiAPIKeySubscription = workspace.dictionary.subscribe(
-      "kagi_api_key", of: String.self
-    ) { [weak self] value in
-      guard let self else { return }
-      let kagiAPIKey: String
-      switch value {
-      case .deleted:
-        kagiAPIKey = ""
-      case .initial(let value):
-        kagiAPIKey = value ?? ""
-      case .updated(let value):
-        kagiAPIKey = value
-      }
-      let identifier =
-        workspace.dictionary["web_search_identifier", String.self] ?? "duckduckgo"
-      guard identifier == "kagi" else { return }
-      let apiKey = kagiAPIKey
-      let searchProvider =
-        WebSearchProvider(identifier: identifier, apiKey: apiKey) ?? .duckDuckGo
-      DispatchQueue.main.async {
-        self.settingsSectionsController.webSearchAPIKey = apiKey
-        self.settingsSectionsController.searchProvider = searchProvider
-      }
-    }
-    braveAPIKeySubscription = workspace.dictionary.subscribe(
-      "brave_api_key", of: String.self
-    ) { [weak self] value in
-      guard let self else { return }
-      let braveAPIKey: String
-      switch value {
-      case .deleted:
-        braveAPIKey = ""
-      case .initial(let value):
-        braveAPIKey = value ?? ""
-      case .updated(let value):
-        braveAPIKey = value
-      }
-      let identifier =
-        workspace.dictionary["web_search_identifier", String.self] ?? "duckduckgo"
-      guard identifier == "brave" else { return }
-      let apiKey = braveAPIKey
-      let searchProvider =
-        WebSearchProvider(identifier: identifier, apiKey: apiKey) ?? .duckDuckGo
-      DispatchQueue.main.async {
-        self.settingsSectionsController.webSearchAPIKey = apiKey
-        self.settingsSectionsController.searchProvider = searchProvider
+    webSearchSubscriptions = [
+      "web_search_identifier", "kagi_api_key", "brave_api_key", "searxng_base_url",
+    ].map { key in
+      workspace.dictionary.subscribe(key, of: String.self) { [weak self] _ in
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          self.settingsSectionsController.searchProvider = WebSearchProvider(
+            workspace: self.workspace)
+        }
       }
     }
     remoteProviderSubscription = workspace.dictionary.subscribe(
@@ -2554,12 +2505,21 @@ extension SettingsWorkflow: SettingsSectionsControllerDelegate {
       key = "kagi_api_key"
     case .brave:
       key = "brave_api_key"
-    case .duckDuckGo, .sogou, .disabled:
+    case .duckDuckGo, .sogou, .searXNG, .disabled:
       return
     }
     let apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
     if workspace.dictionary[key, String.self] != apiKey {
       workspace.dictionary[key, String.self] = apiKey
+    }
+  }
+
+  func settingsSectionsController(
+    _ controller: SettingsSectionsController, didChangeSearchBaseURL baseURL: String
+  ) {
+    let baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    if workspace.dictionary["searxng_base_url", String.self] != baseURL {
+      workspace.dictionary["searxng_base_url", String.self] = baseURL
     }
   }
 

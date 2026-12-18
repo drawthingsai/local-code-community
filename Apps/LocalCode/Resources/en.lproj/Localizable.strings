@@ -2731,6 +2731,8 @@
 "search_provider_sogou" = "Sogou";
 "search_provider_kagi" = "Kagi";
 "search_provider_brave" = "Brave";
+"searxng" = "SearXNG";
+"instance_url" = "Instance URL";
 "enter_your_api_key" = "Enter your API key.";
 "tool_bash_now" = "Bash";
 "tool_bash_past" = "Ran";

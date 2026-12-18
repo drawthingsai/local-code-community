@@ -2511,6 +2511,8 @@
 "search_provider_sogou" = "Sogou";
 "search_provider_kagi" = "Kagi";
 "search_provider_brave" = "Brave";
+"searxng" = "SearXNG";
+"instance_url" = "Instanz-URL";
 "enter_your_api_key" = "Gib deinen API-Schlüssel ein.";
 "tool_web_search_now" = "Websuche";
 "tool_web_search_past" = "Im Web gesucht";

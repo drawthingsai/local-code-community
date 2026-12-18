@@ -672,6 +672,11 @@ public struct WebSearchTool {
         timeFilter: timeFilter, maxResults: maxResults, pages: pages, timeout: timeout)
       BraveSearch(apiKey: apiKey).search(
         query: query, options: options, completion: completionHandler)
+    case .searXNG(let baseURL):
+      let options = SearXNGSearchOptions(
+        timeFilter: timeFilter, maxResults: maxResults, pages: pages, timeout: timeout)
+      SearXNGSearch(baseURL: baseURL).search(
+        query: query, options: options, completion: completionHandler)
     case .disabled:
       completion(
         webToolErrorResponse(
