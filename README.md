@@ -359,6 +359,33 @@ Sizes leave out the engram table and the MTP layers. The checkpoints store the e
 
 ### Qwen 4 35B A3B
 
+#### Benchmarks
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/benchmarks-qwen4-35b-a3b-dark.svg">
+  <img alt="Qwen 4 35B A3B benchmark scores for 2-bit S and 4-bit S. Error bars show 95% confidence intervals for AIME 2026. The scores and intervals are below the chart." src=".github/images/benchmarks-qwen4-35b-a3b-light.svg">
+</picture>
+
+| Benchmark | Qwen 4 35B A3B (2-bit S) | Qwen 4 35B A3B (4-bit S) |
+| --- | --- | --- |
+| AIME 2026 | 228/240 (95.0%) | 231/240 (96.3%) |
+| GPQA Diamond | 171/198 (86.4%) | 176/198 (88.9%) |
+| LongBench v2, 150-question subset | 108/150 (72.0%) | 110/150 (73.3%) |
+
+Both checkpoints ran at `xhigh` thinking effort with a budget of 262,144 reasoning tokens. We used the same 150 LongBench v2 questions as Inkling 2 Mini.
+
+AIME 2026 scores average eight runs of the same 30 problems. The 95% confidence intervals for accuracy on those problems are 91.43–97.39% for 2-bit S and 93.00–98.27% for 4-bit S.
+
+**Average reasoning tokens per attempt**
+
+| Benchmark | Qwen 4 35B A3B (2-bit S) | Qwen 4 35B A3B (4-bit S) |
+| --- | --- | --- |
+| AIME 2026 | 17,819 | 17,258 |
+| GPQA Diamond | 9,314 | 10,221 |
+| LongBench v2, 150-question subset | 2,977 | 2,389 |
+
+The LongBench v2 prompts average 94,468 tokens, and the longest is 242,300.
+
 #### Quantization Quality
 
 Local Code's **4-bit S** has 5.94 GB more text weights than **2-bit S**. On Wiki10k, 4-bit S has 53% lower KL divergence and agrees with the original model's top prediction 89.08% of the time, up from 84.18%. On conversation traces, the gap is smaller. KLD falls by 26% and top-1 agreement rises from 91.86% to 93.12%.

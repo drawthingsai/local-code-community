@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="364" viewBox="0 0 760 364" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' role="img" aria-labelledby="title desc">
+<title id="title">Benchmark scores, Qwen 4 35B A3B</title>
+<desc id="desc">Local Code 2-bit S and 4-bit S scores on AIME 2026, GPQA Diamond and a 150-question subset of LongBench v2. Error bars show 95% confidence intervals across eight runs of AIME 2026.</desc>
+<rect x="0.5" y="0.5" width="759" height="363" rx="12" fill="#fcfcfb" stroke="rgba(11,11,11,0.10)"/>
+<text x="72" y="34" font-size="16" font-weight="600" fill="#0b0b0b">Benchmark scores, Qwen 4 35B A3B</text>
+<rect x="72" y="54" width="12" height="12" rx="3" fill="#2a78d6"/>
+<text x="90" y="64.5" font-size="13" fill="#52514e">Local Code (2-bit S)</text>
+<rect x="243" y="54" width="12" height="12" rx="3" fill="#eb6834"/>
+<text x="261" y="64.5" font-size="13" fill="#52514e">Local Code (4-bit S)</text>
+<path d="M414.00,55v10 M414.00,60H440.00 M440.00,55v10" fill="none" stroke="#fcfcfb" stroke-width="3.5"/>
+<path d="M414.00,55v10 M414.00,60H440.00 M440.00,55v10" fill="none" stroke="#0b0b0b" stroke-width="1.8"/>
+<text x="450" y="64.5" font-size="13" fill="#52514e">95% confidence interval (AIME 2026)</text>
+<line x1="307.5" y1="88" x2="307.5" y2="298" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="435.0" y1="88" x2="435.0" y2="298" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="562.5" y1="88" x2="562.5" y2="298" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="690.0" y1="88" x2="690.0" y2="298" stroke="#e1e0d9" stroke-width="1"/>
+<line x1="180" y1="88" x2="180" y2="298" stroke="#c3c2b7" stroke-width="1"/>
+<text x="180.0" y="318" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">0%</text>
+<text x="307.5" y="318" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">25%</text>
+<text x="435.0" y="318" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">50%</text>
+<text x="562.5" y="318" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">75%</text>
+<text x="690.0" y="318" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">100%</text>
+<text x="435.0" y="344" font-size="12" text-anchor="middle" fill="#52514e">Score (higher is better)</text>
+<text x="168" y="127.5" font-size="13" text-anchor="end" fill="#52514e">AIME 2026</text>
+<g><title>AIME 2026, 2-bit S, 228/240 (95.0%), 95% confidence interval 91.43–97.39%</title>
+<path d="M180,102 H660.50 A4,4 0 0 1 664.50,106 V118 A4,4 0 0 1 660.50,122 H180 Z" fill="#2a78d6"/>
+<path d="M646.29,107v10 M646.29,112H676.69 M676.69,107v10" fill="none" stroke="#fcfcfb" stroke-width="3.5"/>
+<path d="M646.29,107v10 M646.29,112H676.69 M676.69,107v10" fill="none" stroke="#0b0b0b" stroke-width="1.8"/>
+<text x="683.69" y="116" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">95.0%</text></g>
+<g><title>AIME 2026, 4-bit S, 231/240 (96.3%), 95% confidence interval 93.00–98.27%</title>
+<path d="M180,124 H666.88 A4,4 0 0 1 670.88,128 V140 A4,4 0 0 1 666.88,144 H180 Z" fill="#eb6834"/>
+<path d="M654.30,129v10 M654.30,134H681.18 M681.18,129v10" fill="none" stroke="#fcfcfb" stroke-width="3.5"/>
+<path d="M654.30,129v10 M654.30,134H681.18 M681.18,129v10" fill="none" stroke="#0b0b0b" stroke-width="1.8"/>
+<text x="688.18" y="138" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">96.3%</text></g>
+<text x="168" y="197.5" font-size="13" text-anchor="end" fill="#52514e">GPQA Diamond</text>
+<g><title>GPQA Diamond, 2-bit S, 171/198 (86.4%)</title>
+<path d="M180,172 H616.45 A4,4 0 0 1 620.45,176 V188 A4,4 0 0 1 616.45,192 H180 Z" fill="#2a78d6"/>
+<text x="627.45" y="186" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">86.4%</text></g>
+<g><title>GPQA Diamond, 4-bit S, 176/198 (88.9%)</title>
+<path d="M180,194 H629.33 A4,4 0 0 1 633.33,198 V210 A4,4 0 0 1 629.33,214 H180 Z" fill="#eb6834"/>
+<text x="640.33" y="208" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">88.9%</text></g>
+<text x="168" y="259" font-size="13" text-anchor="end" fill="#52514e">LongBench v2</text>
+<text x="168" y="275" font-size="12" text-anchor="end" fill="#52514e">(150-question subset)</text>
+<g><title>LongBench v2, 150-question subset, 2-bit S, 108/150 (72.0%)</title>
+<path d="M180,242 H543.20 A4,4 0 0 1 547.20,246 V258 A4,4 0 0 1 543.20,262 H180 Z" fill="#2a78d6"/>
+<text x="554.20" y="256" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">72.0%</text></g>
+<g><title>LongBench v2, 150-question subset, 4-bit S, 110/150 (73.3%)</title>
+<path d="M180,264 H550.00 A4,4 0 0 1 554.00,268 V280 A4,4 0 0 1 550.00,284 H180 Z" fill="#eb6834"/>
+<text x="561.00" y="278" font-size="12" fill="#52514e" style="font-variant-numeric: tabular-nums">73.3%</text></g>
+</svg>
