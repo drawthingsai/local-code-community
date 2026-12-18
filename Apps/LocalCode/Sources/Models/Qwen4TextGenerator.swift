@@ -443,6 +443,11 @@ public struct Qwen4TextGenerator: TextGenerator {
     let originalFlags = DynamicGraph.flags
     // The caches grow every step; specializing attention on their length compiles a kernel each.
     DynamicGraph.flags.insert(.disableMFAAttentionSpecializingC)
+    // A read of the n-gram file can take longer than an iPad's GPU lets a kernel wait, so a device
+    // under 32 GiB waits for the rows on the CPU.
+    if ProcessInfo.processInfo.physicalMemory < 32 * 1_024 * 1_024 * 1_024 {
+      DynamicGraph.flags.insert(.disableMFANGramLookupFastFence)
+    }
     defer { DynamicGraph.flags = originalFlags }
     let originalWeightsStreamingWatermarkBytes = DynamicGraph.weightsStreamingWatermarkBytes
     if let weightsStreamingWatermarkBytes {
