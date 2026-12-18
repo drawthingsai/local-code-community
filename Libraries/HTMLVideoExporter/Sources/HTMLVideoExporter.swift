@@ -3,12 +3,6 @@ import Foundation
 import QuartzCore
 import WebKit
 
-#if canImport(UIKit)
-  import UIKit
-#else
-  import AppKit
-#endif
-
 /// One export owns one WebKit page and at most one captured frame. Call on the main thread;
 /// WebKit callbacks and completion remain there. Pixel conversion runs on a private serial queue.
 public final class HTMLVideoExporter {
@@ -105,26 +99,12 @@ public final class HTMLVideoExporter {
         WKUserScript(
           source: "window.__hfVariables = \(String(decoding: variables, as: UTF8.self));",
           injectionTime: .atDocumentStart, forMainFrameOnly: true))
-      let webView = WKWebView(
-        frame: CGRect(x: 0, y: 0, width: options.width ?? 1920, height: options.height ?? 1080),
-        configuration: configuration)
+      let webView = HTMLVideoPage.makeWebView(
+        configuration: configuration,
+        size: CGSize(width: options.width ?? 1920, height: options.height ?? 1080),
+        transparent: options.alpha)
       self.webView = webView
       webView.navigationDelegate = objCResponder
-      if options.alpha { webView.underPageBackgroundColor = .clear }
-      #if canImport(UIKit)
-        if options.alpha {
-          webView.isOpaque = false
-          webView.backgroundColor = .clear
-          webView.scrollView.backgroundColor = .clear
-        }
-        webView.scrollView.isScrollEnabled = false
-        webView.scrollView.contentInsetAdjustmentBehavior = .never
-        // Attaching keeps WebKit's rendering lifecycle active even when the capture view is hidden.
-        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .flatMap(\.windows).first { $0.isKeyWindow }
-        window?.rootViewController?.view.addSubview(webView)
-        webView.isHidden = true
-      #endif
       deadline = CACurrentMediaTime() + options.timeout
       let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
         guard let self, !self.finished else { return }
@@ -442,7 +422,7 @@ public final class HTMLVideoExporter {
       forName: "html2videoMedia", contentWorld: .page)
     webView?.navigationDelegate = nil
     webView?.stopLoading()
-    webView?.removeFromSuperview()
+    HTMLVideoPage.removeWebView(webView)
     webView = nil
     if case .failure = result {
       writer?.cancelWriting()

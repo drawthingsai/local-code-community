@@ -1,8 +1,48 @@
 import Foundation
 import WebKit
 
-// Injected before author scripts. The export host owns the clock, not browser playback.
+#if canImport(UIKit)
+  import UIKit
+#endif
+
 enum HTMLVideoPage {
+  static func makeWebView(
+    configuration: WKWebViewConfiguration, size: CGSize, transparent: Bool
+  ) -> WKWebView {
+    let webView = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
+    if transparent { webView.underPageBackgroundColor = .clear }
+    #if canImport(UIKit)
+      if transparent {
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+      }
+      webView.scrollView.isScrollEnabled = false
+      webView.scrollView.scrollsToTop = false
+      webView.scrollView.contentInsetAdjustmentBehavior = .never
+      // Like BrowserWorkflow, clip the host behind the app. Hiding the web view itself
+      // makes WebKit return transparent snapshots on iPhone and iPad.
+      let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+      host.clipsToBounds = true
+      host.isUserInteractionEnabled = false
+      host.accessibilityElementsHidden = true
+      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .flatMap(\.windows).filter { !$0.isHidden }
+      let window =
+        windows.first(where: \.isKeyWindow) ?? windows.first { $0.windowLevel == .normal }
+      window?.insertSubview(host, at: 0)
+      host.addSubview(webView)
+    #endif
+    return webView
+  }
+
+  static func removeWebView(_ webView: WKWebView?) {
+    #if canImport(UIKit)
+      webView?.superview?.removeFromSuperview()
+    #endif
+    webView?.removeFromSuperview()
+  }
+
   /// Read declared dimensions in an inert document before any author scripts run.
   /// Snapshot and export must initialize layout-dependent animation at the same viewport.
   static func initialViewport(
@@ -16,22 +56,42 @@ enum HTMLVideoPage {
       const root = Array.from(document.querySelectorAll('[data-composition-id]'))
         .find(el => !el.parentElement?.closest('[data-composition-id]'));
       return {width: width || Number(root?.dataset.width) || 1920,
-        height: height || Number(root?.dataset.height) || 1080};
+        height: height || Number(root?.dataset.height) || 1080,
+        hasViewport: !!document.querySelector('meta[name="viewport" i]')};
       """,
       arguments: ["html": html, "width": width ?? 0, "height": height ?? 0],
       in: nil, in: .defaultClient
     ) { result in
       completion(
         Result {
-          guard let dimensions = try result.get() as? [String: Double],
-            let width = dimensions["width"], let height = dimensions["height"],
+          guard let dimensions = try result.get() as? [String: Any],
+            let width = dimensions["width"] as? Double,
+            let height = dimensions["height"] as? Double,
             width.isFinite, height.isFinite, (1...8192).contains(width), (1...8192).contains(height)
           else { throw HTMLVideoExportError.invalid("Invalid composition dimensions.") }
+          #if os(iOS) && !targetEnvironment(macCatalyst)
+            // Without a viewport tag, phones lay out the page at 980 CSS pixels. Set the
+            // default before the first author script measures the composition.
+            if dimensions["hasViewport"] as? Bool == false {
+              webView.configuration.userContentController.addUserScript(
+                WKUserScript(
+                  source: """
+                    {
+                      const viewport = document.createElement('meta');
+                      viewport.name = 'viewport';
+                      viewport.content = 'width=device-width, initial-scale=1';
+                      document.documentElement.appendChild(viewport);
+                    }
+                    """,
+                  injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+            }
+          #endif
           return CGSize(width: width, height: height)
         })
     }
   }
 
+  // Injected before author scripts. The export host owns the clock, not browser playback.
   static let bootstrap = #"""
     window.__HF_RENDER_CAPTURE_MODE = true;
     window.__timelines = window.__timelines || {};

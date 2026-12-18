@@ -40,8 +40,12 @@ enum HTMLPageSnapshot {
     let config = WKSnapshotConfiguration()
     config.rect = rect
     #if canImport(UIKit)
-      config.snapshotWidth = NSNumber(
-        value: pixelWidth / Double(webView.traitCollection.displayScale))
+      let scale = Double(webView.traitCollection.displayScale)
+      guard webView.window != nil, scale.isFinite, scale > 0 else {
+        completion(.failure(HTMLVideoExportError.browser("No display available for page capture.")))
+        return
+      }
+      config.snapshotWidth = NSNumber(value: pixelWidth / scale)
     #else
       config.snapshotWidth = NSNumber(value: pixelWidth)
     #endif

@@ -5,12 +5,6 @@ import ImageIO
 import QuartzCore
 import WebKit
 
-#if canImport(UIKit)
-  import UIKit
-#else
-  import AppKit
-#endif
-
 /// A seekable page shared by the HyperFrames audit and snapshot commands.
 /// All methods and completions run on the main queue, like HTMLVideoExporter.
 public final class HTMLCompositionInspector {
@@ -46,7 +40,7 @@ public final class HTMLCompositionInspector {
     webView?.stopLoading()
     webView?.configuration.userContentController.removeAllScriptMessageHandlers()
     webView?.navigationDelegate = nil
-    webView?.removeFromSuperview()
+    HTMLVideoPage.removeWebView(webView)
     webView = nil
     if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
     temporaryFile = nil
@@ -74,21 +68,10 @@ public final class HTMLCompositionInspector {
         WKUserScript(
           source: HTMLVideoPage.bootstrap + "\n" + Self.auditBootstrap,
           injectionTime: .atDocumentStart, forMainFrameOnly: true))
-      let view = WKWebView(
-        frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), configuration: configuration)
+      let view = HTMLVideoPage.makeWebView(
+        configuration: configuration, size: CGSize(width: 1920, height: 1080), transparent: true)
       webView = view
       view.navigationDelegate = responder
-      view.underPageBackgroundColor = .clear
-      #if canImport(UIKit)
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.scrollView.backgroundColor = .clear
-        view.scrollView.isScrollEnabled = false
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .flatMap(\.windows).first { $0.isKeyWindow }?.rootViewController?.view.addSubview(view)
-        view.isHidden = true
-      #endif
       let deadline = CACurrentMediaTime() + timeout
       let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
         guard CACurrentMediaTime() >= deadline else { return }

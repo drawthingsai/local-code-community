@@ -37,7 +37,7 @@ window.html2video = {
 </script>
 ```
 
-Declared composition dimensions (or explicit `--width`/`--height`) set the viewport before author scripts run. The exporter waits for fonts, images, seek promises, and the WebKit snapshot presentation barrier. It advances one frame at a time and keeps one captured frame in flight. Arbitrary timers and live network state are not deterministic animation clocks.
+Declared composition dimensions (or explicit `--width`/`--height`) set the viewport before author scripts run. On iPhone and iPad, pages without a viewport meta tag get `width=device-width, initial-scale=1` so the CSS viewport matches the capture view. Pages with a viewport tag keep their own settings. The exporter waits for fonts, images, seek promises, and the WebKit snapshot presentation barrier. It advances one frame at a time and keeps one captured frame in flight. Arbitrary timers and live network state are not deterministic animation clocks.
 
 ## Embedded media
 
@@ -85,11 +85,13 @@ python3 Apps/HTML2VideoCLI/Tests/verify_colors.py bazel-bin/Apps/HTML2VideoCLI/h
 
 `verify_viewport.py` checks script-time viewport dimensions and media queries for landscape/portrait snapshot and export, including explicit output-size overrides.
 
+Run `python3 Apps/HTML2VideoCLI/Tests/verify_simulator.py <booted-simulator-udid>` on both iPhone and iPad simulators. It builds and removes temporary UIKit test apps, checks the viewport at the first inline script, and verifies the decoded colors of every MP4 frame and the HyperFrames PNG. This catches transparent WebKit snapshots that can pass on Mac Catalyst.
+
 The black-box test uses FFmpeg/ffprobe **only for verification**. It checks every decoded frame of a 10-second DOM/Canvas/WebGL/SVG/WAAPI fixture, rational frame rates, media source-frame identity through nested offsets and speed changes, AAC fades, looping, sampled volume, and silence, variable initialization, output preservation, missing assets, timeout, and cancellation cleanup.
 
 `verify_colors.py` compares sixteen color patches after AVFoundation decoding and CoreGraphics conversion to sRGB. It covers CSS colors, alpha, audio muxing, and embedded video with untagged, sRGB, BT.709, and BT.601 profiles. Pass the UIKit host binary with `--catalyst` to repeat the same checks through UIKit. Add `--audio-fx` to exercise offline audio effects during the color checks. FFmpeg only generates the test fixtures; raw RGB comparisons across different source profiles are deliberately avoided.
 
-`Tests/build_catalyst.py` builds a minimal UIKit host from the production exporter sources. Run its printed executable with `<input.html> <output.mp4>` to exercise the hidden attached view used by the app. This is a native integration test, not a replacement implementation.
+`Tests/build_catalyst.py` builds a minimal UIKit host from the production exporter sources. Run its printed executable with `<input.html> <output.mp4>` to exercise the clipped host view used by the app.
 
 For runtime compatibility checks, pass `--hyperframes-runtime /path/to/hyperframe-runtime.js --gsap /path/to/gsap.min.js` to `verify.py`. Validation used the HyperFrames 0.8.77 runtime and the pinned upstream GSAP asset; all 120 runtime-driven frames at 60 fps passed. This does not establish compatibility with every HyperFrames adapter.
 
