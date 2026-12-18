@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="460" viewBox="0 0 760 460" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' role="img" aria-labelledby="title desc">
 <title id="title">KL divergence on conversation traces vs. size, Inkling 2 Mini</title>
-<desc id="desc">KL divergence on conversation traces, only assistant tokens, on a log scale, against the size of each checkpoint's text weights without the vision encoder. Lower is better.</desc>
+<desc id="desc">KL divergence on conversation traces, only assistant tokens, on a log scale, against the size of each checkpoint's text weights without the vision encoder. Lower is better. The blue 4-bit S uses NVFP4 down projections.</desc>
 <rect x="0.5" y="0.5" width="759" height="459" rx="12" fill="#1a1a19" stroke="rgba(255,255,255,0.10)"/>
 <text x="72" y="34" font-size="16" font-weight="600" fill="#f0efec">KL divergence on conversation traces vs. size, Inkling 2 Mini</text>
 <line x1="72.0" y1="60" x2="92.0" y2="60" stroke="#3987e5" stroke-width="2" stroke-linecap="round"/>
@@ -38,23 +38,39 @@
 <text x="732.0" y="416" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">18</text>
 <text x="402.0" y="442" font-size="12" text-anchor="middle" fill="#c3c2b7">Size of text weights, without the vision encoder (GB)</text>
 <text transform="translate(20 246.0) rotate(-90)" font-size="12" text-anchor="middle" fill="#c3c2b7">KL divergence on assistant tokens (log scale, lower is better)</text>
-<polyline points="286.2,286.9 617.3,286.2" fill="none" stroke="#3987e5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="286.2,286.9 541.4,292.1" fill="none" stroke="#3987e5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="491.1,314.2 654.9,369.3" fill="none" stroke="#d95926" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="119.8,152.2 475.1,275.5 650.3,320.7" fill="none" stroke="#199e70" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><title>2-bit S · 9.894 GB · KLD 0.0099212 · top-1 96.98%</title>
 <circle cx="286.2" cy="286.9" r="5" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
-<circle cx="617.3" cy="286.2" r="5" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+</g>
+<g><title>4-bit S · 14.534 GB · KLD 0.0089653 · top-1 96.81%</title>
+<circle cx="541.4" cy="292.1" r="5" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+</g>
+<g><title>UD-Q3_K_XL · 13.620 GB · KLD 0.0058489 · top-1 97.57%</title>
 <circle cx="491.1" cy="314.2" r="5" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
+</g>
+<g><title>UD-Q4_K_M · 16.599 GB · KLD 0.0020138 · top-1 98.61%</title>
 <circle cx="654.9" cy="369.3" r="5" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
+</g>
+<g><title>AD-IQ1_S · 6.869 GB · KLD 0.13484 · top-1 88.14%</title>
 <polygon points="119.8,146.2 125.8,152.2 119.8,158.2 113.8,152.2" fill="#199e70" stroke="#1a1a19" stroke-width="2" stroke-linejoin="round"/>
+</g>
+<g><title>AD-IQ3_S · 13.329 GB · KLD 0.012376 · top-1 96.46%</title>
 <polygon points="475.1,269.5 481.1,275.5 475.1,281.5 469.1,275.5" fill="#199e70" stroke="#1a1a19" stroke-width="2" stroke-linejoin="round"/>
+</g>
+<g><title>AD-Q4_K · 16.514 GB · KLD 0.0051561 · top-1 97.70%</title>
 <polygon points="650.3,314.7 656.3,320.7 650.3,326.7 644.3,320.7" fill="#199e70" stroke="#1a1a19" stroke-width="2" stroke-linejoin="round"/>
+</g>
+<g><title>oQ4e · 15.575 GB · KLD 0.0025384 · top-1 98.41%</title>
 <rect x="593.6" y="352.3" width="10" height="10" rx="1.5" fill="#c98500" stroke="#1a1a19" stroke-width="2"/>
-<text x="275.2" y="291.4" text-anchor="end" font-size="12" fill="#c3c2b7">2-bit S</text>
-<text x="628.3" y="290.7" text-anchor="start" font-size="12" fill="#c3c2b7">4-bit S</text>
-<text x="480.1" y="318.7" text-anchor="end" font-size="12" fill="#c3c2b7">UD-Q3_K_XL</text>
-<text x="665.9" y="373.8" text-anchor="start" font-size="12" fill="#c3c2b7">UD-Q4_K_M</text>
-<text x="119.8" y="139.2" text-anchor="middle" font-size="12" fill="#c3c2b7">AD-IQ1_S</text>
-<text x="481.1" y="265.5" text-anchor="start" font-size="12" fill="#c3c2b7">AD-IQ3_S</text>
-<text x="662.3" y="325.2" text-anchor="start" font-size="12" fill="#c3c2b7">AD-Q4_K</text>
-<text x="587.6" y="364.3" text-anchor="end" font-size="12" fill="#c3c2b7">oQ4e</text>
+</g>
+<text x="275.2" y="291.4" text-anchor="end" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">2-bit S</text>
+<text x="549.4" y="286.1" text-anchor="start" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">4-bit S</text>
+<text x="480.1" y="318.7" text-anchor="end" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">UD-Q3_K_XL</text>
+<text x="665.9" y="373.8" text-anchor="start" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">UD-Q4_K_M</text>
+<text x="119.8" y="139.2" text-anchor="middle" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">AD-IQ1_S</text>
+<text x="481.1" y="265.5" text-anchor="start" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">AD-IQ3_S</text>
+<text x="662.3" y="325.2" text-anchor="start" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">AD-Q4_K</text>
+<text x="587.6" y="364.3" text-anchor="end" font-size="12" fill="#c3c2b7" stroke="#1a1a19" stroke-width="3" paint-order="stroke">oQ4e</text>
 </svg>

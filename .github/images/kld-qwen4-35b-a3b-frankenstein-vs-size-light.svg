@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 506" width="930" height="506" style="font-family:system-ui,-apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums" role="img">
+<title>Qwen4-35B-A3B · Frankenstein17k · KL divergence</title>
+<desc>17,000 scored positions. Text weights in decimal GB exclude n-gram tables, vision and MTP. Nats per position · log scale · lower is better.</desc>
+<rect width="930" height="506" rx="14" fill="#ffffff"/>
+<text x="32.00" y="36.00" text-anchor="start" fill="#182138" font-size="20" font-weight="650">KL divergence  /  Frankenstein17k</text>
+<text x="897.00" y="35.00" text-anchor="end" fill="#3f4d65" font-size="14" font-weight="400">Qwen4-35B-A3B   ·   17,000 positions</text>
+<text x="32.00" y="64.00" text-anchor="start" fill="#3f4d65" font-size="13" font-weight="400">Nats per position · log scale · lower is better</text>
+<circle cx="386.00" cy="60.00" r="6" fill="#185cbf" stroke="#ffffff" stroke-width="2"/>
+<text x="399.00" y="65.00" text-anchor="start" fill="#3f4d65" font-size="13" font-weight="400">Local Code</text>
+<circle cx="516.00" cy="60.00" r="6" fill="#cd521a" stroke="#ffffff" stroke-width="2"/>
+<text x="529.00" y="65.00" text-anchor="start" fill="#3f4d65" font-size="13" font-weight="400">Unsloth GGUF</text>
+<path d="M667.00,52.00l8,8 -8,8 -8,-8Z" fill="#ae7200" stroke="#ffffff" stroke-width="2"/>
+<text x="680.00" y="65.00" text-anchor="start" fill="#3f4d65" font-size="13" font-weight="400">oMLX oQe</text>
+<rect x="784.00" y="54.00" width="12" height="12" rx="1" fill="#007d66" stroke="#ffffff" stroke-width="2"/>
+<text x="803.00" y="65.00" text-anchor="start" fill="#3f4d65" font-size="13" font-weight="400">oMLX oQh v2</text>
+<path d="M70,431.23H897" stroke="#e1e6ed"/>
+<text x="58.00" y="435.23" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.06</text>
+<path d="M70,378.13H897" stroke="#e1e6ed"/>
+<text x="58.00" y="382.13" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.08</text>
+<path d="M70,336.93H897" stroke="#e1e6ed"/>
+<text x="58.00" y="340.93" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.1</text>
+<path d="M70,295.74H897" stroke="#e1e6ed"/>
+<text x="58.00" y="299.74" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.125</text>
+<path d="M70,262.08H897" stroke="#e1e6ed"/>
+<text x="58.00" y="266.08" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.15</text>
+<path d="M70,208.97H897" stroke="#e1e6ed"/>
+<text x="58.00" y="212.97" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.2</text>
+<path d="M70,167.78H897" stroke="#e1e6ed"/>
+<text x="58.00" y="171.78" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.25</text>
+<path d="M70,134.12H897" stroke="#e1e6ed"/>
+<text x="58.00" y="138.12" text-anchor="end" fill="#67748b" font-size="12" font-weight="400">0.3</text>
+<path d="M70,432H897" stroke="#67748b"/>
+<text x="93.80" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">12</text>
+<text x="153.29" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">13</text>
+<text x="212.79" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">14</text>
+<text x="272.29" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">15</text>
+<text x="331.78" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">16</text>
+<text x="391.28" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">17</text>
+<text x="450.78" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">18</text>
+<text x="510.27" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">19</text>
+<text x="569.77" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">20</text>
+<text x="629.27" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">21</text>
+<text x="688.76" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">22</text>
+<text x="748.26" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">23</text>
+<text x="807.76" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">24</text>
+<text x="867.25" y="454.00" text-anchor="middle" fill="#67748b" font-size="12" font-weight="400">25</text>
+<text x="483.00" y="485.00" text-anchor="middle" fill="#3f4d65" font-size="14" font-weight="400">Text weights in GB, excluding n-gram tables, vision and MTP</text>
+<polyline points="184.83,169.07 538.24,322.09" fill="none" stroke="#185cbf" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+<polyline points="120.93,149.21 184.35,184.05 502.12,342.15 814.54,397.60" fill="none" stroke="#cd521a" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+<polyline points="163.77,128.98 377.77,258.44 629.33,343.85" fill="none" stroke="#007d66" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+<g data-model="UD-IQ2_XS"><title>UD-IQ2_XS · 12.456 GB · KL 0.27645 · top-1 90.40%</title>
+<circle cx="120.93" cy="149.21" r="6" fill="#cd521a" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="UD-IQ2_S"><title>UD-IQ2_S · 13.522 GB · KL 0.22891 · top-1 91.48%</title>
+<circle cx="184.35" cy="184.05" r="6" fill="#cd521a" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="UD-Q3_K_XL"><title>UD-Q3_K_XL · 18.863 GB · KL 0.09721 · top-1 94.94%</title>
+<circle cx="502.12" cy="342.15" r="6" fill="#cd521a" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="UD-Q4_K_XL"><title>UD-Q4_K_XL · 24.114 GB · KL 0.07199 · top-1 95.79%</title>
+<circle cx="814.54" cy="397.60" r="6" fill="#cd521a" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="oQ4e"><title>oQ4e · 21.012 GB · KL 0.12530 · top-1 94.31%</title>
+<path d="M629.98,287.29l8,8 -8,8 -8,-8Z" fill="#ae7200" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="2-bit S"><title>2-bit S · 13.530 GB · KL 0.24826 · top-1 91.42%</title>
+<circle cx="184.83" cy="169.07" r="6" fill="#185cbf" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="4-bit S"><title>4-bit S · 19.470 GB · KL 0.10837 · top-1 94.65%</title>
+<circle cx="538.24" cy="322.09" r="6" fill="#185cbf" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="oQ2h"><title>oQ2h · 13.176 GB · KL 0.30847 · top-1 90.09%</title>
+<rect x="157.77" y="122.98" width="12" height="12" rx="1" fill="#007d66" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="oQ3h"><title>oQ3h · 16.773 GB · KL 0.15299 · top-1 93.63%</title>
+<rect x="371.77" y="252.44" width="12" height="12" rx="1" fill="#007d66" stroke="#ffffff" stroke-width="2"/>
+</g>
+<g data-model="oQ4h"><title>oQ4h · 21.001 GB · KL 0.09632 · top-1 95.05%</title>
+<rect x="623.33" y="337.85" width="12" height="12" rx="1" fill="#007d66" stroke="#ffffff" stroke-width="2"/>
+</g>
+<rect x="78.4" y="176.2" width="85.0" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="120.93" y="191.21" text-anchor="middle" fill="#cd521a" font-size="13" font-weight="620">UD-IQ2_XS</text>
+<rect x="108.0" y="119.0" width="43.8" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="129.87" y="133.98" text-anchor="middle" fill="#007d66" font-size="13" font-weight="620">oQ2h</text>
+<rect x="97.6" y="206.1" width="75.8" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="135.45" y="221.05" text-anchor="middle" fill="#cd521a" font-size="13" font-weight="620">UD-IQ2_S</text>
+<rect x="195.8" y="127.1" width="57.0" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="224.33" y="142.07" text-anchor="middle" fill="#185cbf" font-size="13" font-weight="620">2-bit S</text>
+<rect x="388.8" y="216.4" width="43.8" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="410.67" y="231.44" text-anchor="middle" fill="#007d66" font-size="13" font-weight="620">oQ3h</text>
+<rect x="396.9" y="364.2" width="94.2" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="444.02" y="379.15" text-anchor="middle" fill="#cd521a" font-size="13" font-weight="620">UD-Q3_K_XL</text>
+<rect x="549.2" y="280.1" width="57.0" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="577.74" y="295.09" text-anchor="middle" fill="#185cbf" font-size="13" font-weight="620">4-bit S</text>
+<rect x="641.3" y="333.8" width="43.8" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="663.23" y="348.85" text-anchor="middle" fill="#007d66" font-size="13" font-weight="620">oQ4h</text>
+<rect x="642.0" y="285.3" width="43.8" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="663.88" y="300.29" text-anchor="middle" fill="#ae7200" font-size="13" font-weight="620">oQ4e</text>
+<rect x="767.4" y="350.6" width="94.2" height="20" rx="3" fill="#ffffff" fill-opacity=".94"/>
+<text x="814.54" y="365.60" text-anchor="middle" fill="#cd521a" font-size="13" font-weight="620">UD-Q4_K_XL</text>
+</svg>

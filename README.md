@@ -30,9 +30,9 @@ Local Code downloads its own quantized checkpoints of each model:
 | GLM 5.3 Flash | 4-bit S | Text and images | 157 GB | DFlash2, 1.1 GB |
 | Inkling 2 Small | 2-bit S | Text and images | 191 GB | DSpark, 1.5 GB |
 | Inkling 2 Mini | 2-bit S, 4-bit S | Text and images | 10.2 GB, 16.6 GB | DSpark, 0.4 GB |
-| Qwen 3.8 27B | 2-bit S, 4-bit S, 8-bit S | Text and images | 9.6 GB, 21.3 GB, 29.2 GB | — |
+| [Qwen 4 35B A3B](#qwen-4-35b-a3b) | 2-bit S, 4-bit S | Text and images | 35.6 GB, 41.5 GB | — |
 
-The DeepSeek 4.1 Flash 1017 sizes include a 203 GB engram file, which both of its quantizations share. A draft model downloads along with its model, and the download size leaves it out. It makes decoding faster (see [Performance on Macs](#performance-on-macs)), but the model also runs without it.
+The DeepSeek 4.1 Flash 1017 sizes include a 203 GB engram file, which both of its quantizations share. The Qwen 4 sizes include a shared 21.1 GB n-gram table. A draft model downloads along with its model, and the download size leaves it out. It makes decoding faster (see [Performance on Macs](#performance-on-macs)), but the model also runs without it.
 
 The DeepSeek models, GLM 5.3 Flash and Inkling 2 Small are mixtures of experts, and they are larger than the memory of most Macs. For example, the DeepSeek 4.1 Flash 1017 (2-bit S) checkpoint is about 173 GB. Local Code keeps as many of the most used experts in memory as there is room for, and streams the rest from disk. It also leaves room for the other apps you run. The experts kept in memory never take more than the Mac's memory minus 32 GB, or more than about three quarters of the memory that is free when the model loads. So these models run on Macs with less memory than the checkpoint, run faster the more memory there is, and leave the rest of the Mac usable.
 
@@ -45,7 +45,7 @@ During setup, Local Code suggests a model based on the device's memory:
 - 64 GB and up: DeepSeek 4 Flash 0731
 - 96 GB and up: DeepSeek 4.1 Flash 1017
 
-Setup also lists the two DeepSeek models, Inkling 2 Mini and Inkling 2 Small on every device. You can switch to any model later.
+Setup also lists the two DeepSeek models, Inkling 2 Mini, Qwen 4 35B A3B and Inkling 2 Small on every device. For both Inkling 2 Mini and Qwen 4, setup offers 2-bit S below 32 GB and 4-bit S from 32 GB. You can switch to any model later.
 
 ### The In-App Sandbox
 
@@ -89,7 +89,6 @@ Speeds are in tokens per second, given as prefill / decode. Each column starts w
 
 | Model | 8K already in context | 16K already in context | 32K already in context | 128K already in context |
 | --- | --- | --- | --- | --- |
-| Qwen 3.8 27B (4-bit S) | 1,450 / 40.4 | 1,296 / 35.0 | 1,005 / 27.9 | 456 / 13.5 |
 | DeepSeek 4 Flash 0731 (2-bit S) | 1,361 / 42.3 | 1,316 / 41.7 | 1,237 / 40.9 | 924 / 36.7 |
 | DeepSeek 4.1 Flash 1017 (2-bit S) | 417 / 24.1 | 416 / 21.5 | 418 / 22.4 | 424 / 22.4 |
 | Inkling 2 Small (2-bit S) | 278 / 15.4 | 282 / 15.4 | 273 / 13.4 | 277 / 14.9 |
@@ -101,7 +100,6 @@ On the M5 Max, the DeepSeek 4.1 Flash 1017 readings set Weights Streaming to 56 
 
 | Model | 8K already in context | 16K already in context | 32K already in context | 128K already in context |
 | --- | --- | --- | --- | --- |
-| Qwen 3.8 27B (4-bit S) | 2,689 / 54.5 | 2,247 / 44.0 | 1,988 / 33.2 | 962 / 12.2 |
 | DeepSeek 4 Flash 0731 (2-bit S) | 3,384 / 56.2 | 3,265 / 55.9 | 3,039 / 54.7 | 2,087 / 50.4 |
 | DeepSeek 4.1 Flash 1017 (2-bit S) | 4,600 / 58.9 | 4,507 / 58.6 | 4,431 / 57.9 | 3,840 / 56.1 |
 | GLM 5.3 Flash (4-bit S) | 2,687 / 56.1 | 2,654 / 56.0 | 2,619 / 55.7 | 2,332 / 54.5 |
@@ -300,7 +298,7 @@ To measure your own Mac, open Model Speed in the app, or run the same measuremen
 
 ```bash
 bazel run -c opt //Apps/LocalCode:LocalCodeCLI -- speedometer \
-  --model qwen_3.8_27b_i4x.ckpt --result-json /path/to/speed.json
+  --model qwen_4_35b_a3b_i4x.ckpt --result-json /path/to/speed.json
 ```
 
 ### Benchmarks
@@ -359,9 +357,81 @@ Sizes leave out the engram table and the MTP layers. The checkpoints store the e
 
 </details>
 
+### Qwen 4 35B A3B
+
+#### Quantization Quality
+
+Local Code's **4-bit S** has 5.94 GB more text weights than **2-bit S**. On Wiki10k, 4-bit S has 53% lower KL divergence and agrees with the original model's top prediction 89.08% of the time, up from 84.18%. On conversation traces, the gap is smaller. KLD falls by 26% and top-1 agreement rises from 91.86% to 93.12%.
+
+Top-1 agreement measures how often a checkpoint and the original model pick the same most likely next token. KLD compares their probabilities across all 248,077 tokens. We computed the original BF16 model's predictions in FP32 and scored each checkpoint on the same 45,580 positions. Wiki10k and Frankenstein17k contribute 10,000 and 17,000 positions. The other 18,580 are assistant tokens from 35 conversations, including reasoning, answers and tool calls.
+
+The charts count text weights in decimal GB, excluding vision, draft weights and the n-gram table. **The two Local Code runs used different n-gram tables.** The 2-bit S run used the checkpoint trained on 2,120 responses and the current 21.12 GB FP8 table. The 4-bit S run used the earlier 40.96 GB FP16 table. Both downloads now use the FP8 table.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-qwen4-35b-a3b-wiki10k-vs-size-dark.svg">
+  <img alt="KL divergence on Wiki10k against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/kld-qwen4-35b-a3b-wiki10k-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-qwen4-35b-a3b-conversation-traces-vs-size-dark.svg">
+  <img alt="KL divergence on assistant tokens in 35 conversations against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/kld-qwen4-35b-a3b-conversation-traces-vs-size-light.svg">
+</picture>
+
+Local Code 2-bit S and Unsloth UD-IQ2_S each use about 13.53 GB of text weights. Both agree with the original on about 84% of Wiki10k. On assistant tokens, 2-bit S has 13% lower KLD than UD-IQ2_S. Unsloth UD-Q3_K_XL is 0.61 GB smaller than 4-bit S and has lower KLD on all three datasets.
+
+<details>
+<summary>All ten checkpoints, Frankenstein17k and top-1 charts</summary>
+
+Each result gives KLD in nats per token (lower is better) followed by top-1 agreement (higher is better). The n-gram sizes are those used for scoring. Local Code ran its own checkpoints, llama.cpp ran the Unsloth GGUFs and oMLX ran the MLX checkpoints.
+
+| Checkpoint | Text weights | N-grams | Wiki10k | Frankenstein17k | Conversation traces |
+| --- | --- | --- | --- | --- | --- |
+| Unsloth UD-IQ2_XS | 12.46 GB | 11.52 GB | 0.18176 / 82.27% | 0.27645 / 90.40% | 0.08621 / 90.17% |
+| oMLX oQ2h v2 | 13.18 GB | 12.80 GB | 0.17528 / 83.78% | 0.30847 / 90.09% | 0.07159 / 91.16% |
+| Unsloth UD-IQ2_S | 13.52 GB | 11.52 GB | 0.14912 / 84.07% | 0.22891 / 91.48% | 0.06796 / 91.31% |
+| **Local Code 2-bit S** | 13.53 GB | 21.12 GB | 0.15220 / 84.18% | 0.24826 / 91.42% | 0.05893 / 91.86% |
+| oMLX oQ3h v2 | 16.77 GB | 12.80 GB | 0.08210 / 88.38% | 0.15299 / 93.63% | 0.04634 / 93.36% |
+| Unsloth UD-Q3_K_XL | 18.86 GB | 11.52 GB | 0.05971 / 89.69% | 0.09721 / 94.94% | 0.03344 / 94.02% |
+| **Local Code 4-bit S** | 19.47 GB | 40.96 GB | 0.07165 / 89.08% | 0.10837 / 94.65% | 0.04376 / 93.12% |
+| oMLX oQ4h v2 | 21.00 GB | 12.80 GB | 0.04640 / 90.95% | 0.09632 / 95.05% | 0.03020 / 94.56% |
+| oMLX oQ4e | 21.01 GB | 12.80 GB | 0.06233 / 89.62% | 0.12530 / 94.31% | 0.03740 / 94.10% |
+| Unsloth UD-Q4_K_XL | 24.11 GB | 11.52 GB | 0.03747 / 92.17% | 0.07199 / 95.79% | 0.02724 / 94.67% |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-qwen4-35b-a3b-frankenstein-vs-size-dark.svg">
+  <img alt="KL divergence on Frankenstein17k against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/kld-qwen4-35b-a3b-frankenstein-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-qwen4-35b-a3b-wiki10k-vs-size-dark.svg">
+  <img alt="Top-1 agreement on Wiki10k against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/top1-qwen4-35b-a3b-wiki10k-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-qwen4-35b-a3b-frankenstein-vs-size-dark.svg">
+  <img alt="Top-1 agreement on Frankenstein17k against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/top1-qwen4-35b-a3b-frankenstein-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-qwen4-35b-a3b-conversation-traces-vs-size-dark.svg">
+  <img alt="Top-1 agreement on assistant tokens in 35 conversations against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/top1-qwen4-35b-a3b-conversation-traces-vs-size-light.svg">
+</picture>
+
+</details>
+
+<details>
+<summary>Qwen 3.8 27B (deprecated)</summary>
+
 ### Qwen 3.8 27B
 
-Qwen 3.8 27B is a small model that understands images, and it is strong at coding and long-horizon work.
+Local Code previously offered this text and image model in 2-bit S (9.6 GB), 4-bit S (21.3 GB) and 8-bit S (29.2 GB).
+
+We measured 4-bit S with the same [Mac speed test](#performance-on-macs). Each cell shows prefill / decode in tokens per second.
+
+| Mac | 8K already in context | 16K already in context | 32K already in context | 128K already in context |
+| --- | --- | --- | --- | --- |
+| M5 Max, 128 GB | 1,450 / 40.4 | 1,296 / 35.0 | 1,005 / 27.9 | 456 / 13.5 |
+| M5 Ultra, 256 GB | 2,689 / 54.5 | 2,247 / 44.0 | 1,988 / 33.2 | 962 / 12.2 |
 
 #### Prefill Speed
 
@@ -415,6 +485,10 @@ The faster attention doesn't cost accuracy on long inputs. On a 150-question sub
 | Splash, BF16 KV cache | 107/150 (71.3%) |
 | Splash, Int8 KV cache | 107/150 (71.3%) |
 
+On the same subset, Inkling 2 Mini scored 111/150 (2-bit S) and 115/150 (4-bit S). Its model card reports 66.9% for Inkling 2 Mini and 52.3% for Qwen 3.8 27B on all 503 questions.
+
+</details>
+
 ### Inkling 2 Mini
 
 Inkling 2 Mini is the model Local Code suggests for devices with less than 64 GB of memory: 2-bit S under 32 GB, including iPhones and iPads, and 4-bit S from 32 GB.
@@ -428,9 +502,7 @@ Inkling 2 Mini is the model Local Code suggests for devices with less than 64 GB
 
 Both checkpoints ran at thinking effort 0.99, with a budget of 262,144 thinking tokens and the DSpark draft model. Answers that pick no letter count as wrong, on LongBench v2 five for 2-bit S and two for 4-bit S.
 
-The LongBench v2 subset is the one in [Qwen 3.8 27B's accuracy results](#accuracy), where Qwen 3.8 27B (4-bit S) scores 106/150 (70.7%). The model card reports LongBench v2 on all 503 questions: 66.9% for Inkling 2 Mini and 52.3% for Qwen 3.8 27B. So the subset is easier than the full set, and scores on it compare only with each other.
-
-The differences between 2-bit S and 4-bit S are within noise. On GPQA Diamond, 10 questions were answered correctly only by 2-bit S, and 10 only by 4-bit S. On LongBench v2, 5 were answered correctly only by 2-bit S, and 9 only by 4-bit S. These benchmarks can't separate the two checkpoints. KL divergence, below, separates them on Wiki10k, but hardly on conversation traces.
+The LongBench v2 subset is easier than the full set of 503 questions, on which the model card reports 66.9% for Inkling 2 Mini. Compare the subset scores only with other runs on the same 150 questions.
 
 Average reasoning tokens per attempt:
 
@@ -443,7 +515,7 @@ The LongBench v2 prompts average 105,155 tokens, and the longest is 375,733.
 
 #### Quantization Quality
 
-These charts compare the KLD of Inkling 2 Mini quantizations against the size of their text weights, on the same two datasets as for [DeepSeek 4.1 Flash 1017](#quantization-quality): Wiki10k, and conversation traces (only assistant tokens). Besides Local Code's checkpoints, they show Unsloth's and Atomic Chat's GGUF checkpoints of similar sizes, oMLX's oQ4e MLX checkpoint, and Atomic Chat's smallest one, AD-IQ1_S, which is also made to run on an iPhone.
+These charts compare the KLD of Inkling 2 Mini quantizations against the size of their text weights, on the same two datasets as for [DeepSeek 4.1 Flash 1017](#quantization-quality). The 4-bit S measurements here use NVFP4 for the experts' down projections in layers 0 through 19.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-inkling2-mini-wiki10k-vs-size-dark.svg">
@@ -457,27 +529,21 @@ These charts compare the KLD of Inkling 2 Mini quantizations against the size of
 
 Sizes leave out the vision encoder, which the GGUF checkpoints keep in a separate file, and oQ4e's draft model. KLD is measured against the original checkpoint, its NVFP4, MXFP8 and BF16 weights computed in FP32. Local Code ran its own checkpoints, llama.cpp (b12728, Metal) ran the GGUF checkpoints, and oMLX 0.8.4 ran oQ4e with its default settings, all fed one token at a time. Wiki10k here is the first 10,000 tokens of its text in Inkling 2 Mini's tokenizer. The conversation traces are 35 conversations from agent and tool-calling datasets, in Inkling 2 Mini's chat template, with 20,494 assistant tokens.
 
-2-bit S has no other checkpoint near its size here, and 4-bit S trails the others of about its size:
+**2-bit S uses 4.64 GB less than 4-bit S.** Its KLD on Wiki10k is nearly twice as high. On conversation traces, both agree with the original model's top prediction about 97% of the time. Unsloth UD-Q3_K_XL is 0.91 GB smaller than 4-bit S and has lower KLD on both datasets.
 
-- **2-bit S has 1.4 times AD-IQ3_S's KLD on Wiki10k, but 0.8 times on conversation traces**, and is 3.4 GB smaller. UD-Q3_K_XL, which is 3.7 GB larger than 2-bit S, has less KLD on both: 2-bit S has 2.1 times its KLD on Wiki10k and 1.7 times on conversation traces.
-- **2-bit S about equals 4-bit S on conversation traces, but has 1.8 times its KLD on Wiki10k**, and is 6.0 GB smaller. 2-bit S has 3.0 times as much KLD on Wiki10k as on conversation traces, and the other checkpoints 1.4 to 2.4 times.
-- **4-bit S has about 20% less KLD than AD-IQ3_S, but more than UD-Q3_K_XL**, which is 2.3 GB smaller. AD-Q4_K and UD-Q4_K_M are 0.6 and 0.7 GB larger than 4-bit S, and have about a half and a fifth of its KLD. oQ4e is 0.3 GB smaller than 4-bit S, and has about a third of its KLD on Wiki10k and a quarter on conversation traces.
-- **AD-IQ1_S is 3.0 GB smaller than 2-bit S, with 8.9 times its KLD on Wiki10k and 13.6 times on conversation traces.** Its top-1 agreement, how often its most likely next token is the original's, is 79.9% and 88.1%, against 92.8% and 97.0% for 2-bit S. On an iPhone, Local Code keeps 2.3 to 6 GB of 2-bit S's experts in memory and streams the rest (see [Models](#models)).
+**How the checkpoints store the experts.** Inkling 2 Mini ships the experts in layers 0 through 19 in NVFP4. Local Code's 4-bit S keeps the original 4-bit values for the down projections and converts their scales. It uses IQ3_XXS for the gate and up projections. Each expert uses its full width of 1,152 without padding. Local Code's 2-bit S uses FTQ (fused trellis quantization) at 1.9 to 3.6 bits per expert weight.
 
-Part of the difference is in how the experts are stored:
+UD-Q4_K_M and oQ4e keep all three projections in the original NVFP4 encoding. UD-Q3_K_XL keeps the down projections in all 20 layers and the gate and up projections in 12 of them. Atomic Chat's AD-IQ1_S is 3.0 GB smaller than 2-bit S, with 8.9 times its KLD on Wiki10k and 13.6 times on conversation traces.
 
-- **Some checkpoints keep original weights.** Inkling 2 Mini is released with the experts of layers 0 to 19 in NVFP4, a 4-bit format. UD-Q4_K_M and oQ4e keep all of them in that encoding. UD-Q3_K_XL keeps all of their down projections, and the gate and up projections of 12 of the 20 layers. So those weights match the original exactly. Local Code and Atomic Chat quantize every expert again. In layers 0 to 19, 4-bit S stores the gate and up projections in IQ3_XXS and the down projections in Q4_K. 2-bit S stores its experts in FTQ (fused trellis quantization), at 1.9 to 3.6 bits a weight.
-- **Local Code pads the experts of 4-bit S.** Each expert is padded from 1,152 to 1,280 intermediate rows so that Local Code's Metal kernels can run it. The padding is zeros and doesn't change the outputs, but it takes about 1.4 GB of 4-bit S. 2-bit S isn't padded.
-
-Local Code calibrated 4-bit S with per-layer gains fitted on Wiki10k's tokens 2,048 to 9,999. The table below also gives the KLD on the first 2,048 tokens alone, which that calibration didn't use. The checkpoints rank the same there as on all of Wiki10k.
+Local Code fitted per-layer gains on Wiki10k tokens 2,048 through 9,999. The table also reports KLD on the first 2,048 tokens, which that fit left out.
 
 <details>
-<summary>Data</summary>
+<summary>Data and top-1 agreement charts</summary>
 
 | Checkpoint | Size of text weights | KLD, Wiki10k | Top-1 agreement, Wiki10k | KLD, Wiki10k's first 2,048 tokens | KLD, conversation traces (only assistant tokens) | Top-1 agreement, conversation traces |
 | --- | --- | --- | --- | --- | --- | --- |
 | Local Code 2-bit S | 9.89 GB | 0.029404 | 92.84% | 0.034487 | 0.0099212 | 96.98% |
-| Local Code 4-bit S | 15.92 GB | 0.016352 | 94.34% | 0.019385 | 0.010058 | 96.54% |
+| Local Code 4-bit S | 14.53 GB | 0.014912 | 94.89% | 0.017832 | 0.0089653 | 96.81% |
 | Unsloth UD-Q3_K_XL | 13.62 GB | 0.014054 | 94.85% | 0.015083 | 0.0058489 | 97.57% |
 | Unsloth UD-Q4_K_M | 16.60 GB | 0.0028684 | 97.69% | 0.0029558 | 0.0020138 | 98.61% |
 | Atomic Chat AD-IQ1_S | 6.87 GB | 0.26164 | 79.88% | 0.26705 | 0.13484 | 88.14% |
@@ -490,7 +556,7 @@ KLD and top-1 agreement on conversation traces, by kind of assistant token:
 | Checkpoint | Thinking (10,860 tokens) | Answers (6,623 tokens) | Tool calls (2,445 tokens) | Template tokens (566 tokens) |
 | --- | --- | --- | --- | --- |
 | Local Code 2-bit S | 0.0097721 / 96.52% | 0.011660 / 96.74% | 0.0053208 / 99.22% | 0.012306 / 98.94% |
-| Local Code 4-bit S | 0.010527 / 96.00% | 0.010822 / 96.27% | 0.0050197 / 99.18% | 0.013888 / 98.41% |
+| Local Code 4-bit S | 0.0092746 / 96.31% | 0.0098795 / 96.62% | 0.0046516 / 99.10% | 0.010967 / 98.76% |
 | Unsloth UD-Q3_K_XL | 0.0058833 / 97.11% | 0.0062806 / 97.54% | 0.0043128 / 99.47% | 0.0067723 / 98.76% |
 | Unsloth UD-Q4_K_M | 0.0020598 / 98.47% | 0.0021876 / 98.49% | 0.0014036 / 99.43% | 0.0017353 / 99.29% |
 | Atomic Chat AD-IQ1_S | 0.13747 / 86.18% | 0.15659 / 87.26% | 0.062276 / 97.22% | 0.14353 / 96.82% |
@@ -499,6 +565,16 @@ KLD and top-1 agreement on conversation traces, by kind of assistant token:
 | oMLX oQ4e | 0.0025945 / 98.12% | 0.0028087 / 98.37% | 0.0015199 / 99.59% | 0.0026982 / 99.47% |
 
 Thinking is the model's reasoning, and answers are the text it writes outside of thinking and tool calls. Tool calls are each call's tool name and JSON arguments. Template tokens are the chat template's special tokens, such as the ones that open and close each message.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-inkling2-mini-wiki10k-vs-size-dark.svg">
+  <img alt="Top-1 agreement on Wiki10k against text weight size for Inkling 2 Mini. The table above gives the exact results." src=".github/images/top1-inkling2-mini-wiki10k-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-inkling2-mini-conversation-traces-vs-size-dark.svg">
+  <img alt="Top-1 agreement on assistant tokens in 35 conversations against text weight size for Inkling 2 Mini. The table above gives the exact results." src=".github/images/top1-inkling2-mini-conversation-traces-vs-size-light.svg">
+</picture>
 
 </details>
 
@@ -560,7 +636,7 @@ The Mac app is a Mac Catalyst build that needs a patched version of Bazel, which
 ```bash
 bazel run //Apps/LocalCode:LocalCodeCLI -- models
 bazel run //Apps/LocalCode:LocalCodeCLI -- local-agent \
-  --model qwen_3.8_27b_i4x.ckpt --project /path/to/project \
+  --model qwen_4_35b_a3b_i4x.ckpt --project /path/to/project \
   --message 'Review the parser and fix the failing tests.'
 ```
 
