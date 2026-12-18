@@ -32,6 +32,107 @@ final class MTTypesetterTests: XCTestCase {
     try super.tearDownWithError()
   }
 
+  private func textLine(_ latex: String) throws -> MTMathListDisplay {
+    let list = try XCTUnwrap(MTMathListBuilder.build(fromString: latex), latex)
+    return try XCTUnwrap(MTTypesetter.createLineForMathList(list, font: font, style: .text), latex)
+  }
+
+  func testSizedDelimitersGrowAndStaySeparateFromAdjacentLetters() throws {
+    var previousHeight: CGFloat = 0
+    for command in ["", "\\big", "\\Big", "\\bigg", "\\Bigg"] {
+      let display = try textLine("a\(command)[x\(command)]b")
+      let height = display.ascent + display.descent
+      XCTAssertGreaterThan(height, previousHeight, command)
+      previousHeight = height
+      if !command.isEmpty {
+        XCTAssertEqual(display.subDisplays.count, 5, command)
+      }
+    }
+  }
+
+  func testSizedDelimiterVariants() throws {
+    // Latin Modern's parentheses are slightly shorter than the corresponding brackets.
+    for (command, height, slashHeight, barHeight) in [
+      ("\\big", 1.1, 1.310, 1.202), ("\\Big", 1.8, 1.716, 1.734),
+      ("\\bigg", 2.4, 2.248, 2.502), ("\\Bigg", 3.0, 2.944, 3.004),
+    ] {
+      for (symbol, expected) in [
+        ("(", height), (")", height), ("]", height), ("/", slashHeight),
+        ("\\backslash", slashHeight), ("|", barHeight),
+      ] {
+        let latex = command + symbol
+        let line = try textLine(latex)
+        let glyph = try XCTUnwrap(line.subDisplays.first as? MTGlyphDisplay, latex)
+        XCTAssertEqual(
+          (glyph.ascent + glyph.descent) / font.fontSize, expected, accuracy: 0.011, latex)
+      }
+      let pair = try textLine("\(command)(x\(command)]")
+      let left = try XCTUnwrap(pair.subDisplays.first)
+      let right = try XCTUnwrap(pair.subDisplays.last)
+      XCTAssertEqual(
+        left.ascent + left.descent, right.ascent + right.descent,
+        accuracy: font.fontSize * 0.011, command)
+    }
+  }
+
+  func testSizedDelimiterSpacing() throws {
+    let mu = font.mathTable!.muUnit
+    // An opening delimiter makes the minus unary, removing the two binary operator spaces.
+    XCTAssertEqual(
+      try textLine(#"\big(-x\big)"#).width - textLine(#"\bigl(-x\bigr)"#).width,
+      8 * mu, accuracy: 0.001)
+    for delimiter in ["|", "."] {
+      XCTAssertEqual(
+        try textLine("a\\Bigm\(delimiter)b").width - textLine("a\\Big\(delimiter)b").width,
+        10 * mu, accuracy: 0.001, delimiter)
+    }
+  }
+
+  func testSizedDelimiterScripts() throws {
+    for latex in [#"\Bigr]^{2}"#, #"\Big|_{0}^{1}"#, #"\Big._0^1"#] {
+      let line = try textLine(latex)
+      let base = try XCTUnwrap(line.subDisplays.first)
+      XCTAssertTrue(base.hasScript, latex)
+      let scripts = line.subDisplays.compactMap { $0 as? MTMathListDisplay }
+      XCTAssertEqual(scripts.count, latex.contains("_") ? 2 : 1, latex)
+      for script in scripts {
+        XCTAssertEqual(script.position.x, base.width, accuracy: 0.001, latex)
+        if script.type == .superscript {
+          XCTAssertGreaterThan(script.position.y, 0, latex)
+        } else {
+          XCTAssertLessThan(script.position.y, 0, latex)
+        }
+      }
+    }
+    let small = try textLine(#"\big._0^1"#)
+    let large = try textLine(#"\Bigg._0^1"#)
+    let base = try XCTUnwrap(large.subDisplays.first)
+    XCTAssertEqual(base.width, 0)
+    XCTAssertEqual(base.ascent + base.descent, 3 * font.fontSize, accuracy: 0.001)
+    XCTAssertEqual((base.ascent - base.descent) / 2, font.mathTable!.axisHeight, accuracy: 0.001)
+    let smallScripts = small.subDisplays.compactMap { $0 as? MTMathListDisplay }
+    let largeScripts = large.subDisplays.compactMap { $0 as? MTMathListDisplay }
+    XCTAssertEqual(smallScripts.map(\.type), [.superscript, .ssubscript])
+    XCTAssertEqual(largeScripts.map(\.type), [.superscript, .ssubscript])
+    for (smallScript, largeScript) in zip(smallScripts, largeScripts) {
+      XCTAssertGreaterThan(abs(largeScript.position.y), abs(smallScript.position.y))
+    }
+  }
+
+  func testCircularSegmentEquations() throws {
+    for latex in [
+      #"S_1=\tfrac12\cdot 2^2\big[(\tfrac{\pi}{2}+\alpha)-0.8\big]=\pi+2\alpha-1.6\approx 2.8286"#,
+      #"S_2=\tfrac12\cdot 4^2\big[(\tfrac{\pi}{2}-\alpha)-0.8\big]=4\pi-8\alpha-6.4\approx 1.0184"#,
+    ] {
+      let display = try textLine(latex)
+      let brackets = display.subDisplays.compactMap { $0 as? MTGlyphDisplay }
+      XCTAssertEqual(brackets.count, 2)
+      for bracket in brackets {
+        XCTAssertGreaterThan(bracket.ascent + bracket.descent, font.fontSize)
+      }
+    }
+  }
+
   func testSimpleVariable() throws {
     let mathList = MTMathList()
     mathList.add(MTMathAtomFactory.atom(forCharacter: "x"))

@@ -2333,14 +2333,47 @@ final class MTMathListBuilderTests: XCTestCase {
       var error: NSError? = nil
       let list = MTMathListBuilder.build(fromString: latex, error: &error)
 
-      if list == nil || error != nil {
-        throw XCTSkip(
-          "Manual delimiter sizing (\\big, \\Big, \\bigg, \\Bigg) not implemented: \(desc). Error: \(error?.localizedDescription ?? "nil result")"
-        )
-      }
-
+      XCTAssertNil(error, desc)
       let unwrappedList = try XCTUnwrap(list, "Should parse: \(desc)")
-      XCTAssertTrue(unwrappedList.atoms.count >= 1, "\(desc) should have atoms")
+      XCTAssertEqual(unwrappedList.atoms.map(\.type), [.ordinary, .variable, .ordinary], desc)
+      XCTAssertEqual(
+        MTMathListBuilder.mathListToString(unwrappedList.finalized),
+        latex.replacingOccurrences(of: " ", with: ""), desc)
+    }
+  }
+
+  func testSizedDelimiterSpacingAndScripts() throws {
+    let latex = #"\Bigl[x\Bigm|y\Bigr]^{2}"#
+    let list = try XCTUnwrap(MTMathListBuilder.build(fromString: latex))
+    XCTAssertEqual(list.atoms.map(\.type), [.open, .variable, .relation, .variable, .close])
+    XCTAssertEqual(MTMathListBuilder.mathListToString(list.finalized), latex)
+
+    // A single delimiter is valid and a named delimiter must stay separate from the next letter.
+    let single = try XCTUnwrap(MTMathListBuilder.build(fromString: #"\big\lfloor x"#))
+    XCTAssertEqual(MTMathListBuilder.mathListToString(single), #"\big\lfloor x"#)
+  }
+
+  func testBracedSizedDelimiters() throws {
+    for (latex, canonical) in [
+      (#"\big{(}"#, #"\big("#), (#"\Big{[}"#, #"\Big["#), (#"\bigg{\|}"#, #"\bigg\|"#),
+      (#"\big{\{}"#, #"\big\{"#), (#"\Bigg{\}}"#, #"\Bigg\}"#),
+      (#"\bigl { ( }x\bigm{|}y\bigr{)}^2"#, #"\bigl(x\bigm|y\bigr)^{2}"#),
+    ] {
+      let list = try XCTUnwrap(MTMathListBuilder.build(fromString: latex), latex)
+      XCTAssertEqual(MTMathListBuilder.mathListToString(list), canonical, latex)
+    }
+  }
+
+  func testSizedDelimiterErrors() {
+    for (latex, expected) in [
+      (#"\big"#, MTParseErrors.missingDelimiter), (#"\Bigg x"#, .invalidDelimiter),
+      (#"{\big}"#, .missingDelimiter), (#"\Big{ }"#, .missingDelimiter),
+      (#"\bigg{("#, .mismatchBraces), (#"\Bigl{xy}"#, .invalidDelimiter),
+      (#"\big{{}"#, .invalidDelimiter), (#"\big{(x}"#, .mismatchBraces),
+    ] {
+      var error: NSError?
+      XCTAssertNil(MTMathListBuilder.build(fromString: latex, error: &error))
+      XCTAssertEqual(error?.code, expected.rawValue, latex)
     }
   }
 

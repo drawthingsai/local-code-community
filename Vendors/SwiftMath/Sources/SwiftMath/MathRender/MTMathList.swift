@@ -332,6 +332,26 @@ func isNotBinaryOperator(_ prevNode: MTMathAtom?) -> Bool {
   return prevNode.type.isNotBinaryOperator()
 }
 
+/// A fixed-size delimiter whose atom type controls spacing independently of its size.
+final class MTSizedDelimiter: MTMathAtom {
+  let heightInEm: CGFloat
+  let command: String
+
+  init(type: MTMathAtomType, value: String, heightInEm: CGFloat, command: String) {
+    self.heightInEm = heightInEm
+    self.command = command
+    super.init(type: type, value: value)
+  }
+
+  private init(_ delimiter: MTSizedDelimiter) {
+    heightInEm = delimiter.heightInEm
+    command = delimiter.command
+    super.init(delimiter)
+  }
+
+  override func copy() -> MTMathAtom { MTSizedDelimiter(self) }
+}
+
 // MARK: - MTFraction
 
 public class MTFraction: MTMathAtom {

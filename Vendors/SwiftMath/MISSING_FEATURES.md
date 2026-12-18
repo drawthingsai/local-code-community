@@ -2,7 +2,7 @@
 
 This document lists LaTeX features that are **not yet implemented** in SwiftMath, based on comprehensive testing against the LaTeX Mathematics reference.
 
-## Summary
+## Summary (upstream snapshot)
 
 - **Total Features Tested**: 12
 - **Fully Implemented**: 7 (58%)
@@ -56,9 +56,9 @@ This document lists LaTeX features that are **not yet implemented** in SwiftMath
 
 ---
 
-### 4. ❌ Manual Delimiter Sizing: `\big`, `\Big`, `\bigg`, `\Bigg`
-**Status**: ❌ Not Implemented
-**Error**: `Invalid command \big`
+### 4. ✅ Manual Delimiter Sizing
+The vendored copy supports `\big`, `\Big`, `\bigg`, and `\Bigg`. Each command sizes one
+delimiter independently. Add `l`, `r`, or `m` for opening, closing, or relation spacing.
 
 **Description**: Manually control delimiter sizes (4 levels beyond normal)
 
@@ -200,11 +200,10 @@ x \, y \: z \; w                  % mixed spacing
 
 ### Remaining High Priority Features
 1. **Spacing commands** (`\,`, `\:`, `\;`, `\!`) - Used in almost all advanced math
-2. **Manual delimiter sizing** (`\big`, etc.) - Common in published mathematics
-3. **`\middle`** - Useful for conditional notation
+2. **`\middle`** - Useful for conditional notation
 
 ### Remaining Medium Priority Features
-4. **`\boldsymbol`** - Important for vector notation with Greek letters
+3. **`\boldsymbol`** - Important for vector notation with Greek letters
 
 ---
 
@@ -217,7 +216,7 @@ All tests use the `MTMathListBuilder.build(fromString:error:)` API and automatic
 - `testDisplayStyle()` - ✅ Passed (IMPLEMENTED)
 - `testMiddleDelimiter()` - ⏭️ Skipped (not implemented)
 - `testSubstack()` - ✅ Passed (IMPLEMENTED)
-- `testManualDelimiterSizing()` - ⏭️ Skipped (not implemented)
+- `testManualDelimiterSizing()` - ✅ Passed in the vendored copy
 - `testSpacingCommands()` - ⏭️ Skipped (not implemented)
 - `testMultipleIntegrals()` - ✅ Passed (IMPLEMENTED)
 - `testContinuedFractions()` - ✅ Passed (IMPLEMENTED)
@@ -232,11 +231,6 @@ All tests use the `MTMathListBuilder.build(fromString:error:)` API and automatic
 ### For `\middle`:
 - Needs integration with existing `\left...\right` delimiter pairing system
 - Should support all delimiter types that work with `\left` and `\right`
-
-### For Manual Sizing (`\big`, etc.):
-- Needs 4 size levels beyond normal
-- Each size approximately 1.2x the previous
-- Should work with all delimiter types
 
 ### For Spacing Commands:
 - Need to insert proper `MTMathSpace` atoms

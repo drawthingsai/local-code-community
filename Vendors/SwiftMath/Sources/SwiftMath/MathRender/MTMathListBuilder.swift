@@ -35,9 +35,9 @@ enum MTParseErrors: Int {
   case invalidCommand
   /// An expected character such as ] was not found.
   case characterNotFound
-  /// The \left or \right command was not followed by a delimiter.
+  /// A delimiter command was not followed by a delimiter.
   case missingDelimiter
-  /// The delimiter following \left or \right was not a valid delimiter.
+  /// The delimiter following a delimiter command was invalid.
   case invalidDelimiter
   /// There is no \right corresponding to the \left command.
   case missingRight
@@ -165,6 +165,18 @@ public struct MTMathListBuilder {
     18: "quad",
     36: "qquad",
   ]
+
+  private static let sizedDelimiters: [String: (heightInEm: CGFloat, type: MTMathAtomType)] = {
+    var commands = [String: (CGFloat, MTMathAtomType)]()
+    let heights: [String: CGFloat] = ["big": 1.2, "Big": 1.8, "bigg": 2.4, "Bigg": 3.0]
+    for (name, height) in heights {
+      commands[name] = (height, .ordinary)
+      commands[name + "l"] = (height, .open)
+      commands[name + "r"] = (height, .close)
+      commands[name + "m"] = (height, .relation)
+    }
+    return commands
+  }()
 
   public static let styleToCommands: [MTLineStyle: String] = [
     .display: "displaystyle",
@@ -637,6 +649,10 @@ public struct MTMathListBuilder {
               str += "\\\(command) "
             }
           }
+        } else if let delimiter = atom as? MTSizedDelimiter {
+          let symbol = delimToString(name: MTMathAtomFactory.delimValueToName[delimiter.nucleus])
+          str += "\\\(delimiter.command)\(symbol)"
+          if symbol.last?.isLetter == true { str += " " }
         } else if atom.nucleus.isEmpty {
           str += "{}"
         } else if atom.nucleus == "\u{2236}" {
@@ -669,7 +685,11 @@ public struct MTMathListBuilder {
   }
 
   public static func delimToString(delim: MTMathAtom) -> String {
-    if let command = MTMathAtomFactory.getDelimiterName(of: delim) {
+    delimToString(name: MTMathAtomFactory.getDelimiterName(of: delim))
+  }
+
+  private static func delimToString(name: String?) -> String {
+    if let command = name {
       let singleChars = ["(", ")", "[", "]", "<", ">", "|", ".", "/"]
       if singleChars.contains(command) {
         return command
@@ -685,6 +705,26 @@ public struct MTMathListBuilder {
   mutating func atomForCommand(_ command: String) -> MTMathAtom? {
     if let atom = MTMathAtomFactory.atom(forLatexSymbol: command) {
       return atom
+    }
+    if let size = Self.sizedDelimiters[command] {
+      // Unlike \left and \right, sizing macros accept a braced argument.
+      let braced = expectCharacter("{")
+      skipSpaces()
+      guard hasCharacters, string[currentCharIndex] != "}" else {
+        setError(.missingDelimiter, message: "Missing delimiter for \\\(command)")
+        return nil
+      }
+      if string[currentCharIndex] == "{" {
+        setError(.invalidDelimiter, message: "Use \\{ for a literal brace")
+        return nil
+      }
+      guard let boundary = getBoundaryAtom(command) else { return nil }
+      if braced && !expectCharacter("}") {
+        setError(.mismatchBraces, message: "Missing closing brace for \\\(command)")
+        return nil
+      }
+      return MTSizedDelimiter(
+        type: size.type, value: boundary.nucleus, heightInEm: size.heightInEm, command: command)
     }
     if let accent = MTMathAtomFactory.accent(withName: command) {
       // The command is an accent

@@ -469,11 +469,12 @@ class MTTypesetter {
         atom.type = .ordinary
       }
 
-      if atom.type == .ordinary {
+      // A plain \big has ordinary spacing but needs its own glyph.
+      if atom.type == .ordinary && !(atom is MTSizedDelimiter) {
         // This is Rule 14 to merge ordinary characters.
         // combine ordinary atoms together
         if prevNode != nil && prevNode.type == .ordinary && prevNode.subScript == nil
-          && prevNode.superScript == nil
+          && prevNode.superScript == nil && !(prevNode is MTSizedDelimiter)
         {
           prevNode.fuse(with: atom)
           // skip the current node, we are done here.
@@ -831,6 +832,33 @@ class MTTypesetter {
       // A table doesn't have subscripts or superscripts
 
       case .ordinary, .binaryOperator, .relation, .open, .close, .placeholder, .punctuation:
+        if let delimiter = atom as? MTSizedDelimiter {
+          if currentLine.length > 0 {
+            addDisplayLine()
+          }
+          addInterElementSpace(prevNode, currentType: atom.type)
+          let height = delimiter.heightInEm * styleFont.fontSize
+          let glyph: MTDisplay
+          if delimiter.nucleus.isEmpty {
+            // A null delimiter still has a height for scripts and spacing on both sides.
+            glyph = MTDisplay()
+            glyph.ascent = height / 2 + styleFont.mathTable!.axisHeight
+            glyph.descent = height / 2 - styleFont.mathTable!.axisHeight
+          } else {
+            // Allow for ink bounds just below the nominal height. Keep fixed sizes
+            // proportional to the font rather than applying a point-based shortfall.
+            glyph = findGlyphForBoundary(
+              delimiter.nucleus, withHeight: height * Self.kDelimiterFactor / 1000)!
+          }
+          glyph.range = atom.indexRange
+          glyph.position = currentPosition
+          displayAtoms.append(glyph)
+          currentPosition.x += glyph.width
+          if atom.subScript != nil || atom.superScript != nil {
+            makeScripts(atom, display: glyph, index: UInt(atom.indexRange.location), delta: 0)
+          }
+          break
+        }
         // the rendering for all the rest is pretty similar
         // All we need is render the character and set the interelement space.
         if prevNode != nil {
