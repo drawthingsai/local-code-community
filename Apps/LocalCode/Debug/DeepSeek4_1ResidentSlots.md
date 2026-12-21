@@ -8,39 +8,55 @@ only. The 3-bit checkpoints still use 2-bit estimates and can exceed the listed 
 Minimal and 8 GiB share the 16 GiB pools. Disabled keeps all 384 experts in each of 40 layers.
 For pruned checkpoints, the loader caps each layer's slots at its remaining expert count.
 
-## 1214 i2x
+## 1214 i2x FTQ N48
 
-Fitted on 2026-12-17 for `deepseek_4.1_flash_1214_i2x.ckpt`, with the rowwise INT8 LM head
-(173,229,285,376 bytes, SHA-256 `d19834f3320aff8e0feaf1001a0698b3bccd98f80eb2f2c04d89f9f5ca19bfb6`).
+Fitted on 2026-12-21 for `deepseek_4.1_flash_1214_ftq_n48_g28_31_mxfp4_9d_lgain_head_i8x_ds4_trailer.ckpt`
+(170,364,559,360 bytes, SHA-256 `0045f57b10e564a83c215a49f341d96b5d3ba729c648afe20ddbf77d4bfaf2af`).
 The loader maps a 9,153,200,128-byte prefix. Inline text tensors add 1,877,440 bytes.
-The gate, up and down weights including scales take 9.35–13.57 MiB per expert depending
-on the layer. Each pool buffer is charged in 16 KiB pages. No layer is fully resident.
-These are weight budgets. KV caches, activations, staging and the optional drafter are extra.
+A routed expert takes 9.35–14.19 MiB including its scales. Each of the 111 FTQ projections
+adds one shared 1 KiB codebook. Nine down projections use MXFP4. Round each of the three
+buffers per layer to 16 KiB after adding any codebook. KV, activations, staging and the
+optional drafter are separate from the weights budget.
 
-The arrows compare the 1017 allocation with the refit on **the same 1214 routes and sizes**.
-MiB/token estimates logical expert reads. Actual SSD traffic and token throughput depend
-on the runtime and file cache.
+The arrows compare the December 17 allocation with the refit on the same FTQ N48
+routes and sizes. MiB/token estimates logical reads of routed expert weights.
+Physical SSD traffic and throughput depend on the runtime and file cache.
 
 | Tier GiB | Slots | Weight GiB | Fit hit | Category holdout | Decode hit | Decode MiB/token | SFT hit |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 16 | 760 | 15.983 | 56.11% | 56.03% | 56.41% → 57.97% | 1052.4 → 1017.4 | 52.46% → 54.07% |
-| 24 | 1,580 | 23.980 | 72.31% | 72.25% | 71.46% → 72.24% | 687.7 → 672.7 | 67.99% → 68.79% |
-| 32 | 2,400 | 31.998 | 81.24% | 81.15% | 80.14% → 80.59% | 478.1 → 470.5 | 77.36% → 77.76% |
-| 40 | 3,212 | 39.967 | 86.79% | 86.69% | 85.68% → 85.94% | 344.6 → 340.9 | 83.48% → 83.67% |
-| 48 | 4,028 | 47.967 | 90.46% | 90.37% | 89.43% → 89.68% | 254.8 → 250.5 | 87.60% → 87.80% |
-| 56 | 4,844 | 55.976 | 92.96% | 92.88% | 92.17% → 92.34% | 188.7 → 186.1 | 90.63% → 90.77% |
-| 64 | 5,656 | 63.973 | 94.74% | 94.67% | 94.19% → 94.29% | 140.4 → 138.9 | 92.89% → 92.99% |
-| 72 | 6,472 | 71.977 | 96.06% | 96.00% | 95.66% → 95.75% | 104.7 → 103.5 | 94.59% → 94.69% |
+| 16 | 772 | 15.991 | 56.32% | 56.25% | 57.19% → 57.53% | 1012.7 → 1007.3 | 54.14% → 54.47% |
+| 24 | 1,608 | 23.993 | 72.57% | 72.48% | 71.39% → 71.80% | 677.4 → 670.0 | 68.77% → 69.17% |
+| 32 | 2,440 | 31.978 | 81.45% | 81.40% | 79.91% → 80.27% | 476.6 → 469.3 | 77.71% → 78.09% |
+| 40 | 3,268 | 39.976 | 86.98% | 86.89% | 85.40% → 85.72% | 346.2 → 339.6 | 83.60% → 83.94% |
+| 48 | 4,100 | 47.996 | 90.63% | 90.53% | 89.26% → 89.55% | 254.5 → 248.8 | 87.75% → 88.05% |
+| 56 | 4,928 | 55.997 | 93.10% | 93.00% | 92.02% → 92.26% | 189.2 → 184.5 | 90.76% → 91.01% |
+| 64 | 5,752 | 63.970 | 94.85% | 94.79% | 94.03% → 94.24% | 141.6 → 137.4 | 92.96% → 93.19% |
+| 72 | 6,580 | 71.980 | 96.17% | 96.11% | 95.53% → 95.71% | 106.1 → 102.5 | 94.67% → 94.87% |
 
-The fit used the 2,345 think-mode records from the V4.1 imatrix corpus described below.
-After filtering, 1,005,217 tokens remained. Each pool warmed up on the first 1,000 tokens.
-The calibration replay tested pools from 8 to 380 slots in steps of four. Each step added
-slots to the layer with the most misses saved per byte that fit within the tier.
+Calibration used the same 2,345 think-mode records and 1,440,275 input tokens as the
+December 17 run. The simulator replayed 1,005,217 tokens after excluding
+the preamble, system spans and role markers. Each trace used its first 1,000 eligible tokens
+to warm the pools. With capacities from 8 through 380 in steps of four, each step prioritized
+the most misses saved per additional byte that fit. For category holdout, we excluded each
+category in turn from fitting and weighted the held-out hit rates by token count.
 
-The separate decode replay used 40,327 generated tokens from 48 prompts without DSpark.
-The SFT validation replay scored 17,866 assistant tokens from 35 conversations after warmup.
-At 16 GiB, refitting under the previous byte ceiling raised decode hits from 56.41% to
-56.47%. Using another 564 MiB within the tier raised the hit rate to 57.97%.
+We replayed the same 60 stratified prompts as the previous fit. With seed 42, a 1,024-token
+limit per prompt and DSpark off, 48 prompts produced 38,963 tokens. The other prompts ended
+on completed turns. We scored 37,963 decode tokens after warmup. A separate SFT replay
+used 35 conversations and scored 17,866 assistant tokens after warmup. User messages and tool
+responses provided context only.
+
+At 72 GiB, redistributing slots under the previous table's byte limit raised decode hits
+from 95.53% to 95.57%. Using another 856.9 MiB within the tier raised the hit rate to 95.71%.
+
+For local runs, `DeepSeek4_1Generate` looks up the catalog minor by filename. Pass a symlink
+named `deepseek_4.1_flash_1214_i2x.ckpt` pointing to the FTQ file. Its long development
+filename alone selects the 1017 fallback. On a deterministic smoke prompt, the previous
+and fitted generators at 16 and 72 GiB and the fully resident control all produced
+the same 64 token IDs.
+
+The shared table is calibrated for this store. On the 72 GiB tier the previous 1214 i2x and
+i3x layouts would use 73.31 and 89.30 GiB respectively, based on their saved tensor maps.
 
 ## 1017 i2x
 

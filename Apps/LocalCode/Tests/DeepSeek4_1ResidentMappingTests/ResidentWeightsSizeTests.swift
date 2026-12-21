@@ -83,7 +83,7 @@ final class ResidentWeightsSizeTests: XCTestCase {
 
   func testDeepSeek4_1SizeUsesMinorBeforeDownload() {
     let checkpoints: [(LLMVersion.Minor, UInt64)] = [
-      (._1017, Self.deepSeek4_1Checkpoint), (._1214, 173_229_285_376),
+      (._1017, Self.deepSeek4_1Checkpoint), (._1214, 170_364_559_360),
     ]
     for (minor, size) in checkpoints {
       let generator = DeepSeek4_1TextGenerator(

@@ -59,7 +59,7 @@ struct GLM5_3ContextCacheEvictionManager: ContextCacheEvictionManager {
       + draft.layers * 2 * (draft.windowRows - 1) * draft.keyValueWidth
       * MemoryLayout<Float16>.size
       + draft.blockSize * draft.targetLayers.count * configuration.hiddenSize
-      * MemoryLayout<Float>.size
+      * MemoryLayout<BFloat16>.size
       + 2 * MemoryLayout<Int32>.size
   }
 

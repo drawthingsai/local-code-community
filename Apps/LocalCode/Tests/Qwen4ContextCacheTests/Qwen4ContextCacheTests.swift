@@ -39,6 +39,81 @@ final class Qwen4ContextCacheTests: XCTestCase {
     return cache
   }
 
+  func testQwen4DFlash2DefaultsMatchCheckpoint() {
+    let draft = Qwen4DFlash2Configuration()
+    let target = Qwen4ModelConfiguration.qwen4_35BA3B
+    XCTAssertEqual(draft.hiddenSize, target.hiddenSize)
+    XCTAssertEqual(draft.vocabularySize, target.vocabularySize)
+    XCTAssertEqual(draft.targetLayers, [20, 24, 28, 32, 36])
+    XCTAssertEqual(draft.maskTokenID, 248_077)
+    XCTAssertEqual(draft.keyValueWidth, 256)
+
+    // The draft rotates the full 128-wide head, including the second half.
+    let rotary = Qwen4DFlash2RotaryEmbedding(rows: 1, firstPosition: 2_048, of: Float.self)
+    let angle = 2_048 / sqrt(10_000_000.0)
+    XCTAssertEqual(rotary[0, 64], Float(cos(angle)), accuracy: 1e-6)
+    XCTAssertEqual(rotary[0, 65], Float(sin(angle)), accuracy: 1e-6)
+  }
+
+  func testDraftMaskFollowsEachQueryAndExcludesUnfilledHistory() {
+    let draft = Qwen4DFlash2Configuration.qwen4_35BA3B
+    let window = draft.windowRows - 1
+    for (rows, gap) in [(1, window), (4, window - 3), (8, 0), (window, window)] {
+      let mask = Qwen4TextGenerator.draftMask(mainRows: rows, gap: gap)
+      for row in 0..<draft.blockSize {
+        let position = window + rows + row
+        let first = max(gap, position - window)
+        XCTAssertEqual(mask[0, 0, row, first - 1], -Float16.greatestFiniteMagnitude)
+        XCTAssertEqual(mask[0, 0, row, first], 0)
+        XCTAssertEqual(mask[0, 0, row, position], 0)
+        if row + 1 < draft.blockSize {
+          XCTAssertEqual(mask[0, 0, row, position + 1], -Float16.greatestFiniteMagnitude)
+        }
+      }
+    }
+  }
+
+  func testVerificationKeepsOnlyTheAcceptedStatePrefix() {
+    let graph = DynamicGraph()
+    var cache = makeCache(graph, length: 6, value: 0)
+    let config = configuration
+    let convRows = config.linearConvKernel - 1
+    let pleRows = config.pleConvTaps - 1
+    // Tag every history row by its index. The convolution rows are oldest first,
+    // while the recurrent history starts at the final verification row.
+    func history(_ rows: Int, _ width: Int) -> DynamicGraph.Tensor<Float16> {
+      let values = (0..<(rows * width)).map { Float16($0 / width) }
+      return graph.variable(
+        Tensor<Float16>(values, kind: .CPU, format: .NHWC, shape: [1, rows, 1, width]).toGPU(0))
+    }
+    for index in cache.layers.indices where !cache.layers[index].convStates.isEmpty {
+      cache.layers[index].convHistory = history(convRows + 7, config.linearConvDim)
+      cache.layers[index].recurrentHistory = graph.variable(
+        Tensor<Float>(
+          (0..<32).map { Float($0 / 4) }, kind: .CPU, format: .NHWC,
+          shape: [1, 8, 2, 2]
+        ).toGPU(0))
+      if index == config.pleLayer {
+        cache.layers[index].pleHistory = history(pleRows + 7, config.hcHiddenSize)
+      }
+    }
+    for rows in 2...8 {
+      for kept in 1...rows {
+        Qwen4TextGenerator.keepStates(
+          &cache, rows: rows, droppedRows: rows - kept)
+        let layer = cache.layers[config.pleLayer]
+        let conv = layer.convStates[0].toCPU().rawValue
+        let ple = layer.pleStates[0].toCPU().rawValue
+        let recurrent = layer.recurrentStates[0].toCPU().rawValue
+        XCTAssertEqual(conv[0, 0, 0, 0], Float16(kept - 1))
+        XCTAssertEqual(conv[0, convRows - 1, 0, 0], Float16(kept + convRows - 2))
+        XCTAssertEqual(ple[0, 0, 0, 0], Float16(kept - 1))
+        XCTAssertEqual(ple[0, pleRows - 1, 0, 0], Float16(kept + pleRows - 2))
+        XCTAssertEqual(recurrent[0, 0, 1, 1], Float(rows - kept))
+      }
+    }
+  }
+
   func testCheckpointsShareSlicesAndRestoreLatestSnapshot() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

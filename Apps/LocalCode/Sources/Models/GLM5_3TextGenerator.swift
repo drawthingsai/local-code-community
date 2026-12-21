@@ -205,7 +205,7 @@ public struct GLM5_3TextGenerator: TextGenerator {
     var draftKeys = [DynamicGraph.Tensor<Float16>]()
     var draftValues = [DynamicGraph.Tensor<Float16>]()
     var draftCacheOrigin = 0
-    var draftData: (targets: DynamicGraph.Tensor<Float>, rows: Int, first: Int)?
+    var draftData: (targets: DynamicGraph.Tensor<BFloat16>, rows: Int, first: Int)?
     var draftHistoryStart = 0
 
     public init() {}
@@ -695,7 +695,7 @@ public struct GLM5_3TextGenerator: TextGenerator {
           inputs: [
             graph.variable(
               .GPU(0), .WC(window, draft.targetLayers.count * configuration.hiddenSize),
-              of: Float.self),
+              of: BFloat16.self),
             graph.variable(.GPU(0), .WC(window, draft.headDim), of: Float16.self),
             graph.variable(.GPU(0), format: .NHWC, shape: [draft.blockSize], of: Int32.self),
             graph.variable(.GPU(0), .WC(draft.blockSize, draft.headDim), of: Float16.self),
@@ -760,7 +760,7 @@ public struct GLM5_3TextGenerator: TextGenerator {
     // Give the next draft the target rows of positions [first, first + rows). Rows right after the
     // draft data extend it to at most a window; any others start the drafter's history over at
     // them, and drafts see nothing before it.
-    func extendDraftData(_ targets: DynamicGraph.Tensor<Float>, rows: Int, first: Int) {
+    func extendDraftData(_ targets: DynamicGraph.Tensor<BFloat16>, rows: Int, first: Int) {
       if let draftData = kvCache.draftData, draftData.first + draftData.rows == first {
         let kept = min(draftData.rows, window - rows)
         guard kept > 0 else {
@@ -892,7 +892,7 @@ public struct GLM5_3TextGenerator: TextGenerator {
         Self.keepStates(&kvCache)
         if targetRows > 0 {
           extendDraftData(
-            outputs[1].as(of: Float.self).copied(), rows: targetRows, first: end - targetRows)
+            outputs[1].as(of: BFloat16.self).copied(), rows: targetRows, first: end - targetRows)
         }
         kvCache.tokenLength = position + length
         chunkStart += length
@@ -1202,7 +1202,7 @@ public struct GLM5_3TextGenerator: TextGenerator {
           let outputs = model(
             verifyKey, inputs: tokenTensor, [emptyInjected, emptyTokens] + verifyInputs)
           let logits = outputs[0].as(of: Float16.self)
-          let targets = outputs[1].as(of: Float.self)
+          let targets = outputs[1].as(of: BFloat16.self)
           if drafted {
             // While the verify runs, make room for the next draft and build its graph: its view
             // starts a window before this verify's first row, whatever the verify keeps.

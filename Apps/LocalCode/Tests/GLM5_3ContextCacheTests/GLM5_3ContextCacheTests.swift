@@ -126,7 +126,7 @@ final class GLM5_3ContextCacheTests: XCTestCase {
       }
     }
     let targets = graph.variable(
-      Tensor<Float>((0..<(3 * width)).map(Float.init), .CPU, .WC(3, width)).toGPU(0))
+      Tensor<BFloat16>((0..<(3 * width)).map { BFloat16($0) }, .CPU, .WC(3, width)).toGPU(0))
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     // The window before the target rows sits 10 rows into the caches.
     var first = makeCache(graph, length: 4_096, value: 1)
@@ -178,7 +178,7 @@ final class GLM5_3ContextCacheTests: XCTestCase {
       XCTAssertEqual(draftData.first, 4_093)
       XCTAssertEqual(restored.draftCacheOrigin, 4_093 - window)
       XCTAssertEqual(restored.draftHistoryStart, 1_000)
-      XCTAssertEqual(draftData.targets.toCPU().rawValue[2, width - 1], Float(3 * width - 1))
+      XCTAssertEqual(draftData.targets.toCPU().rawValue[2, width - 1], BFloat16(3 * width - 1))
       for (layer, (keys, values)) in zip(restored.draftKeys, restored.draftValues).enumerated() {
         let keyRows = keys.toCPU().rawValue
         let valueRows = values.toCPU().rawValue
@@ -190,6 +190,25 @@ final class GLM5_3ContextCacheTests: XCTestCase {
         XCTAssertEqual(keyRows[window, 0], -1)
       }
     }
+    // Recreate an older snapshot with FP32 features. Include a value that rounds up in BF16
+    // and one outside the FP16 range.
+    let targetKey = sliceKeys(tokens, count: 1)[0] + "/dflash2/targets"
+    let storePath = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
+    var features = Tensor<Float>(Array(repeating: 1.005, count: 3 * width), .CPU, .WC(3, width))
+    features[2, width - 1] = 131_072
+    try graph.openStore(storePath, flags: []) { store in
+      XCTAssertEqual(store.read(targetKey, kind: .CPU)?.dataType, .BFloat16)
+      store.write(targetKey, tensor: features)
+    }.get()
+    var restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    first.draftData = nil
+    XCTAssertEqual(
+      contextCache.restore(
+        graph: graph, tokens: Array(tokens.prefix(4_097)), configuration: configuration,
+        kvCache: &first, hasher: &restoredHasher), 4_096)
+    let restored = try XCTUnwrap(first.draftData).targets.toCPU().rawValue
+    XCTAssertEqual(restored[0, 0], BFloat16(features[0, 0]))
+    XCTAssertEqual(restored[2, width - 1].floatValue, 131_072)
   }
 
   func testSuspensionsAreIsolatedByThread() {

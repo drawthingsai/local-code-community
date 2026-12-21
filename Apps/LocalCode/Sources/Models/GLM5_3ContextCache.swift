@@ -167,7 +167,8 @@ public final class GLM5_3ContextCache: ContextCache {
           store.read("\(snapshot.key)/dflash2/values/\($0)", kind: .CPU)
         }
         if let targets = store.read("\(snapshot.key)/dflash2/targets", kind: .CPU),
-          targets.dataType == .Float32, (1...draft.blockSize).contains(targets.shape[0]),
+          targets.dataType == .BFloat16 || targets.dataType == .Float32,
+          (1...draft.blockSize).contains(targets.shape[0]),
           Array(targets.shape) == [targets.shape[0], width],
           let historyStart = store.read("\(snapshot.key)/dflash2/history", kind: .CPU),
           historyStart.dataType == .Int32, Array(historyStart.shape) == [1],
@@ -186,9 +187,15 @@ public final class GLM5_3ContextCache: ContextCache {
               Tensor<Float16>(values).toGPU(0))
           }
           kvCache.draftCacheOrigin = snapshot.end - rows - window
-          kvCache.draftData = (
-            graph.variable(Tensor<Float>(targets).toGPU(0)), rows, snapshot.end - rows
-          )
+          let features: DynamicGraph.Tensor<BFloat16>
+          if targets.dataType == .Float32 {
+            // Older snapshots stored FP32. Use the same GPU rounding as the original drafter.
+            features = DynamicGraph.Tensor<BFloat16>(
+              from: graph.variable(Tensor<Float>(targets).toGPU(0)))
+          } else {
+            features = graph.variable(Tensor<BFloat16>(targets).toGPU(0))
+          }
+          kvCache.draftData = (features, rows, snapshot.end - rows)
           kvCache.draftHistoryStart = Int(Tensor<Int32>(historyStart)[0])
         }
       }
