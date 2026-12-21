@@ -16,8 +16,8 @@ cd "$work_dir"
 
 # The packaged macOS archive contains one already-encapsulated object. A second
 # relocatable link corrupts linker-local symbols with Xcode 27 (for example,
-# it leaves an undefined l70138). Only the platform load command needs to
-# change because macOS and Mac Catalyst use the same arm64 ABI here.
+# it leaves an undefined l70138). The shared tool retargets both the platform
+# load command and the embedded MLX availability checks.
 xcrun ar -x "$input" Python.o
 sdk_version=$(xcrun --sdk macosx --show-sdk-version)
 /usr/bin/python3 "$replatform_tool" Python.o "$output" macos "$minimum_os" "$sdk_version"

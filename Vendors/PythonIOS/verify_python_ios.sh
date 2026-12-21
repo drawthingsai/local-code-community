@@ -36,15 +36,26 @@ require_command xcrun
 cd "$VENDOR_DIR"
 
 python3 "$VENDOR_DIR/CurlCFFI/verify.py"
+bash "$VENDOR_DIR/Tests/replatform_availability_test.sh"
 
-symbols_file=$(mktemp "${TMPDIR:-/tmp}/python-ios-symbols.XXXXXX")
-visibility_symbols_file=$(mktemp "${TMPDIR:-/tmp}/python-ios-visibility-symbols.XXXXXX")
-trap 'rm -f "$symbols_file" "$visibility_symbols_file"' EXIT
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/python-ios-verify.XXXXXX")
+trap 'rm -rf "$work_dir"' EXIT
+symbols_file="$work_dir/symbols.txt"
+visibility_symbols_file="$work_dir/visibility-symbols.txt"
 
 [[ -f SHA256SUMS ]] || fail "missing SHA256SUMS"
 if ! shasum -a 256 -c SHA256SUMS >/dev/null; then
   fail "SHA256SUMS verification failed"
 fi
+
+# Exercise the same archives and deployment target as the Catalyst genrules.
+replatform_tool="$VENDOR_DIR/replatform_macho_for_catalyst.py"
+"$VENDOR_DIR/replatform_python_for_catalyst.sh" \
+  "$XCFRAMEWORK/macos-arm64/libpython3.14-macos.a" \
+  "$work_dir/PythonCatalyst.o" 16.0 "$replatform_tool"
+"$VENDOR_DIR/replatform_curl_cffi_for_catalyst.sh" \
+  "$VENDOR_DIR/Frameworks/CurlCFFI.xcframework/macos-arm64/libCurlCFFI.a" \
+  "$work_dir/CurlCFFICatalyst.o" 16.0 "$replatform_tool"
 
 grep -qx "PYTHON_LINKAGE=static" PYTHON_BUILD_INFO ||
   fail "PYTHON_BUILD_INFO does not declare static linkage"

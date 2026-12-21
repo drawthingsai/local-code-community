@@ -266,6 +266,10 @@ bazel build //Apps/LocalCode:StaticInlinePythonMacOS
 bazel-bin/Apps/LocalCode/StaticInlinePythonMacOS
 ```
 
+Vendor verification runs `Tests/replatform_availability_test.sh` to compare
+converted arm64 availability checks with Clang's native Catalyst output.
+It also runs both Catalyst conversion scripts on the packaged macOS Python
+and CurlCFFI archives to catch unsupported checks during vendor updates.
 The encapsulation regression links a host with deliberately conflicting
 dependency function and common-global names, and checks that the packaged
 runtime still resolves its own definitions while preserving the host's state.
@@ -294,8 +298,12 @@ there is no new libffi or executable-memory callback trampoline.
 
 Mac Catalyst arm64 uses a generated object from the macOS CurlCFFI archive,
 following the Python Catalyst import. `replatform_curl_cffi_for_catalyst.sh`
-rewrites only its platform load command, preserving private native dependencies
-and compact unwind. Other platforms continue to select the XCFramework slices.
+updates the platform load command and the arguments of Clang availability
+checks. In Catalyst, a macOS-only requirement can pass even on an older OS.
+The shared tool translates the curl and MLX checks to their iOS equivalents
+and stops on an unfamiliar call sequence or version. When updating these
+archives, verify any new version pairs against the upstream availability
+guards. Other platforms continue to select the XCFramework slices.
 
 The app already links prefixed BoringSSL through SwiftCrypto and SwiftNIOSSL.
 Those copies cannot directly satisfy curl-impersonate's patched TLS API, including

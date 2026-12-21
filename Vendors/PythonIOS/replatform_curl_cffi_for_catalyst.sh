@@ -15,7 +15,7 @@ trap 'rm -rf "$work_dir"' EXIT
 cd "$work_dir"
 
 # Preserve the encapsulated object and its private native dependencies, as in
-# the Python Catalyst import. Only the platform load command needs to change.
+# the Python Catalyst import. The shared tool also retargets the pipe2 availability check.
 xcrun ar -x "$input" CurlCFFI.o
 sdk_version=$(xcrun --sdk macosx --show-sdk-version)
 /usr/bin/python3 "$replatform_tool" CurlCFFI.o "$output" macos "$minimum_os" "$sdk_version"
