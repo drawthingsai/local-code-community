@@ -71,10 +71,6 @@ public struct Qwen4TextGenerator: TextGenerator {
       var convStates = [DynamicGraph.Tensor<Float16>]()
       var recurrentStates = [DynamicGraph.Tensor<Float>]()
       var pleStates = [DynamicGraph.Tensor<Float16>]()
-      // Scratch only. Each verification overwrites all the rows it reads back.
-      var convHistory: DynamicGraph.Tensor<Float16>?
-      var recurrentHistory: DynamicGraph.Tensor<Float>?
-      var pleHistory: DynamicGraph.Tensor<Float16>?
     }
     var layers = [Layer]()
     /// How many tokens it holds, which is where the next decode continues from.
@@ -150,42 +146,21 @@ public struct Qwen4TextGenerator: TextGenerator {
     private let configuration: Qwen4ModelConfiguration
     var isLoaded = false
     var ngramTable: Tensor<UInt8>?
-    private var cachedModel: ModelBuilder<(cached: Int, count: Int, logits: Int, features: Int)>?
+    private var cachedModel: ModelBuilder<(cached: Int, count: Int)>?
 
     // One whole-model graph for every chunk and decode step. It hashes each token's n-grams and
     // decodes their rows from the table itself, and takes image rows in place of placeholders.
-    var model: ModelBuilder<(cached: Int, count: Int, logits: Int, features: Int)> {
+    var model: ModelBuilder<(cached: Int, count: Int)> {
       if let cachedModel { return cachedModel }
       let configuration = self.configuration
-      let model = ModelBuilder {
-        (shape: (cached: Int, count: Int, logits: Int, features: Int), _) in
+      let model = ModelBuilder { (shape: (cached: Int, count: Int), _) in
         Qwen4CausalLM(
           Float16.self, tokenLength: shape.count, cachedTokenLength: shape.cached,
-          logitTokenLength: shape.logits, draftFeatureLength: shape.features,
           configuration: configuration)
       }
       model.maxConcurrency = .limit(4)
       cachedModel = model
       return model
-    }
-
-    var isDraftLoaded = false
-    private var cachedDrafter:
-      ModelBuilder<(mainRows: Int, temperature: Float, historyOffset: Int)>?
-
-    /// The DFlash2 drafter, keyed by its main rows, its sampling temperature, and where its view
-    /// starts in each layer's caches; temperature 0 drafts greedily.
-    var drafter: ModelBuilder<(mainRows: Int, temperature: Float, historyOffset: Int)> {
-      if let cachedDrafter { return cachedDrafter }
-      let drafter = ModelBuilder {
-        (key: (mainRows: Int, temperature: Float, historyOffset: Int), _) in
-        Qwen4DFlash2(
-          Float16.self, mainRows: key.mainRows, temperature: key.temperature,
-          historyOffset: key.historyOffset)
-      }
-      drafter.maxConcurrency = .limit(4)
-      cachedDrafter = drafter
-      return drafter
     }
 
     var isVisionLoaded = false
@@ -211,8 +186,6 @@ public struct Qwen4TextGenerator: TextGenerator {
       os_unfair_lock_lock(&lock)
       defer { os_unfair_lock_unlock(&lock) }
       cachedModel = nil
-      cachedDrafter = nil
-      isDraftLoaded = false
       isLoaded = false
       ngramTable = nil
       cachedVision = nil
@@ -227,7 +200,6 @@ public struct Qwen4TextGenerator: TextGenerator {
   public let filePath: String
   /// The n-gram table Qwen4Converter writes beside the store (`--ngram-output`).
   public let ngramFilePath: String
-  private let drafterFile: String?
   public let chunkedPrefillMaxLength: Int
   private static let recentStatisticsLimit = 3
   private var recentInteractionStatistics = [Statistics]()
@@ -238,9 +210,7 @@ public struct Qwen4TextGenerator: TextGenerator {
   /// below 32 GiB, when the checkpoint exceeds a numeric tier, or always for Minimal.
   public init(
     filePath: String, ngramFilePath: String, configuration: Qwen4ModelConfiguration = .qwen4_35BA3B,
-    chunkedPrefillMaxLength: Int = 2_048,
-    weightsStreaming: DeviceCapability.WeightsStreaming? = nil,
-    drafterFile: String? = nil
+    chunkedPrefillMaxLength: Int = 2_048, weightsStreaming: DeviceCapability.WeightsStreaming? = nil
   ) {
     precondition(chunkedPrefillMaxLength > 0)
     var configuration = configuration
@@ -260,7 +230,6 @@ public struct Qwen4TextGenerator: TextGenerator {
     }
     self.filePath = filePath
     self.ngramFilePath = ngramFilePath
-    self.drafterFile = drafterFile
     if isStreaming, !(0..<configuration.layers).contains(where: configuration.isStreamingLayer) {
       configuration.expertResidentSlots = Self.streamingExpertResidentSlots(for: weightsStreaming)
       // Stage one bank at a time during prefill.
@@ -341,7 +310,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     ]
   }
 
-  public var filePaths: [String] { [filePath, ngramFilePath] + (drafterFile.map { [$0] } ?? []) }
+  public var filePaths: [String] { [filePath, ngramFilePath] }
 
   /// Checkpoints land on whole prefill chunks: the chunk length rounded down to a multiple of
   /// 4,096 tokens, and at least 4,096, so they share the context cache's fixed slices.
@@ -372,7 +341,7 @@ public struct Qwen4TextGenerator: TextGenerator {
 
   /// Budget for the whole n-gram table only when Metal maps it into one buffer.
   public var residentWeightsSize: UInt64 {
-    var weightsSize: UInt64
+    let weightsSize: UInt64
     if weightsStreamingWatermarkBytes != nil {
       // Round up the fitted text weights and vision tower to whole MiB. The same
       // slots hold more bytes in the 4-bit store.
@@ -389,11 +358,6 @@ public struct Qwen4TextGenerator: TextGenerator {
       weightsSize = UInt64(
         (try? URL(fileURLWithPath: filePath).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
       )
-    }
-    if let drafterFile {
-      weightsSize += UInt64(
-        (try? URL(fileURLWithPath: drafterFile).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-          ?? 0)
     }
     guard Self.ngramMapping == .mapped else { return weightsSize }
     let tableSize =
@@ -582,17 +546,14 @@ public struct Qwen4TextGenerator: TextGenerator {
       let nextCheckpoint = (position / checkpointStride + 1) * checkpointStride
       return min(chunkedPrefillMaxLength, tokenLength - start, nextCheckpoint - position)
     }
-    let draft = Qwen4DFlash2Configuration.qwen4_35BA3B
-    let window = draft.windowRows - 1
-    let drafting = drafterFile != nil && embedSpans.isEmpty && kvCache.ropeDelta == 0
     // Compile the largest chunk with the whole cache visible, and decode at the largest cached
     // length, so the tensor arena is reserved once per capacity: an arena a later shape outgrows is
     // rebuilt from scratch. Only the inputs' shapes matter here.
-    func compile(cached: Int, count: Int, logits: Int = 1, isEager: Bool) {
+    func compile(cached: Int, count: Int, isEager: Bool) {
       let ids = graph.variable(.GPU(0), format: .NHWC, shape: [count], of: Int32.self)
       let newPools = (cached + count) / pool - cached / pool
       model.compile(
-        (cached: cached, count: count, logits: logits, features: drafting ? min(window, count) : 0),
+        (cached: cached, count: count),
         inputs: [
           ids, emptyInjected, emptyTokens,
           graph.variable(.GPU(0), .NHWC(1, count, 1, headDim), of: Float16.self),
@@ -604,7 +565,7 @@ public struct Qwen4TextGenerator: TextGenerator {
           graph.variable(
             .GPU(0), format: .NHWC, shape: [configuration.ngramSize - 1], of: Int32.self),
           ids,
-        ] + ngramInputs + Self.cacheInputs(kvCache, cached: cached, count: count, logits: logits),
+        ] + ngramInputs + Self.cacheInputs(kvCache, cached: cached, count: count),
         isEager: isEager)
     }
     func compilePrefill(isEager: Bool) {
@@ -686,9 +647,8 @@ public struct Qwen4TextGenerator: TextGenerator {
         format: .NHWC, shape: [1])
     }
     // Out of thinking budget, the next token closes thinking.
-    var shouldEndThinking: Bool { !thinkingEnded && thinkingTokenCount >= thinkingBudget }
     func forcingThinkingEnd(_ token: DynamicGraph.Tensor<Int32>) -> DynamicGraph.Tensor<Int32> {
-      guard shouldEndThinking else { return token }
+      guard !thinkingEnded, thinkingTokenCount >= thinkingBudget else { return token }
       return graph.variable(
         Tensor<Int32>([Self.thinkEndToken], kind: .CPU, format: .NHWC, shape: [1]).toGPU(0))
     }
@@ -795,8 +755,6 @@ public struct Qwen4TextGenerator: TextGenerator {
       )
     }
 
-    // Rebuild from newly prefilled text. No draft data is required in a saved checkpoint.
-    var draftTargets: DynamicGraph.Tensor<Float16>?
     var pendingToken: DynamicGraph.Tensor<Int32>?
     // A chunk with image rows does not fit the tensor arena compilePrefill reserved, so ccv plans
     // one for that chunk alone, which a text chunk or decode at a longer cache then outgrows and
@@ -869,19 +827,12 @@ public struct Qwen4TextGenerator: TextGenerator {
             DynamicGraph.flags.insert(.disableMFAGEMMSpecializingM)
           }
           let chunkRotary = rotary(position..<end, image: image)
-          let features = drafting ? max(0, end - max(position, totalLength - window)) : 0
           let outputs = model(
-            (cached: position, count: length, logits: 1, features: drafting ? max(1, features) : 0),
-            inputs: leading[0],
+            (cached: position, count: length), inputs: leading[0],
             Array(leading.dropFirst()) + [
               upload(chunkRotary.rows), chunkRotary.pools.map { upload($0) } ?? emptyPoolRotary,
               unitHeadWeights(length), ngramContext(before: position), ids,
             ] + ngramInputs + Self.cacheInputs(kvCache, cached: position, count: length))
-          if features > 0 {
-            let tail = outputs[1].as(of: Float16.self)
-            draftTargets =
-              draftTargets.map { Functional.concat(axis: 0, $0, tail) } ?? tail.copied()
-          }
           DynamicGraph.flags = flags
           if !images.isEmpty {
             shouldCompilePrefill = true
@@ -939,92 +890,6 @@ public struct Qwen4TextGenerator: TextGenerator {
       recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
         Float(CACurrentMediaTime() - decodeStartTime) + initialDecodeDuration
     }
-    if isStreaming { GenerationBackgroundPause.begin() }
-    defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
-    // One step feeds the pending token, plus up to three proposals when drafting.
-    let maxRows = drafting ? 4 : 1
-    let drafter = drafting ? storage.drafter : nil
-    let block = draft.blockSize
-    let maskTokens = Array(repeating: draft.maskTokenID, count: block - 1)
-    let draftCacheRows = 2 * draft.windowRows + 4_096
-    var draftCaches = [DynamicGraph.Tensor<Float16>]()
-    var masks = [Int: DynamicGraph.Tensor<Float16>]()
-    let historyStart = kvCache.tokenLength - (draftTargets?.shape[0] ?? 0)
-    var origin = historyStart - window
-    if let drafter, let drafterFile {
-      draftCaches = (0..<(2 * draft.layers)).map { _ -> DynamicGraph.Tensor<Float16> in
-        let cache = graph.variable(
-          .GPU(0), .WC(draftCacheRows, draft.keyValueWidth), of: Float16.self)
-        cache.full(0)
-        return cache
-      }
-      if !storage.isDraftLoaded {
-        // At a full window of seed rows, the most a draft takes, so the read below sees every
-        // parameter and the tensor arena is reserved once.
-        drafter.compile(
-          (mainRows: window, temperature: 0, historyOffset: 0),
-          inputs: [
-            graph.variable(
-              .GPU(0), .WC(window, draft.targetLayers.count * configuration.hiddenSize),
-              of: Float16.self),
-            graph.variable(.GPU(0), .WC(window, draft.headDim), of: Float16.self),
-            graph.variable(.GPU(0), format: .NHWC, shape: [draft.blockSize], of: Int32.self),
-            graph.variable(.GPU(0), .WC(draft.blockSize, draft.headDim), of: Float16.self),
-            graph.variable(
-              .GPU(0), .NHWC(1, 1, draft.blockSize, 2 * window + draft.blockSize),
-              of: Float16.self),
-          ] + draftCaches)
-        let result = try? graph.openStore(drafterFile, flags: .readOnly) { store in
-          // The embedding and head are shared, so strict loading of the whole model
-          // would reject a valid standalone file. Check all of the draft's own tensors.
-          try draft.forEachTensor { name, shape, _ in
-            let stem = name.hasSuffix(".weight") ? String(name.dropLast(".weight".count)) : name
-            let key = "__text_model__[t-\(stem)-0-0]"
-            guard let tensor = store.read(like: key), Array(tensor.shape) == shape else {
-              throw DynamicGraph.Store.ModelReadError.missing(key)
-            }
-          }
-          store.read(
-            "text_model", model: drafter, codec: [.jit, .i8x, .ezm7, .externalData(.wholeFile)]
-          ) { name, _, _, _ in
-            // The drafter reads the trunk's embedding and head, shared below.
-            name.hasSuffix("[t-embed_tokens-0-0]") || name.hasSuffix("[t-lm_head-0-0]")
-              ? .fail : .continue(name)
-          }
-        }
-        guard let result, (try? result.get()) != nil else { return [] }
-        // Only these two: the drafter's layers and norm have the trunk's names too.
-        drafter.parameters.share(from: model.parameters) { name, _ in
-          name.contains("t-embed_tokens-0-0") || name.contains("t-lm_head-0-0")
-            ? .continue(name) : .fail
-        }
-        drafter.pinMemory = true
-        storage.isDraftLoaded = true
-      }
-      for index in kvCache.layers.indices where !kvCache.layers[index].convStates.isEmpty {
-        guard
-          kvCache.layers[index].recurrentHistory?.shape[1]
-            != maxRows * configuration.linearValueHeads
-        else { continue }
-        kvCache.layers[index].convHistory = graph.variable(
-          .GPU(0),
-          .NHWC(
-            1, configuration.linearConvKernel - 1 + maxRows - 1, 1, configuration.linearConvDim),
-          of: Float16.self)
-        kvCache.layers[index].recurrentHistory = graph.variable(
-          .GPU(0),
-          .NHWC(
-            1, maxRows * configuration.linearValueHeads, configuration.linearHeadDim,
-            configuration.linearHeadDim), of: Float.self)
-        if !kvCache.layers[index].pleStates.isEmpty {
-          kvCache.layers[index].pleHistory = graph.variable(
-            .GPU(0),
-            .NHWC(1, configuration.pleConvTaps - 1 + maxRows - 1, 1, configuration.hcHiddenSize),
-            of: Float16.self)
-        }
-      }
-    }
-
     // Decode steps copy their rotary rows on the GPU, from tables that reach the cache's capacity,
     // so no step waits on an upload. The copy matters: bound as an offset view, the table changes
     // the output.
@@ -1042,14 +907,13 @@ public struct Qwen4TextGenerator: TextGenerator {
       )
     }
     var decodeTables = decodeRotary()
-    // Reserve the largest verification at the end of the page so a growing QSA input
-    // does not force a new allocation for the tensor arena.
-    compile(cached: capacity - maxRows, count: maxRows, logits: maxRows, isEager: true)
-    // Drafting needs the pending token before the forward pass. Serial decoding feeds it
-    // directly on the GPU and waits for its CPU copy only after submitting the forward pass.
-    var draftAnchor = draftTargets.map { _ in pendingToken.toCPU()[0] }
+    compile(cached: capacity - 1, count: 1, isEager: true)
+    // Pipelined: the token sampled last step feeds this one while the CPU reads it back, so
+    // building the next step overlaps the GPU running the current one.
+    if isStreaming { GenerationBackgroundPause.begin() }
+    defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
     while kvCache.tokenLength < Self.maximumContextLength {
-      var stop = ContinuationState.continue
+      var result: [Int32]?
       // Each step drains what it autoreleases, Metal command buffers among them: a long reply would
       // otherwise hold all of them until the call returns.
       autoreleasepool {
@@ -1062,294 +926,79 @@ public struct Qwen4TextGenerator: TextGenerator {
           Self.resizeCaches(
             graph: graph, kvCache: &kvCache, capacity: capacity, configuration: configuration)
           decodeTables = decodeRotary()
-          compile(cached: capacity - maxRows, count: maxRows, logits: maxRows, isEager: true)
+          compile(cached: capacity - 1, count: 1, isEager: true)
         }
-        if isStreaming { GenerationBackgroundPause.pauseWhenBackground(graph: graph) }
+        let pending = pendingToken.toCPU()
         let earlierUploads = tensorsToGPU.count
-        let pending: DynamicGraph.Tensor<Int32>?
-        let tokenTensor: DynamicGraph.Tensor<Int32>
-        var ids = [Int32]()
-        var candidates:
-          (
-            scores: DynamicGraph.Tensor<Float>, ids: DynamicGraph.Tensor<Int32>, temperature: Float
-          )?
-        if let drafter, let targets = draftTargets, let next = draftAnchor {
-          pending = nil
-          let thinking =
-            !thinkingEnded && next != Self.thinkEndToken && next != Self.toolCallStartToken
-          let temperature: Float = thinking ? 1 : (deterministic ? 0 : 0.7)
-          var rows = min(
-            maxRows, capacity - position, checkpointStride - position % checkpointStride)
-          if thinking { rows = min(rows, max(1, thinkingBudget - thinkingTokenCount)) }
-          if Self.stopTokens.contains(next) { rows = 1 }
-
-          let mainRows = targets.shape[0]
-          let first = position - mainRows
-          let viewRows = window + mainRows + block
-          var base = first - window - origin
-          if base + viewRows > draftCacheRows {
-            for var cache in draftCaches {
-              cache[0..<window, 0..<draft.keyValueWidth] =
-                cache[base..<(base + window), 0..<draft.keyValueWidth]
-            }
-            origin += base
-            base = 0
-          }
-          // The Qwen4 draft attends causally within the block. Each query sees
-          // at most 2,047 predecessors and itself, excluding any gap before the seed.
-          let gap = max(0, historyStart - first + window)
-          let mask: DynamicGraph.Tensor<Float16>
-          if gap <= mainRows, let cached = masks[mainRows] {
-            mask = cached
-          } else {
-            mask = upload(Self.draftMask(mainRows: mainRows, gap: gap))
-            if gap <= mainRows { masks[mainRows] = mask }
-          }
-          let draftInputs: [DynamicGraph.AnyTensor] =
-            [
-              targets,
-              upload(
-                Qwen4DFlash2RotaryEmbedding(
-                  rows: mainRows, firstPosition: first, draft: draft, of: Float16.self)),
-              upload(Tensor<Int32>([next] + maskTokens, kind: .CPU, format: .NHWC, shape: [block])),
-              upload(
-                Qwen4DFlash2RotaryEmbedding(
-                  rows: block, firstPosition: position, draft: draft, of: Float16.self)),
-              mask,
-            ] + draftCaches
-          // The offset changes even when consecutive blocks have the same shape.
-          let draftKey = (mainRows: mainRows, temperature: temperature, historyOffset: base)
-          drafter.compile(draftKey, inputs: draftInputs)
-          let draftOutputs = drafter(
-            draftKey, inputs: targets, Array(draftInputs.dropFirst()))
-          let proposed = draftOutputs[0].as(of: Int32.self).toCPU()
-          if temperature > 0 {
-            candidates = (
-              draftOutputs[1].as(of: Float.self).toCPU(),
-              draftOutputs[2].as(of: Int32.self).toCPU(),
-              temperature
-            )
-          }
-          // Prepare the likely verification width while the GPU generates the proposals.
-          compile(cached: position, count: rows, logits: rows, isEager: false)
-          graph.joined()
-          tensorsToGPU = []
-          ids.append(next)
-          for i in 0..<(rows - 1) {
-            let id = proposed[i]
-            // Predict a possible boundary as the bonus. Only consume it as the next anchor.
-            if Self.stopTokens.contains(id)
-              || (thinking && (id == Self.thinkEndToken || id == Self.toolCallStartToken))
-            {
-              break
-            }
-            ids.append(id)
-          }
-          tokenTensor = upload(Tensor<Int32>(ids, kind: .CPU, format: .NHWC, shape: [ids.count]))
-        } else {
-          pending = pendingToken.toCPU()
-          tokenTensor = pendingToken
-        }
-
-        let rows = tokenTensor.shape[0]
         let row = position - decodeRotaryStart
         let group = position / pool - decodeRotaryStart / pool
-        let groups = (position + rows) / pool - position / pool
+        if isStreaming { GenerationBackgroundPause.pauseWhenBackground(graph: graph) }
         let outputs = model(
-          (cached: position, count: rows, logits: rows, features: drafting ? rows : 0),
-          inputs: tokenTensor,
+          (cached: position, count: 1), inputs: pendingToken,
           [
             emptyInjected, emptyTokens,
             decodeTables.rows.reshaped(
-              .NHWC(1, rows, 1, headDim), offset: [0, row, 0, 0],
-              strides: [rows * headDim, headDim, headDim, 1]
+              .NHWC(1, 1, 1, headDim), offset: [0, row, 0, 0],
+              strides: [headDim, headDim, headDim, 1]
             ).copied(),
-            groups > 0
+            (position + 1).isMultiple(of: pool)
               ? decodeTables.pools.reshaped(
-                .NHWC(1, groups, 1, indexerDim), offset: [0, group, 0, 0],
-                strides: [groups * indexerDim, indexerDim, indexerDim, 1]
+                .NHWC(1, 1, 1, indexerDim), offset: [0, group, 0, 0],
+                strides: [indexerDim, indexerDim, indexerDim, 1]
               ).copied() : emptyPoolRotary,
-            unitHeadWeights(rows), ngramContext(before: position), tokenTensor,
-          ] + ngramInputs + Self.cacheInputs(kvCache, cached: position, count: rows, logits: rows))
-        let logits = outputs[0].as(of: Float16.self)
-        var picks = [Int32]()
-        if let pending {
-          ids.append(pending[0])
-          // The previous step and its uploads have finished.
-          tensorsToGPU.removeFirst(earlierUploads)
-        } else if let candidates {
-          // Verify sampled proposals against the full target distribution. Keep the
-          // accepted prefix, then a correction on rejection or a bonus on full acceptance.
-          let temperature = candidates.temperature
-          let vocabularySize = configuration.vocabularySize
-          let maximum = logits.reduced(.max, axis: [1])
-          logits.fill(-Float.infinity, if: logits < (maximum - temperature * log(1 / 0.05)))
-          var acceptance:
-            (
-              target: DynamicGraph.Tensor<Float>, uniform: DynamicGraph.Tensor<Float>,
-              correction: DynamicGraph.Tensor<Int32>
-            )?
-          // q(d) of each draft, softmax(score / temperature) over its candidates.
-          var drawn = [Float]()
-          if rows > 1 {
-            let drafts = rows - 1
-            let count = draft.selectorCandidates
-            // q over the vocabulary as flat indices and values, zero off the candidates.
-            var candidateIndices = [Int32]()
-            var candidateProbabilities = [Float]()
-            for index in 0..<drafts {
-              let tempered = (0..<count).map {
-                candidates.scores[index, $0] / temperature
-              }
-              let peak = tempered.max()!
-              let weights = tempered.map { exp($0 - peak) }
-              let total = weights.reduce(0, +)
-              drawn.append(1)
-              for candidate in 0..<count {
-                let id = candidates.ids[index, candidate]
-                let isToken = (0..<Int32(vocabularySize)).contains(id)
-                candidateIndices.append(Int32(index * vocabularySize) + (isToken ? id : 0))
-                candidateProbabilities.append(isToken ? weights[candidate] / total : 0)
-                if id == ids[index + 1] { drawn[index] = weights[candidate] / total }
-              }
-            }
-            let p = Functional.softmax(
-              DynamicGraph.Tensor<Float>(from: logits).reshaped(
-                .WC(drafts, vocabularySize), offset: [0, 0], strides: [vocabularySize, 1])
-                * (1 / temperature))
-            let index = upload(
-              Tensor<Int32>(
-                (0..<drafts).map { Int32($0 * vocabularySize) + ids[$0 + 1] }, kind: .CPU,
-                format: .NHWC, shape: [drafts]))
-            let probabilities = upload(
-              Tensor<Float>(
-                candidateProbabilities, kind: .CPU, format: .NHWC, shape: [drafts * count, 1]))
-            let indices = upload(
-              Tensor<Int32>(candidateIndices, kind: .CPU, format: .NHWC, shape: [drafts * count]))
-            let q = Functional.scatterAdd(
-              count: drafts * vocabularySize, input: probabilities, index: indices
-            ).reshaped(.WC(drafts, vocabularySize))
-            let uniform = graph.variable(.GPU(0), format: .NHWC, shape: [drafts], of: Float.self)
-            uniform.rand(0...1)
-            // Each row's residual sample, max(0, p - q), for the first rejected row, drawn in
-            // this step's submission so the one join below covers it.
-            let residual: DynamicGraph.Tensor<Float> = Functional.log(Functional.ReLU(p - q))
-            acceptance = (
-              Functional.indexSelect(
-                input: p.reshaped(.WC(drafts * vocabularySize, 1)), index: index
-              ).toCPU(), uniform.toCPU(), Functional.gumbelArgmax(residual, axis: 1).toCPU()
-            )
-          }
-          // The bonus token after the last row, should every draft stay.
-          let bonus = Functional.gumbelArgmax(
-            logits.reshaped(
-              .WC(1, vocabularySize), offset: [rows - 1, 0], strides: [vocabularySize, 1]),
-            axis: 1, scale: temperature
-          ).reshaped(format: .NHWC, shape: [1]).toCPU()
-          withExtendedLifetime(tensorsToGPU) { bonus.joined() }
-          tensorsToGPU = []
-          if let acceptance {
-            // Picks reproduce the kept drafts, then the corrected or bonus token after them.
-            for index in 0..<(rows - 1) {
-              // A residual sample of the draft itself means p(d) > q(d), so the draft stays;
-              // only rounding can reject it then. An out-of-range sample keeps it as well.
-              let corrected = acceptance.correction[index, 0]
-              if acceptance.uniform[index] * drawn[index] < acceptance.target[index, 0]
-                || corrected == ids[index + 1]
-                || !(0..<Int32(vocabularySize)).contains(corrected)
-              {
-                picks.append(ids[index + 1])
-              } else {
-                picks.append(corrected)
-                break
-              }
-            }
-          }
-          if picks.count == rows - 1 { picks.append(bonus[0]) }
-        } else {
-          let selected = Functional.argmax(logits, axis: 1).reshaped(
-            format: .NHWC, shape: [rows]
-          ).toCPU()
-          withExtendedLifetime(tensorsToGPU) { selected.joined() }
-          tensorsToGPU = []
-          picks = (0..<rows).map { selected[$0] }
-        }
-        var committed = 0
-        for (index, token) in ids.enumerated() {
-          if index > 0 && picks[index - 1] != token { break }
-          committed += 1
-          if token == Self.thinkEndToken || token == Self.toolCallStartToken {
-            thinkingEnded = true
-          } else if !thinkingEnded {
-            thinkingTokenCount += 1
-          }
-          if pending != nil {
-            pendingToken = forcingThinkingEnd(select(logits))
-          } else {
-            draftAnchor = shouldEndThinking ? Self.thinkEndToken : picks[index]
-          }
-          generated.append(token)
-          runningContextTokens.append(token)
-          recentInteractionStatistics[statisticsIndex].tokenGeneratedSoFar += 1
-          recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
-            Float(CACurrentMediaTime() - decodeStartTime) + initialDecodeDuration
-          if Self.stopTokens.contains(token) {
-            stop = .abort
-            break
-          }
-          let length = position + committed
-          stop = continuationHandler(length, length, generated, statistics)
-          if stop != .continue { break }
-        }
-
-        // The caller can stop inside an accepted prefix. Keep only the states, open
-        // QSA group and draft features corresponding to tokens actually committed.
-        Self.keepStates(&kvCache, rows: rows, droppedRows: rows - committed)
-        kvCache.tokenLength = position + committed
-        let open = kvCache.tokenLength / pool * pool
-        if open == kvCache.tokenLength {
+            unitHeadWeights(1), ngramContext(before: position), pendingToken,
+          ] + ngramInputs + Self.cacheInputs(kvCache, cached: position, count: 1))
+        Self.keepStates(&kvCache)
+        kvCache.tokenLength = position + 1
+        if kvCache.tokenLength.isMultiple(of: pool) {
           kvCache.openGroupPosition = nil
-        } else if open >= position {
-          let textPosition = open + kvCache.ropeDelta
+        } else if position.isMultiple(of: pool) {
+          let textPosition = position + kvCache.ropeDelta
           kvCache.openGroupPosition = (textPosition, textPosition, textPosition)
         }
+        let token = pending[0]
+        // The step before has finished, and with it the uploads it read.
+        tensorsToGPU.removeFirst(earlierUploads)
+        if token == Self.thinkEndToken || token == Self.toolCallStartToken {
+          thinkingEnded = true
+        } else if !thinkingEnded {
+          thinkingTokenCount += 1
+        }
+        pendingToken = forcingThinkingEnd(select(outputs[0].as(of: Float16.self)))
+        generated.append(token)
+        runningContextTokens.append(token)
         if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
           contextCache.save(
             graph: graph, tokens: runningContextTokens, checkpointLength: kvCache.tokenLength,
             startLength: tokenOffset + prefillStart, configuration: configuration,
             kvCache: kvCache, hasher: &hasher, embeddingSpans: embedSpans)
         }
-        if drafting, stop == .continue {
-          let width = draft.targetLayers.count * configuration.hiddenSize
-          draftTargets = outputs[1].as(of: Float16.self)[0..<committed, 0..<width].copied()
+        recentInteractionStatistics[statisticsIndex].tokenGeneratedSoFar += 1
+        recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
+          Float(CACurrentMediaTime() - decodeStartTime) + initialDecodeDuration
+        if Self.stopTokens.contains(token) {
+          graph.joined()
+          result = generated
+          return
+        }
+        switch continuationHandler(kvCache.tokenLength, kvCache.tokenLength, generated, statistics)
+        {
+        case .continue:
+          break
+        case .pause:
+          result = generated + [pendingToken.toCPU()[0]]
+          graph.joined()
+        case .abort:
+          graph.joined()
+          result = generated
         }
       }
-      if stop == .abort {
-        graph.joined()
-        return generated
-      }
-      if stop == .pause { break }
+      if let result { return result }
     }
-    // A pause or a full context leaves the last prediction pending.
-    let pending = draftAnchor ?? pendingToken.toCPU()[0]
+    // The context is full: the last prediction stays pending.
+    let pending = pendingToken.toCPU()[0]
     graph.joined()
     return generated + [pending]
-  }
-
-  /// Column zero is one window before the first newly committed row. The gap
-  /// excludes positions before the start of the available draft history.
-  static func draftMask(mainRows: Int, gap: Int) -> Tensor<Float16> {
-    let draft = Qwen4DFlash2Configuration.qwen4_35BA3B
-    let block = draft.blockSize
-    let window = draft.windowRows - 1
-    let viewRows = window + mainRows + block
-    var values = [Float16](repeating: -Float16.greatestFiniteMagnitude, count: block * viewRows)
-    for row in 0..<block {
-      for column in max(gap, mainRows + row)...(window + mainRows + row) {
-        values[row * viewRows + column] = 0
-      }
-    }
-    return Tensor(values, kind: .CPU, format: .NHWC, shape: [1, 1, block, viewRows])
   }
 
   /// Cache capacity grows in 4,096-row pages.
@@ -1360,7 +1009,7 @@ public struct Qwen4TextGenerator: TextGenerator {
   /// Each layer's inputs in order: the PLE rows and where the next ones go, then the Gated DeltaNet
   /// states and where their next values go, or exactly the visible key/value and indexer rows and
   /// the pooled rows.
-  static func cacheInputs(_ kvCache: KVCache, cached: Int, count: Int, logits: Int = 1)
+  static func cacheInputs(_ kvCache: KVCache, cached: Int, count: Int)
     -> [DynamicGraph.AnyTensor]
   {
     kvCache.layers.flatMap { layer -> [DynamicGraph.AnyTensor] in
@@ -1370,13 +1019,6 @@ public struct Qwen4TextGenerator: TextGenerator {
           indexer.reshaped(.NHWC(1, cached + count, 1, indexer.shape[3])), pooled,
         ]
       }
-      if logits > 1 {
-        let ple = layer.pleStates.isEmpty ? [] : [layer.pleStates[0], layer.pleHistory!]
-        return ple + [
-          layer.convStates[0], layer.recurrentStates[0], layer.convHistory!,
-          layer.recurrentHistory!,
-        ]
-      }
       return layer.pleStates + [
         layer.convStates[0], layer.recurrentStates[0], layer.convStates[1],
         layer.recurrentStates[1],
@@ -1384,47 +1026,14 @@ public struct Qwen4TextGenerator: TextGenerator {
     }
   }
 
-  /// After a call with `rows` logit rows, makes the states after all of them but the last
-  /// `droppedRows` current.
-  static func keepStates(_ kvCache: inout KVCache, rows: Int = 1, droppedRows: Int = 0) {
-    let checkpoints = rows - 1
+  /// After a call, the states it wrote are the current ones.
+  private static func keepStates(_ kvCache: inout KVCache) {
     for index in kvCache.layers.indices where !kvCache.layers[index].convStates.isEmpty {
-      guard checkpoints > 0, let conv = kvCache.layers[index].convHistory,
-        let recurrent = kvCache.layers[index].recurrentHistory
-      else {
-        kvCache.layers[index].convStates.swapAt(0, 1)
-        kvCache.layers[index].recurrentStates.swapAt(0, 1)
-        if !kvCache.layers[index].pleStates.isEmpty {
-          kvCache.layers[index].pleStates.swapAt(0, 1)
-        }
-        continue
+      kvCache.layers[index].convStates.swapAt(0, 1)
+      kvCache.layers[index].recurrentStates.swapAt(0, 1)
+      if !kvCache.layers[index].pleStates.isEmpty {
+        kvCache.layers[index].pleStates.swapAt(0, 1)
       }
-      // The convolution history ends with the rows after the last token, one row later per
-      // checkpoint; the recurrent history starts with the state after every row. Histories and
-      // states are separate buffers, so each assignment copies the view directly.
-      if let ple = kvCache.layers[index].pleHistory {
-        let shape = kvCache.layers[index].pleStates[0].shape
-        let width = shape[3]
-        let count = shape[1]
-        kvCache.layers[index].pleStates[0][0..<1, 0..<count, 0..<1, 0..<width] =
-          ple.reshaped(
-            .NHWC(1, count, 1, width), offset: [0, checkpoints - droppedRows, 0, 0],
-            strides: [ple.shape[1] * width, width, width, 1])
-      }
-      let convShape = kvCache.layers[index].convStates[0].shape
-      let convRows = convShape[1]
-      let convDim = convShape[3]
-      kvCache.layers[index].convStates[0][0..<1, 0..<convRows, 0..<1, 0..<convDim] =
-        conv.reshaped(
-          .NHWC(1, convRows, 1, convDim), offset: [0, checkpoints - droppedRows, 0, 0],
-          strides: [conv.shape[1] * convDim, convDim, convDim, 1])
-      let recurrentShape = kvCache.layers[index].recurrentStates[0].shape
-      let heads = recurrentShape[1]
-      let headDim = recurrentShape[2]
-      kvCache.layers[index].recurrentStates[0][0..<1, 0..<heads, 0..<headDim, 0..<headDim] =
-        recurrent.reshaped(
-          .NHWC(1, heads, headDim, headDim), offset: [0, droppedRows * heads, 0, 0],
-          strides: [recurrent.shape[1] * headDim * headDim, headDim * headDim, headDim, 1])
     }
   }
 
