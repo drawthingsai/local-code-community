@@ -239,6 +239,16 @@ new_git_repository(
     shallow_since = "1720448759 -0400",
 )
 
+# Only protoc-gen-grpc-swift needs SwiftProtobuf 1.31's descriptor API.
+# Keep protoc-gen-swift and the runtime on the same pin above.
+new_git_repository(
+    name = "SwiftProtobufForGRPCPlugin",
+    build_file = "swift-protobuf.BUILD",
+    commit = "e3f69fd321d0c9fcdc16fb576a0cdd956675face",
+    remote = "https://github.com/apple/swift-protobuf.git",
+    shallow_since = "1755549529 +0300",
+)
+
 new_git_repository(
     name = "SwiftLog",
     build_file = "swift-log.BUILD",

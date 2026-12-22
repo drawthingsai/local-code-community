@@ -61,7 +61,7 @@ swift_binary(
     ]),
     visibility = ["//visibility:public"],
     deps = [
-        "@com_github_apple_swift_protobuf//:SwiftProtobuf",
-        "@com_github_apple_swift_protobuf//:SwiftProtobufPluginLibrary",
+        "@SwiftProtobufForGRPCPlugin//:SwiftProtobuf",
+        "@SwiftProtobufForGRPCPlugin//:SwiftProtobufPluginLibrary",
     ],
 )

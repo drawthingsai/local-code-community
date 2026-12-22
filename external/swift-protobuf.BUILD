@@ -2,6 +2,7 @@ load("@build_bazel_rules_swift//swift:swift.bzl", "swift_binary", "swift_library
 
 swift_library(
     name = "SwiftProtobuf",
+    package_name = "SwiftProtobuf",
     srcs = glob([
         "Sources/SwiftProtobuf/**/*.swift",
     ]),
@@ -12,6 +13,7 @@ swift_library(
 
 swift_library(
     name = "SwiftProtobufPluginLibrary",
+    package_name = "SwiftProtobuf",
     srcs = glob([
         "Sources/SwiftProtobufPluginLibrary/**/*.swift",
     ]),
@@ -22,6 +24,7 @@ swift_library(
 
 swift_binary(
     name = "protoc-gen-swift",
+    package_name = "SwiftProtobuf",
     srcs = glob([
         "Sources/protoc-gen-swift/**/*.swift",
     ]),
