@@ -634,18 +634,19 @@ final class SettingsSectionsController {
       lookUpKey: "local_code_search_provider_detail_hidden", workspace: workspace)
   }
 
+  // nil is On Device. The source in use counts as checked even when a thread selected it.
+  private func isModelSourceChecked(_ provider: RemoteProvider?) -> Bool {
+    provider == remoteProvider
+      || workspace.dictionary["where_models_run_\(provider?.rawValue ?? "on_device")", Bool.self]
+        == true
+  }
+
   private func whereModelsRunSection() -> SettingsSectionItem {
     // No provider is On Device, which a phone lists too: it goes back to a local model it has.
     let providers: [RemoteProvider?] =
       [nil] + RemoteProvider.allCases.filter { $0.isOffered(in: workspace) }.map(Optional.some)
     let noProviderTitle = LocalizedString.forKey("on_device")
-    // The one in use counts as checked whatever is saved, as a thread opens with the provider of
-    // its model.
-    let selectedProviders = providers.filter {
-      $0 == remoteProvider
-        || workspace.dictionary["where_models_run_\($0?.rawValue ?? "on_device")", Bool.self]
-          == true
-    }
+    let selectedProviders = providers.filter(isModelSourceChecked)
     // A section keeps the items it was made with, so every provider has a row, hidden until the
     // provider is checked.
     let statusItems: [any SettingsViewObservable] = RemoteProvider.allCases.map { provider in
@@ -783,8 +784,7 @@ final class SettingsSectionsController {
       detail: LocalizedString.forKey("model_folder_detail"),
       lookUpKey: "local_code_model_folder_detail_hidden", workspace: workspace)
     #if targetEnvironment(macCatalyst)
-      // The folder holds on-device models only.
-      section.isHidden = remoteProvider != nil
+      section.isHidden = !isModelSourceChecked(nil)
     #else
       // Not on iPad until it is tested with external drives.
       section.isHidden = true
