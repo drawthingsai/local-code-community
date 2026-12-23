@@ -20,7 +20,7 @@ struct OnboardingState {
     } else if physicalMemory >= 64 * gibibyte {
       return [deepSeek4, deepSeek41, inklingMini, qwen4, inklingSmall]
     }
-    return [inklingMini, qwen4, deepSeek41, deepSeek4, inklingSmall]
+    return [qwen4, inklingMini, deepSeek41, deepSeek4, inklingSmall]
   }
 
   enum Step: Int, CaseIterable {

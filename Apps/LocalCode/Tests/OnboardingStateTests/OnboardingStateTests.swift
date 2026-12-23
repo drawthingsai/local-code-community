@@ -14,12 +14,12 @@ final class OnboardingStateTests: XCTestCase {
     for memory in [8, 12, 16, 18, 24] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [inklingMini2, qwen2Bit, deepSeek41, deepSeek4, inklingSmall])
+        [qwen2Bit, inklingMini2, deepSeek41, deepSeek4, inklingSmall])
     }
     for memory in [32, 36, 48] {
       XCTAssertEqual(
         OnboardingState.offeredLocalModels(physicalMemory: UInt64(memory) * gibibyte),
-        [inklingMini4, qwen4Bit, deepSeek41, deepSeek4, inklingSmall])
+        [qwen4Bit, inklingMini4, deepSeek41, deepSeek4, inklingSmall])
     }
     for memory in [64, 72] {
       XCTAssertEqual(
@@ -33,9 +33,9 @@ final class OnboardingStateTests: XCTestCase {
     }
     XCTAssertEqual(
       OnboardingState.offeredLocalModels(physicalMemory: 32 * gibibyte - 1).prefix(2),
-      [inklingMini2, qwen2Bit])
+      [qwen2Bit, inklingMini2])
     XCTAssertEqual(
-      OnboardingState.offeredLocalModels(physicalMemory: 64 * gibibyte - 1).first, inklingMini4)
+      OnboardingState.offeredLocalModels(physicalMemory: 64 * gibibyte - 1).first, qwen4Bit)
     XCTAssertEqual(
       OnboardingState.offeredLocalModels(physicalMemory: 96 * gibibyte - 1).first, deepSeek4)
   }
