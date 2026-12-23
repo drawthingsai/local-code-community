@@ -27,7 +27,7 @@ final class ResponsesAgent: CodeAgent {
     let prompt: ResponsesPrompt
     /// 0 when the model doesn't think.
     let thinkingBudget: Int
-    let writer: any ResponseWriter
+    let writer: ResponseStream
     let transport: ResponsesTransport
   }
 
@@ -51,7 +51,7 @@ final class ResponsesAgent: CodeAgent {
 
   private struct Turn {
     let request: ResponsesRequest
-    let writer: any ResponseWriter
+    let writer: ResponseStream
     let transport: ResponsesTransport
     let startTokenOffset: Int
     var baseTokens: [Int32]

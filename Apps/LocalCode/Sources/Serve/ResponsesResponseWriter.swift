@@ -7,7 +7,6 @@ protocol ResponsesTransport: AnyObject {
   func beginEventStream()
   /// An event without a name is only its data, as Chat Completions sends them.
   func sendEvent(name: String?, data: Data)
-  func sendKeepAlive()
   func close()
 }
 
@@ -25,6 +24,7 @@ struct ResponseUsage: Equatable {
 protocol ResponseWriter: AnyObject {
   /// On arrival, so a stream starts however long the queue is. Later errors go in the stream.
   func start()
+  func sendKeepAlive()
   /// Once the conversation is tokenized and the model is about to take it.
   func startTurn(inputTokens: Int, cachedInputTokens: Int)
   func appendReasoning(_ delta: String)
@@ -35,6 +35,75 @@ protocol ResponseWriter: AnyObject {
   func fail(status: Int, type: String, code: String, message: String)
   /// For a client that left, which is told nothing.
   func abandon()
+}
+
+/// Generation writes from its own queue. A timer on the main queue can also write while generation
+/// is busy, so serialize each update with its events, including sequence numbers and stream closure.
+final class ResponseStream {
+  private let writer: any ResponseWriter
+  private let lock = NSLock()
+  private let now: () -> ContinuousClock.Instant
+  private var lastWrite: ContinuousClock.Instant
+
+  init(_ writer: any ResponseWriter, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    self.writer = writer
+    self.now = now
+    lastWrite = now()
+  }
+
+  private func write(_ update: (any ResponseWriter) -> Void) {
+    lock.withLock {
+      update(writer)
+      lastWrite = now()
+    }
+  }
+
+  func start() {
+    write { $0.start() }
+  }
+
+  func startTurn(inputTokens: Int, cachedInputTokens: Int) {
+    // Once the stream has started, only Messages emits an event here. Keep the idle deadline
+    // for Responses and Chat Completions while leaving the queue.
+    lock.withLock {
+      writer.startTurn(inputTokens: inputTokens, cachedInputTokens: cachedInputTokens)
+    }
+  }
+
+  func appendReasoning(_ delta: String) {
+    guard !delta.isEmpty else { return }
+    write { $0.appendReasoning(delta) }
+  }
+
+  func appendText(_ delta: String) {
+    guard !delta.isEmpty else { return }
+    write { $0.appendText(delta) }
+  }
+
+  func appendFunctionCall(name: String, arguments: String) {
+    write { $0.appendFunctionCall(name: name, arguments: arguments) }
+  }
+
+  func finish(usage: ResponseUsage, incompleteReason: String?) {
+    write { $0.finish(usage: usage, incompleteReason: incompleteReason) }
+  }
+
+  func fail(status: Int, type: String, code: String, message: String) {
+    write { $0.fail(status: status, type: type, code: code, message: message) }
+  }
+
+  func abandon() {
+    write { $0.abandon() }
+  }
+
+  func sendKeepAlive(ifIdleFor interval: TimeInterval) {
+    // Never hold up the main thread for a write already in progress.
+    guard lock.try() else { return }
+    defer { lock.unlock() }
+    guard lastWrite.duration(to: now()) >= .seconds(interval) else { return }
+    writer.sendKeepAlive()
+    lastWrite = now()
+  }
 }
 
 /// Builds one response in order: thinking, then text, then function calls. A streaming request
@@ -69,6 +138,11 @@ final class ResponsesResponseWriter: ResponseWriter {
     guard isStreaming else { return }
     transport.beginEventStream()
     emit("response.created", ["response": responseObject(status: "in_progress")])
+    sendKeepAlive()
+  }
+
+  func sendKeepAlive() {
+    guard isStreaming, didStart, !didFinish else { return }
     emit("response.in_progress", ["response": responseObject(status: "in_progress")])
   }
 
@@ -250,9 +324,19 @@ final class ResponsesResponseWriter: ResponseWriter {
   }
 
   private func responseObject(status: String) -> [String: Any] {
-    [
+    // The current item already has an output index. Include it without closing it between deltas.
+    var items = output
+    if status == "in_progress", let openItem {
+      switch openItem {
+      case .reasoning(let id, let text):
+        items.append(reasoningObject(id: id, text: text, status: status))
+      case .message(let id, let text):
+        items.append(messageObject(id: id, text: text, status: status))
+      }
+    }
+    return [
       "id": identifier, "object": "response", "created_at": createdAt, "status": status,
-      "model": model, "output": output, "error": NSNull(), "incomplete_details": NSNull(),
+      "model": model, "output": items, "error": NSNull(), "incomplete_details": NSNull(),
       "parallel_tool_calls": true, "tool_choice": "auto", "tools": [Any](),
       "metadata": [String: Any](), "store": false, "usage": NSNull(),
     ]

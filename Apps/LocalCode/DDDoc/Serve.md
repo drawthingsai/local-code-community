@@ -98,8 +98,18 @@ instead of out to the KV cache's capacity: 2 clients got 13.3 tok/s together aga
 and two conversations alternating continued their KV caches on 8 of 8 follow-ups.
 
 The chat always goes first. A foreground turn pauses every request at its next callback and keeps the
-model while it waits on tools, so a long chat turn stalls API clients. Streaming clients get SSE
-comments in the meantime; a non-streaming client may hit its own timeout.
+model while it waits on tools, so a long chat turn stalls API clients.
+
+### Idle streams
+
+Some clients time out while waiting for the next parsed SSE event. Comments keep the connection
+active but don't reach those clients as events. After 15 seconds of silence, the next two-second
+timer tick sends a Responses `response.in_progress`, a Messages `ping`, or a Chat Completions chunk
+with an empty delta. The Responses snapshot includes any open reasoning or message item with its
+text so far. Later deltas continue at the same output index. This covers the queue, prompt processing
+and generation, since a tool call can take minutes to generate before its first argument is sent.
+The timer skips disconnected clients and shares the writer's lock with generation so event sequence
+numbers stay in order. Non-streaming requests and absolute client deadlines can still time out.
 
 ### `NWListener`, on 127.0.0.1 or 0.0.0.0
 
@@ -197,3 +207,7 @@ Model Speed page, cache aqua, memory lavender, and waiting gray.
   serves a real model with no UI. `SIGUSR1` runs a fake foreground chat turn, `SIGUSR2` retires the
   scheduler, `SIGHUP` turns serving off as the toggle does, and `--hot-limit 1` makes that chat turn
   evict the request. `--ip 0.0.0.0` and `--port` set what the settings page would.
+- To check stream liveness without a long prompt, run the probe with `--chat-seconds 40`. Warm
+  the model, send `SIGUSR1`, then immediately stream a short request with a 30-second SSE idle
+  timeout. Check for progress events during the pause, followed by the answer. Measure the gap
+  between `data:` events, since counting comments or TCP reads can hide the timeout.

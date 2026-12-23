@@ -315,10 +315,6 @@ final class StreamingHTTPConnection {
     connection.send(content: event, completion: .contentProcessed { _ in })
   }
 
-  func sendKeepAlive() {
-    connection.send(content: Data(": waiting\n\n".utf8), completion: .contentProcessed { _ in })
-  }
-
   /// Closes after everything sent so far has gone out.
   func close() {
     connection.send(

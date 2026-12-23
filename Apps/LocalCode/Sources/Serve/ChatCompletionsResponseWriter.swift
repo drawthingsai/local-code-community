@@ -10,7 +10,6 @@ final class ChatCompletionsResponseWriter: ResponseWriter {
   private let identifier = "chatcmpl-" + ChatCompletionsResponseWriter.randomIdentifier()
   private let createdAt = Int(Date().timeIntervalSince1970)
   private var didStart = false
-  private var didStartTurn = false
   private var didFinish = false
   private var reasoning = ""
   private var text = ""
@@ -28,13 +27,16 @@ final class ChatCompletionsResponseWriter: ResponseWriter {
     didStart = true
     guard isStreaming else { return }
     transport.beginEventStream()
+    emit(["role": "assistant", "content": ""])
+  }
+
+  func sendKeepAlive() {
+    guard isStreaming, didStart, !didFinish else { return }
+    emit([:])
   }
 
   func startTurn(inputTokens: Int, cachedInputTokens: Int) {
     start()
-    guard !didStartTurn else { return }
-    didStartTurn = true
-    emit(["role": "assistant", "content": ""])
   }
 
   /// In `reasoning_content`, the field most clients read the thinking from.

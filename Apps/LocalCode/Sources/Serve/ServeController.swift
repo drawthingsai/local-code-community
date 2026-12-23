@@ -107,7 +107,7 @@ final class ServeController {
     let identifier = UUID()
     let request: ResponsesRequest
     let connection: StreamingHTTPConnection
-    let writer: any ResponseWriter
+    let writer: ResponseStream
     let arrivalDate: Date
     /// As it was on arrival, since the prompt opens the model's thinking only when it's above 0.
     let thinkingBudget: Int
@@ -115,6 +115,10 @@ final class ServeController {
     let reasoningEffort: ReasoningEffort
     /// The model `prompt` is for. Nil until the tokenizer is done with it.
     var tokenized: (model: String, prompt: ResponsesPrompt)?
+
+    var canSendKeepAlive: Bool {
+      request.isStreaming && !connection.isDisconnected
+    }
   }
 
   private struct ActiveTurn {
@@ -155,8 +159,7 @@ final class ServeController {
   private(set) var textGenerator: (any TextGenerator)?
   /// Tokenizes for `agentModel`. It holds no KV cache, so it costs nothing to keep.
   private var tokenizingAdapter: (any ResponsesModelAdapter)?
-  private var keepAliveTimer: Timer?
-  private var sampleTimer: Timer?
+  private var timer: Timer?
   private var modelSubscription: Workspace.Subscription?
   private var chatModelSubscription: Workspace.Subscription?
   private var ipSubscription: Workspace.Subscription?
@@ -228,25 +231,18 @@ final class ServeController {
       }
     }
     updateContextCacheSize()
-    // Comments keep a stream that hasn't produced anything for a while looking alive, as one
-    // waiting behind the chat or prefilling a long conversation can be for minutes.
-    let timer = Timer(timeInterval: Self.keepAliveInterval, repeats: true) { [weak self] _ in
-      self?.sendKeepAlives()
-    }
-    RunLoop.main.add(timer, forMode: .common)
-    keepAliveTimer = timer
     takeSample()
-    let sampleTimer = Timer(timeInterval: ServeMetrics.sampleInterval, repeats: true) {
+    let timer = Timer(timeInterval: ServeMetrics.sampleInterval, repeats: true) {
       [weak self] _ in
+      self?.sendKeepAlives()
       self?.takeSample()
     }
-    RunLoop.main.add(sampleTimer, forMode: .common)
-    self.sampleTimer = sampleTimer
+    RunLoop.main.add(timer, forMode: .common)
+    self.timer = timer
   }
 
   deinit {
-    keepAliveTimer?.invalidate()
-    sampleTimer?.invalidate()
+    timer?.invalidate()
     // Closing the connections ends the turns in progress at their next token, and each turn
     // still tells its scheduler it's done.
     server?.stop()
@@ -306,13 +302,14 @@ final class ServeController {
     }
   }
 
+  /// A client may time out waiting for a parsed event even if it receives SSE comments.
+  /// Generation can go quiet too, while the parser waits for a complete tool invocation.
   private func sendKeepAlives() {
-    for pendingRequest in pendingRequests where pendingRequest.request.isStreaming {
-      pendingRequest.connection.sendKeepAlive()
+    for pendingRequest in pendingRequests where pendingRequest.canSendKeepAlive {
+      pendingRequest.writer.sendKeepAlive(ifIdleFor: Self.keepAliveInterval)
     }
-    for activeTurn in activeTurns.values where activeTurn.pendingRequest.request.isStreaming {
-      if case .generating = activeTurn.phase { continue }
-      activeTurn.pendingRequest.connection.sendKeepAlive()
+    for activeTurn in activeTurns.values where activeTurn.pendingRequest.canSendKeepAlive {
+      activeTurn.pendingRequest.writer.sendKeepAlive(ifIdleFor: Self.keepAliveInterval)
     }
   }
 
@@ -439,7 +436,8 @@ final class ServeController {
       )
       return
     }
-    let writer = wireProtocol.makeWriter(transport: connection, request: request, model: model)
+    let writer = ResponseStream(
+      wireProtocol.makeWriter(transport: connection, request: request, model: model))
     // A stream's status and first events go out now, so a client can tell it was accepted however
     // long the queue is. Later errors arrive in the stream.
     writer.start()

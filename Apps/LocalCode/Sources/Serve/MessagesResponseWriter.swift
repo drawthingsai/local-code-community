@@ -32,6 +32,11 @@ final class MessagesResponseWriter: ResponseWriter {
     transport.beginEventStream()
   }
 
+  func sendKeepAlive() {
+    guard isStreaming, didStart, !didFinish else { return }
+    emit("ping", [:])
+  }
+
   /// `message_start` waits for the token counts, as clients read the prompt's size from it alone.
   func startTurn(inputTokens: Int, cachedInputTokens: Int) {
     start()

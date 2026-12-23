@@ -27,7 +27,6 @@ final class RecordingTransport: ResponsesTransport {
     eventData.append(String(decoding: data, as: UTF8.self))
     events.append((name, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]))
   }
-  func sendKeepAlive() {}
   func close() { didClose = true }
 }
 
@@ -684,7 +683,6 @@ final class StreamingHTTPServerTests: XCTestCase {
     delegate.onRequest = { _, connection in
       connection.beginEventStream()
       connection.sendEvent(name: "a", data: Data("1".utf8))
-      connection.sendKeepAlive()
       connection.sendEvent(name: "b", data: Data("2".utf8))
       connection.close()
     }
@@ -692,7 +690,7 @@ final class StreamingHTTPServerTests: XCTestCase {
     XCTAssertEqual(response.status, 200)
     XCTAssertEqual(
       String(decoding: response.body, as: UTF8.self),
-      "event: a\ndata: 1\n\n: waiting\n\nevent: b\ndata: 2\n\n")
+      "event: a\ndata: 1\n\nevent: b\ndata: 2\n\n")
   }
 
   func testWebPagesAreRefused() {
@@ -1018,5 +1016,146 @@ final class ResponsesThinkingOnlyTurnTests: XCTestCase {
     }
     XCTAssertEqual(text, "Answer")
     XCTAssertEqual(thinking, "Thinking.")
+  }
+}
+
+final class ResponseKeepAliveTests: XCTestCase {
+  private let usage = ResponseUsage(
+    inputTokens: 175_000, cachedInputTokens: 0, outputTokens: 2, reasoningTokens: 0)
+
+  func testKeepAlivesOnlyReachOpenStreams() throws {
+    for api in WireProtocol.allCases {
+      for streaming in [false, true] {
+        let transport = RecordingTransport()
+        var request = try ResponsesRequest(body: Data(#"{"input":"Hello"}"#.utf8))
+        request.isStreaming = streaming
+        let stream = ResponseStream(
+          api.makeWriter(transport: transport, request: request, model: "m"))
+        stream.sendKeepAlive(ifIdleFor: 0)
+        XCTAssertTrue(transport.events.isEmpty)
+        stream.start()
+        let count = transport.events.count
+        stream.sendKeepAlive(ifIdleFor: 0)
+        XCTAssertEqual(transport.events.count, count + (streaming ? 1 : 0))
+        stream.fail(status: 503, type: "server_error", code: "unavailable", message: "Unavailable")
+        let finalCount = transport.events.count
+        stream.sendKeepAlive(ifIdleFor: 0)
+        XCTAssertEqual(transport.events.count, finalCount)
+        XCTAssertEqual(transport.didClose, streaming)
+        XCTAssertEqual(transport.status, streaming ? nil : 503)
+      }
+    }
+  }
+
+  func testStartTurnAndEmptyDeltasPreserveTheIdleDeadline() throws {
+    let request = try ResponsesRequest(body: Data(#"{"input":"Hello","stream":true}"#.utf8))
+    for api in [WireProtocol.openAIResponses, .openAIChatCompletions] {
+      let transport = RecordingTransport()
+      var now = ContinuousClock.now
+      let stream = ResponseStream(
+        api.makeWriter(transport: transport, request: request, model: "m"), now: { now })
+      stream.start()
+      let count = transport.events.count
+      now += .seconds(14)
+      stream.startTurn(inputTokens: 175_000, cachedInputTokens: 0)
+      stream.appendReasoning("")
+      stream.appendText("")
+      stream.sendKeepAlive(ifIdleFor: 15)
+      XCTAssertEqual(transport.events.count, count)
+      now += .seconds(1)
+      stream.sendKeepAlive(ifIdleFor: 15)
+      XCTAssertEqual(transport.events.count, count + 1)
+    }
+  }
+
+  func testIdleResponsesGetSequencedProgressWithoutChangingOutput() throws {
+    let transport = RecordingTransport()
+    let writer = ResponsesResponseWriter(transport: transport, isStreaming: true, model: "m")
+    let stream = ResponseStream(writer)
+    stream.start()
+    stream.sendKeepAlive(ifIdleFor: 0)
+    stream.startTurn(inputTokens: 175_000, cachedInputTokens: 0)
+    stream.appendReasoning("Think")
+    stream.sendKeepAlive(ifIdleFor: 0)
+    stream.appendReasoning("ing")
+    stream.appendText("Hi")
+    stream.sendKeepAlive(ifIdleFor: 15)
+    XCTAssertEqual(transport.events.last?.name, "response.output_text.delta")
+    stream.sendKeepAlive(ifIdleFor: 0)
+    XCTAssertEqual(transport.events.last?.name, "response.in_progress")
+    stream.appendText("!")
+    stream.appendFunctionCall(name: "record", arguments: "{}")
+    stream.finish(usage: usage, incompleteReason: nil)
+    stream.sendKeepAlive(ifIdleFor: 0)
+    XCTAssertEqual(transport.events.last?.name, "response.completed")
+    XCTAssertEqual(
+      transport.events.compactMap { $0.object["sequence_number"] as? Int },
+      Array(transport.events.indices))
+    for name in ["response.output_item.added", "response.output_item.done"] {
+      let events = transport.events.filter { $0.name == name }
+      XCTAssertEqual(events.map { $0.object["output_index"] as? Int }, [0, 1, 2])
+    }
+    let progress = transport.events.filter { $0.name == "response.in_progress" }
+    guard progress.count == 4 else {
+      return XCTFail("Expected four progress events, got \(progress.count)")
+    }
+    let response = try XCTUnwrap(transport.events.last?.object["response"] as? [String: Any])
+    let snapshots = try progress.map { event in
+      let snapshot = try XCTUnwrap(event.object["response"] as? [String: Any])
+      XCTAssertEqual(snapshot["id"] as? String, response["id"] as? String)
+      XCTAssertEqual(snapshot["status"] as? String, "in_progress")
+      return try XCTUnwrap(snapshot["output"] as? [[String: Any]])
+    }
+    XCTAssertEqual(snapshots.map(\.count), [0, 0, 1, 2])
+    let reasoning = try XCTUnwrap(snapshots[2].last)
+    XCTAssertEqual(reasoning["type"] as? String, "reasoning")
+    XCTAssertEqual(reasoning["status"] as? String, "in_progress")
+    XCTAssertEqual((reasoning["content"] as? [[String: Any]])?.first?["text"] as? String, "Think")
+    let message = try XCTUnwrap(snapshots[3].last)
+    XCTAssertEqual(message["type"] as? String, "message")
+    XCTAssertEqual(message["status"] as? String, "in_progress")
+    XCTAssertEqual((message["content"] as? [[String: Any]])?.first?["text"] as? String, "Hi")
+    let output = try XCTUnwrap(response["output"] as? [[String: Any]])
+    guard output.count == 3 else {
+      return XCTFail("Expected three output items, got \(output.count)")
+    }
+    XCTAssertEqual(
+      output.compactMap { $0["type"] as? String }, ["reasoning", "message", "function_call"])
+    XCTAssertEqual(snapshots[3].first as NSDictionary?, output[0] as NSDictionary)
+    XCTAssertEqual(reasoning["id"] as? String, output[0]["id"] as? String)
+    XCTAssertEqual(message["id"] as? String, output[1]["id"] as? String)
+    XCTAssertEqual(
+      (output[0]["content"] as? [[String: Any]])?.first?["text"] as? String, "Thinking")
+    XCTAssertEqual((output[1]["content"] as? [[String: Any]])?.first?["text"] as? String, "Hi!")
+    XCTAssertEqual(output[2]["arguments"] as? String, "{}")
+  }
+
+  func testMessagesAndChatKeepAlivesCarryNoContent() throws {
+    let messages = RecordingTransport()
+    let stream = ResponseStream(
+      MessagesResponseWriter(transport: messages, isStreaming: true, model: "m"))
+    stream.start()
+    stream.sendKeepAlive(ifIdleFor: 0)
+    XCTAssertEqual(messages.events.last?.name, "ping")
+    XCTAssertEqual(messages.events.last?.object["type"] as? String, "ping")
+    stream.abandon()
+    stream.sendKeepAlive(ifIdleFor: 0)
+    XCTAssertEqual(messages.events.count, 1)
+
+    let chat = RecordingTransport()
+    let completions = ResponseStream(
+      ChatCompletionsResponseWriter(
+        transport: chat, isStreaming: true, includesUsage: false, model: "m"))
+    completions.startTurn(inputTokens: 175_000, cachedInputTokens: 0)
+    completions.sendKeepAlive(ifIdleFor: 0)
+    let event = try XCTUnwrap(chat.events.last)
+    XCTAssertNil(event.name)
+    XCTAssertEqual(event.object["id"] as? String, chat.events.first?.object["id"] as? String)
+    let choice = try XCTUnwrap((event.object["choices"] as? [[String: Any]])?.first)
+    XCTAssertTrue(try XCTUnwrap(choice["delta"] as? [String: Any]).isEmpty)
+    XCTAssertTrue(choice["finish_reason"] is NSNull)
+    completions.finish(usage: usage, incompleteReason: nil)
+    completions.sendKeepAlive(ifIdleFor: 0)
+    XCTAssertEqual(chat.eventData.last, "[DONE]")
   }
 }
