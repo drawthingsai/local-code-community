@@ -280,33 +280,40 @@ public struct Qwen4TextGenerator: TextGenerator {
 
   // Fitted on qwen_4_35b_a3b_i2x.ckpt with 2.052 GiB of resident text weights.
   // Replay the ds4 corpus to minimize routed bytes read per decoded token at each budget
-  // (benchmark-results/qwen4-i2x-streaming-20261213). The shared expert stays resident.
+  // (benchmark-results/qwen4-interleaved-eval-20261223/moe). The shared expert stays resident.
   static var expertResidentSlotsAt3_05GiB: [Int] {
     return [
-      26, 23, 23, 21, 27, 22, 20, 21, 23, 23, 23, 25, 25, 25, 27, 24, 25, 26, 27, 22, 23, 23, 25,
-      27, 23, 23, 27, 23, 23, 25, 26, 25, 23, 25, 27, 25, 25, 25, 27, 25,
+      26, 23, 23, 21, 27, 21, 20, 21, 23, 23,
+      23, 25, 25, 25, 27, 24, 25, 26, 27, 22,
+      23, 23, 25, 27, 23, 23, 27, 22, 23, 25,
+      26, 25, 23, 25, 27, 25, 25, 25, 26, 25,
     ]
   }
 
   static var expertResidentSlotsAt3_75GiB: [Int] {
     return [
-      64, 41, 41, 31, 42, 33, 27, 31, 35, 41, 33, 41, 41, 41, 52, 35, 41, 41, 47, 31, 33, 45, 42,
-      45, 41, 41, 47, 37, 43, 42, 47, 41, 41, 43, 45, 52, 52, 44, 52, 47,
+      64, 41, 41, 31, 42, 33, 26, 31, 35, 41,
+      33, 41, 41, 41, 52, 35, 41, 41, 47, 31,
+      33, 43, 42, 45, 37, 41, 47, 36, 43, 42,
+      46, 41, 41, 43, 45, 52, 52, 44, 52, 47,
     ]
   }
 
   static var expertResidentSlotsAt5_25GiB: [Int] {
     return [
-      116, 76, 84, 64, 76, 64, 45, 52, 64, 68, 56, 72, 72, 72, 104, 60, 68, 68, 84, 52, 56, 88, 76,
-      84, 72, 84, 92, 80, 84, 80, 96, 84, 84, 92, 88, 108, 108, 88, 108, 108,
+      116, 76, 84, 64, 72, 64, 44, 52, 64, 64,
+      56, 68, 72, 72, 104, 60, 68, 68, 84, 52,
+      56, 84, 76, 80, 72, 80, 92, 80, 84, 76,
+      96, 80, 84, 88, 88, 108, 108, 88, 108, 108,
     ]
   }
 
   static var expertResidentSlotsAt6_75GiB: [Int] {
     return [
-      160, 116, 124, 92, 112, 100, 72, 84, 100, 100, 84, 100, 104, 104, 148, 88, 100, 100, 128, 76,
-      84, 128, 108, 116, 104, 120, 132, 120, 128, 120, 140, 124, 128, 140, 128, 160, 156, 128, 148,
-      156,
+      156, 116, 120, 92, 108, 100, 68, 84, 100, 100,
+      80, 100, 104, 104, 144, 88, 100, 100, 128, 76,
+      80, 128, 108, 116, 100, 120, 128, 120, 128, 116,
+      140, 120, 124, 140, 128, 156, 156, 128, 148, 156,
     ]
   }
 
@@ -348,10 +355,10 @@ public struct Qwen4TextGenerator: TextGenerator {
       let fourBit = filePath.hasSuffix("_i4x.ckpt")
       let mebibytes: UInt64
       switch configuration.expertResidentSlots {
-      case Self.expertResidentSlotsAt6_75GiB: mebibytes = fourBit ? 10_822 : 7_764
-      case Self.expertResidentSlotsAt5_25GiB: mebibytes = fourBit ? 8_514 : 6_228
-      case Self.expertResidentSlotsAt3_75GiB: mebibytes = fourBit ? 6_158 : 4_692
-      default: mebibytes = fourBit ? 5_074 : 3_976
+      case Self.expertResidentSlotsAt6_75GiB: mebibytes = fourBit ? 10_743 : 7_762
+      case Self.expertResidentSlotsAt5_25GiB: mebibytes = fourBit ? 8_458 : 6_228
+      case Self.expertResidentSlotsAt3_75GiB: mebibytes = fourBit ? 6_143 : 4_692
+      default: mebibytes = fourBit ? 5_069 : 3_975
       }
       weightsSize = mebibytes * 1_024 * 1_024
     } else {

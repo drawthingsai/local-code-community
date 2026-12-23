@@ -45,9 +45,10 @@ final class Qwen4WeightsStreamingTests: XCTestCase {
   func testFittedExpertPoolsStayWithinBudget() {
     // Gate, up and down payloads and scales per expert in qwen_4_35b_a3b_i2x.ckpt.
     let expertKiB = [
-      1292, 1276, 1276, 1308, 1308, 1260, 1260, 1276, 1260, 1228, 1228, 1212, 1180, 1180,
-      1180, 1244, 1212, 1116, 1116, 1212, 1164, 1100, 1020, 1020, 1084, 1052, 924, 1004,
-      956, 908, 908, 956, 988, 876, 892, 844, 732, 812, 668, 700,
+      1084, 1004, 1020, 1148, 1148, 1068, 1132, 1164, 1132, 1068,
+      1148, 1100, 1052, 1068, 1116, 1244, 1196, 1068, 1068, 1276,
+      1244, 1148, 1020, 1052, 1180, 1116, 1004, 1100, 1100, 988,
+      1036, 1100, 1132, 1020, 1036, 1036, 924, 972, 828, 892,
     ]
     let configuration = Qwen4ModelConfiguration.qwen4_35BA3B
     for (gib, slots) in [
@@ -62,14 +63,22 @@ final class Qwen4WeightsStreamingTests: XCTestCase {
       // The mapped text prefix and inline tensors. Each FTQ payload is a multiple of
       // 16 KiB. Round its FP32 scales (2, 2 and 8 KiB) and 1 KiB codebook up to a page.
       var bytes = 2_202_900_480
+      var cheapestStep = Int.max
       for (count, size) in zip(slots, expertKiB) {
-        let gate = (count * 2 + 1 + 15) / 16 * 16
-        let down = (count * 8 + 1 + 15) / 16 * 16
-        bytes += (count * (size - 12) + 2 * gate + down) * 1_024
+        func poolBytes(_ slots: Int) -> Int {
+          let gate = (slots * 2 + 1 + 15) / 16 * 16
+          let down = (slots * 8 + 1 + 15) / 16 * 16
+          return (slots * (size - 12) + 2 * gate + down) * 1_024
+        }
+        let current = poolBytes(count)
+        bytes += current
+        // The replay grid samples every capacity through 48, then every fourth one.
+        let next = count < 48 ? count + 1 : count + 4
+        cheapestStep = min(cheapestStep, poolBytes(next) - current)
       }
       let budget = Int(gib * Double(1 << 30))
       XCTAssertLessThanOrEqual(bytes, budget)
-      XCTAssertLessThan(budget - bytes, 2 << 20)
+      XCTAssertLessThan(budget - bytes, cheapestStep)
     }
   }
 
@@ -95,7 +104,7 @@ final class Qwen4WeightsStreamingTests: XCTestCase {
       Qwen4TextGenerator.expertResidentSlotsAt3_05GiB)
     let minimal = generator(.minimal)
     XCTAssertEqual(minimal.chunkedPrefillMaxLength, 1_024)
-    XCTAssertEqual(minimal.residentWeightsSize, 3_976 * 1_024 * 1_024)
+    XCTAssertEqual(minimal.residentWeightsSize, 3_975 * 1_024 * 1_024)
     try file.truncate(atOffset: threshold + 1)
     XCTAssertEqual(generator(.disabled).chunkedPrefillMaxLength, 2_048)
     XCTAssertEqual(generator(._8GiB, chunk: 512).chunkedPrefillMaxLength, 512)
