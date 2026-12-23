@@ -288,9 +288,11 @@ final class ChatInputController {
       ),
       paragraph: ParagraphStyle(spacingFactor: 0, lineHeightExtraSpacing: 0),
       textInsets: TextInsets(horizontal: 0, vertical: 0),
+      // Typing on glass needs autocorrect, which follows the system's keyboard settings. A Mac goes
+      // without. Smart punctuation stays off everywhere below, as it would change code.
       spellChecking: SpellCheckingPolicy(
-        continuousSpellChecking: false, grammarChecking: false,
-        automaticSpellingCorrection: false),
+        continuousSpellChecking: !ProcessInfo.processInfo.isMacCatalystApp, grammarChecking: false,
+        automaticSpellingCorrection: !ProcessInfo.processInfo.isMacCatalystApp),
       extensions: [StrikethroughExtension()]
     )
     FontMetrics.default.scaleFont(.systemFont(ofSize: 15), bindTo: textView) {
@@ -301,7 +303,6 @@ final class ChatInputController {
     textView.smartQuotesType = .no
     textView.smartInsertDeleteType = .no
     textView.smartDashesType = .no
-    textView.autocorrectionType = .no
     textView.showsVerticalScrollIndicator = false
     textView.showsHorizontalScrollIndicator = false
     textView.forwardingDelegate = objCResponder
@@ -839,7 +840,8 @@ final class ChatInputController {
       make.height.equalTo(10)
     }
 
-    containerView.addSubview(placeholderView)
+    // Under the text view, so the caret draws over the placeholder as it does in system fields.
+    containerView.insertSubview(placeholderView, belowSubview: textView)
     placeholderView.snp.makeConstraints { make in
       make.edges.equalTo(textView)
     }
@@ -1512,7 +1514,16 @@ extension ChatInputController {
     guard let textView = textView as? MarkdownTextView else { return false }
     endDictation()
     if text == "\n" && !textView.isShiftPressed {
-      delegate?.chatInputControllerDidTapSend(self)
+      if userInterfaceIdiom == .phone,
+        (textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        attachmentController.attachments.isEmpty
+      {
+        // The phone's keyboard has no key of its own to put it away, so Done does with nothing to
+        // send. A message sent with Done keeps the keyboard up for the next one.
+        textView.resignFirstResponder()
+      } else {
+        delegate?.chatInputControllerDidTapSend(self)
+      }
       return false
     }
     delegate?.chatInputController(

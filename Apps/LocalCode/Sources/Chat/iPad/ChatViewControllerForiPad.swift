@@ -1438,16 +1438,25 @@ final class ChatViewControllerForiPad: UIViewController, ChatViewControllable {
       snapshot.reconfigureItems([item.identifier])
     }
     let scrollIdentifier = actionableMessageItem?.identifier ?? item?.identifier
-    projectHistoryCollectionViewDiffableDataSource.apply(snapshot, animatingDifferences: animated) {
-      [weak self] in
-      guard let self else { return }
-      guard shouldScrollToItem else { return }
-      guard let identifier = scrollIdentifier,
+    let scroll = { [weak self] in
+      guard let self, shouldScrollToItem, let identifier = scrollIdentifier,
         let indexPath = projectHistoryCollectionViewDiffableDataSource.indexPath(
           for: identifier)
       else { return }
       projectHistoryCollectionView.scrollToItem(at: indexPath, at: .bottom, animated: animated)
     }
+    guard !animated, !scrollToItem else {
+      projectHistoryCollectionViewDiffableDataSource.apply(
+        snapshot, animatingDifferences: animated, completion: scroll)
+      return
+    }
+    // A streaming reply grows in place. The completion handler runs after the growth is on screen,
+    // so scrolling there shows a frame with the end of the reply behind the input. Lay the growth
+    // out and scroll now, for the same frame.
+    projectHistoryCollectionViewDiffableDataSource.apply(snapshot, animatingDifferences: false)
+    guard shouldScrollToItem else { return }
+    projectHistoryCollectionView.layoutIfNeeded()
+    scroll()
   }
 
   private static func projectHistoryCollectionViewLayout() -> UICollectionViewLayout {
