@@ -249,6 +249,10 @@ enum InlineParser {
     _ ns: NSString, len: Int, code: [NSRange], escapes: [NSRange], registry: ExtensionRegistry
   ) -> [Span] {
     let claimed = code + escapes
+    // These spans are disjoint. Index their starts once so an incomplete link never
+    // searches every code span and escape pair at every character of its text and URL.
+    var claimedAt: [Int: NSRange] = [:]
+    for range in claimed { claimedAt[range.location] = range }
     func overlaps(_ ranges: [NSRange], _ range: NSRange) -> Bool {
       ranges.contains { NSIntersectionRange($0, range).length > 0 }
     }
@@ -256,19 +260,19 @@ enum InlineParser {
     var i = 0
     while i < len {
       // `\(` is an escape pair, so `\(math\)` is matched where one starts.
-      if escapes.contains(where: { $0.location == i }),
-        let span = matchParenthesizedLatex(ns, len, start: i), !overlaps(code, span.fullRange)
-      {
-        spans.append(span)
-        i = NSMaxRange(span.fullRange)
-        continue
-      }
-      if claimed.contains(where: { NSLocationInRange(i, $0) }) {
-        i += 1
+      if let range = claimedAt[i] {
+        if ns.character(at: i) == backslash,
+          let span = matchParenthesizedLatex(ns, len, start: i), !overlaps(code, span.fullRange)
+        {
+          spans.append(span)
+          i = NSMaxRange(span.fullRange)
+        } else {
+          i = NSMaxRange(range)
+        }
         continue
       }
       if let span = matchClaimedSpan(
-        ns, len, at: i, code: code, escapes: escapes, registry: registry)
+        ns, len, at: i, claimedAt: claimedAt, registry: registry)
       {
         // Math may hold escape pairs, which then belong to it. A link or an image may hold them
         // too, and code spans in its text. Nothing may cross a code span.
@@ -293,10 +297,10 @@ enum InlineParser {
   }
 
   private static func matchClaimedSpan(
-    _ ns: NSString, _ len: Int, at i: Int, code: [NSRange], escapes: [NSRange],
+    _ ns: NSString, _ len: Int, at i: Int, claimedAt: [Int: NSRange],
     registry: ExtensionRegistry
   ) -> Span? {
-    if let span = matchBuiltIn(ns, len, at: i, code: code, escapes: escapes) { return span }
+    if let span = matchBuiltIn(ns, len, at: i, claimedAt: claimedAt) { return span }
     // Extensions match after every built-in, in registration order. A
     // built-in trigger that matched-and-FAILED (e.g. `$50$` rejected by
     // the math heuristic) falls through here, so an extension sharing a
@@ -312,7 +316,7 @@ enum InlineParser {
   /// the first branch whose trigger matches decides (nil = stays literal
   /// for built-ins), exactly the pre-extension behavior.
   private static func matchBuiltIn(
-    _ ns: NSString, _ len: Int, at i: Int, code: [NSRange], escapes: [NSRange]
+    _ ns: NSString, _ len: Int, at i: Int, claimedAt: [Int: NSRange]
   ) -> Span? {
     let c = ns.character(at: i)
     let c1 = peek(ns, i + 1, len)
@@ -320,9 +324,9 @@ enum InlineParser {
     if c == bang, c1 == lbracket, c2 == lbracket { return matchImageEmbed(ns, len, start: i) }
     if c == lbracket, c1 == lbracket { return matchWikiLink(ns, len, start: i) }
     if c == bang, c1 == lbracket {
-      return matchImage(ns, len, start: i, code: code, escapes: escapes)
+      return matchImage(ns, len, start: i, claimedAt: claimedAt)
     }
-    if c == lbracket { return matchLink(ns, len, start: i, code: code, escapes: escapes) }
+    if c == lbracket { return matchLink(ns, len, start: i, claimedAt: claimedAt) }
     if c == dollar, c1 != dollar { return matchInlineLatex(ns, len, start: i) }
     return nil
   }
@@ -425,14 +429,13 @@ enum InlineParser {
   /// `![ alt ]( url )`. A code span or an escape pair in the alt, or an escape pair in the url,
   /// is stepped over: a `]` or `)` inside one is not where the part ends.
   private static func matchImage(
-    _ ns: NSString, _ len: Int, start i: Int, code: [NSRange], escapes: [NSRange]
+    _ ns: NSString, _ len: Int, start i: Int, claimedAt: [Int: NSRange]
   ) -> Span? {
     let altStart = i + 2
     guard
-      let closeBracket = findChar(
-        ns, len, from: altStart, char: rbracket, skipping: code + escapes),
+      let closeBracket = findChar(ns, len, from: altStart, char: rbracket, skipping: claimedAt),
       peek(ns, closeBracket + 1, len) == lparen,
-      let closeParen = balancedParen(ns, len, from: closeBracket + 2, skipping: escapes)
+      let closeParen = balancedParen(ns, len, from: closeBracket + 2, claimedAt: claimedAt)
     else { return nil }
     let urlStart = closeBracket + 2
     guard closeParen > urlStart else { return nil }
@@ -452,15 +455,14 @@ enum InlineParser {
   /// `[ text ]( url )`. A code span or an escape pair in the text, or an escape pair in the url,
   /// is stepped over: a `]` or `)` inside one is not where the part ends.
   private static func matchLink(
-    _ ns: NSString, _ len: Int, start i: Int, code: [NSRange], escapes: [NSRange]
+    _ ns: NSString, _ len: Int, start i: Int, claimedAt: [Int: NSRange]
   ) -> Span? {
     let textStart = i + 1
     guard
-      let closeBracket = findChar(
-        ns, len, from: textStart, char: rbracket, skipping: code + escapes),
+      let closeBracket = findChar(ns, len, from: textStart, char: rbracket, skipping: claimedAt),
       closeBracket > textStart,
       peek(ns, closeBracket + 1, len) == lparen,
-      let closeParen = balancedParen(ns, len, from: closeBracket + 2, skipping: escapes)
+      let closeParen = balancedParen(ns, len, from: closeBracket + 2, claimedAt: claimedAt)
     else { return nil }
     let urlStart = closeBracket + 2
     guard closeParen > urlStart else { return nil }
@@ -559,11 +561,11 @@ enum InlineParser {
   }
 
   private static func findChar(
-    _ ns: NSString, _ len: Int, from: Int, char: unichar, skipping claimed: [NSRange]
+    _ ns: NSString, _ len: Int, from: Int, char: unichar, skipping claimedAt: [Int: NSRange]
   ) -> Int? {
     var k = from
     while k < len {
-      if let span = claimed.first(where: { $0.location == k }) {
+      if let span = claimedAt[k] {
         // The part still ends at its line's end, also when a code span runs past it.
         guard ns.range(of: "\n", options: [], range: span).location == NSNotFound else {
           return nil
@@ -580,16 +582,16 @@ enum InlineParser {
   }
 
   private static func balancedParen(
-    _ ns: NSString, _ len: Int, from: Int, skipping escapes: [NSRange]
+    _ ns: NSString, _ len: Int, from: Int, claimedAt: [Int: NSRange]
   ) -> Int? {
     var depth = 1
     var k = from
     while k < len {
-      if let escape = escapes.first(where: { $0.location == k }) {
+      let ch = ns.character(at: k)
+      if ch == backslash, let escape = claimedAt[k] {
         k = NSMaxRange(escape)
         continue
       }
-      let ch = ns.character(at: k)
       if ch == newline { return nil }
       if ch == lparen {
         depth += 1
@@ -746,16 +748,12 @@ enum InlineParser {
   ) -> [InlineNode] {
     let inRegion = spans.filter { rangeContains(region, $0.fullRange) }
 
-    func isChild(_ s: Span) -> Bool {
-      for parent in inRegion {
-        guard !equalRange(parent.fullRange, s.fullRange), let content = parent.containerContent
-        else { continue }
-        if rangeContains(content, s.fullRange) { return true }
-      }
-      return false
-    }
-
-    let top = inRegion.filter { !isChild($0) }.sorted {
+    // Only emphasis can contain another span from this pass. A run of sibling links has
+    // no containers, so it needs no pairwise containment checks.
+    let containers = inRegion.compactMap(\.containerContent)
+    let top = inRegion.filter { span in
+      !containers.contains { rangeContains($0, span.fullRange) }
+    }.sorted {
       $0.fullRange.location < $1.fullRange.location
     }
     var result: [InlineNode] = []

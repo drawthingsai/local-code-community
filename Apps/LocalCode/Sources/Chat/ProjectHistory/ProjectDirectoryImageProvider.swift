@@ -120,6 +120,8 @@ struct ProjectDirectoryImageProvider: EmbeddedImageProvider, EmbeddedVideoProvid
 struct ProjectDirectoryLinkResolver: MarkdownLinkResolver {
   var localPathResolver: LocalPathResolver?
 
+  var tableLinkCacheKey: AnyHashable? { localPathResolver?.fingerprint }
+
   func url(for destination: String) -> URL? {
     if let url = URL(string: destination), url.scheme != nil {
       guard url.isFileURL else { return ExternalURLPolicy.allows(url) ? url : nil }

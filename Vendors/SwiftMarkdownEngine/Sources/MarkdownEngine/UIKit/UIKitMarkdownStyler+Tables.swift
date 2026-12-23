@@ -7,6 +7,8 @@
     static let renderedTableBounds = NSAttributedString.Key("RenderedTableBounds")
     static let renderedTableSourceID = NSAttributedString.Key("RenderedTableSourceID")
     static let renderedTableColumns = NSAttributedString.Key("RenderedTableColumns")
+    /// Keep the original destination so a tap can recheck a file path after a symlink changes.
+    static let renderedTableLinkDestination = NSAttributedString.Key("RenderedTableLinkDestination")
   }
 
   /// Each column of a rendered table image as clear text over where the image draws it, one line
@@ -31,11 +33,18 @@
       }
     }
 
+    private struct TableSource: Hashable {
+      let text: MarkdownTable.UTF8Key
+      let registry: MarkdownTable.UTF8Key
+    }
+
     private struct TableImageKey: Hashable {
       let fontDescriptor: UIFontDescriptor
       let codeFontDescriptor: UIFontDescriptor
       let style: String
-      let source: String
+      let source: TableSource
+      /// Where the table's links resolve to: the same source may point elsewhere in another project.
+      let linkURLs: [MarkdownTable.UTF8Key: URL]
     }
 
     /// Rendered table images, held weakly. Streaming restyles the whole text on every update; a
@@ -46,6 +55,8 @@
     /// renderer's state are arbitrary, so no key can identify them.
     private static let tableImageLock = NSLock()
     private static var tableImages: [TableImageKey: WeakTableImage] = [:]
+    // Only the raw destinations are independent of the project. Prune them with the images.
+    private static var tableLinkDestinations: [TableSource: Set<MarkdownTable.UTF8Key>] = [:]
     private static var tableImagePruneCount = 64
 
     static func styleTables(
@@ -55,9 +66,10 @@
       nsText: NSString,
       result: NSMutableAttributedString,
       baseFont: UIFont,
+      links: MarkdownTableLinks,
       configuration: MarkdownEditorConfiguration
     ) {
-      guard tokens.contains(where: { $0.kind == .table }) else { return }
+      let registry = configuration.extensionRegistry
       let codeBackgroundColor = configuration.services.syntaxHighlighter.backgroundColor()
       let style = tableImageStyle(
         codeBackgroundColor: codeBackgroundColor, configuration: configuration)
@@ -87,6 +99,8 @@
         let (image, columns) = tableImage(
           parsed,
           source: source,
+          registry: registry,
+          links: links,
           style: style,
           baseFont: baseFont,
           codeBackgroundColor: codeBackgroundColor,
@@ -174,8 +188,7 @@
 
     /// Everything besides the font and the table itself that renderTable draws a table without
     /// extension or LaTeX content with. Dynamic colors resolve under the current trait collection
-    /// while the table draws, so the key holds the resolved values. The extension syntax decides
-    /// whether a cell has extension content at all.
+    /// while the table draws, so the key holds the resolved values.
     private static func tableImageStyle(
       codeBackgroundColor: UIColor,
       configuration: MarkdownEditorConfiguration
@@ -197,14 +210,16 @@
         "\(UIScreen.main.scale)",
         colorKey(theme.bodyText),
         colorKey(theme.mutedText),
+        colorKey(theme.link),
         colorKey(codeBackgroundColor),
-        configuration.extensionRegistry.fingerprint,
       ].joined(separator: "|")
     }
 
     private static func tableImage(
       _ table: MarkdownTable,
       source: String,
+      registry: ExtensionRegistry,
+      links: MarkdownTableLinks,
       style: String,
       baseFont: UIFont,
       codeBackgroundColor: UIColor,
@@ -213,11 +228,32 @@
       // Inline code in a cell takes the code font and size of inline code outside tables.
       let codeFont = configuration.services.syntaxHighlighter.codeFont(
         size: round(baseFont.pointSize * configuration.inlineCode.fontSizeScale))
+      let tableSource = TableSource(
+        text: MarkdownTable.UTF8Key(string: source),
+        registry: MarkdownTable.UTF8Key(string: registry.fingerprint))
+      var linkCells: MarkdownTable.LinkCells?
+      var linkURLs: [MarkdownTable.UTF8Key: URL] = [:]
+      if source.utf8.contains("](".utf8) {
+        tableImageLock.lock()
+        let cached = tableLinkDestinations[tableSource]
+        tableImageLock.unlock()
+        let destinations: Set<MarkdownTable.UTF8Key>
+        if let cached {
+          destinations = cached
+        } else {
+          let cells = table.linkCells(registry: registry)
+          linkCells = cells
+          destinations = cells.destinations
+        }
+        for destination in destinations {
+          linkURLs[destination] = links.url(for: destination)
+        }
+      }
       // The full descriptors, not the font names and sizes: font features such as monospaced
       // digits change the table's metrics.
       let key = TableImageKey(
         fontDescriptor: baseFont.fontDescriptor, codeFontDescriptor: codeFont.fontDescriptor,
-        style: style, source: source)
+        style: style, source: tableSource, linkURLs: linkURLs)
       tableImageLock.lock()
       let cachedEntry = tableImages[key]
       let cachedImage = cachedEntry?.image
@@ -232,14 +268,22 @@
         theme: configuration.theme,
         codeBackgroundColor: codeBackgroundColor,
         latex: configuration.services.latex,
+        linkURLs: linkURLs,
+        linkCells: linkCells,
+        registry: registry,
         extensions: configuration.extensions
       )
       guard !usesExtensionsOrLatex else { return (image, columns) }
       tableImageLock.lock()
       tableImages[key] = WeakTableImage(image, columns: columns)
+      if let linkCells { tableLinkDestinations[tableSource] = linkCells.destinations }
       // Drop entries whose images are gone once they outnumber the live ones.
       if tableImages.count > tableImagePruneCount {
         tableImages = tableImages.filter { $0.value.image != nil }
+        if !tableLinkDestinations.isEmpty {
+          let sources = Set(tableImages.keys.map(\.source))
+          tableLinkDestinations = tableLinkDestinations.filter { sources.contains($0.key) }
+        }
         tableImagePruneCount = max(64, tableImages.count * 2)
       }
       tableImageLock.unlock()
@@ -255,6 +299,8 @@
       theme: MarkdownEditorTheme,
       codeBackgroundColor: UIColor,
       latex: any LatexRenderer,
+      linkCells: MarkdownTable.LinkCells?,
+      registry: ExtensionRegistry,
       extensions: [any MarkdownExtension],
       usesExtensionsOrLatex: inout Bool
     ) -> NSAttributedString {
@@ -315,6 +361,14 @@
                 range: NSRange(location: start, length: result.length - start))
             }
           case .code(_, let content):
+            // Bold and italic carry into code, as they do outside tables.
+            let traits = font.fontDescriptor.symbolicTraits.intersection([.traitBold, .traitItalic])
+            let codeFont =
+              traits.isEmpty
+              ? codeFont
+              : codeFont.fontDescriptor.withSymbolicTraits(
+                codeFont.fontDescriptor.symbolicTraits.union(traits)
+              ).map { UIFont(descriptor: $0, size: codeFont.pointSize) } ?? codeFont
             result.append(
               NSAttributedString(
                 string: ns.substring(with: content),
@@ -342,8 +396,18 @@
             } else {
               appendPlain(range, font: font)
             }
-          case .link(let range, _, _, _, _),
-            .image(let range, _, _, _),
+          case .link(_, _, let destination, _, let children):
+            let start = result.length
+            append(children, font: font)
+            let range = NSRange(location: start, length: result.length - start)
+            result.addAttributes(
+              [
+                .foregroundColor: theme.link,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .renderedTableLinkDestination: MarkdownTable.UTF8Key(
+                  string: ns.substring(with: destination)),
+              ], range: range)
+          case .image(let range, _, _, _),
             .wikiLink(let range, _, _, _),
             .imageEmbed(let range, _, _):
             appendPlain(range, font: font)
@@ -351,9 +415,10 @@
         }
       }
 
-      append(
-        InlineParser.parse(raw, registry: ExtensionRegistry(extensions: extensions)),
-        font: startFont)
+      let nodes =
+        linkCells?.nodes[MarkdownTable.UTF8Key(string: raw)]
+        ?? InlineParser.parse(raw, registry: registry)
+      append(nodes, font: startFont)
       return result
     }
 
@@ -364,6 +429,9 @@
       theme: MarkdownEditorTheme,
       codeBackgroundColor: UIColor,
       latex: any LatexRenderer,
+      linkURLs: [MarkdownTable.UTF8Key: URL],
+      linkCells: MarkdownTable.LinkCells?,
+      registry: ExtensionRegistry,
       extensions: [any MarkdownExtension]
     ) -> (image: UIImage, columns: RenderedTableColumns, usesExtensionsOrLatex: Bool) {
       let columnCount = table.alignments.count
@@ -392,7 +460,8 @@
           raw, baseFont: baseFont, codeFont: codeFont, header: true,
           paragraphStyle: paragraphStyles[col],
           theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex,
-          extensions: extensions, usesExtensionsOrLatex: &usesExtensionsOrLatex
+          linkCells: linkCells, registry: registry, extensions: extensions,
+          usesExtensionsOrLatex: &usesExtensionsOrLatex
         )
       }
       let bodyCells = table.rows.map { row in
@@ -401,7 +470,8 @@
             raw, baseFont: baseFont, codeFont: codeFont, header: false,
             paragraphStyle: paragraphStyles[col],
             theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex,
-            extensions: extensions, usesExtensionsOrLatex: &usesExtensionsOrLatex
+            linkCells: linkCells, registry: registry, extensions: extensions,
+            usesExtensionsOrLatex: &usesExtensionsOrLatex
           )
         }
       }
@@ -531,6 +601,15 @@
         text.addAttributes(
           [.paragraphStyle: paragraph, .foregroundColor: UIColor.clear], range: range)
         text.removeAttribute(.backgroundColor, range: range)
+        text.removeAttribute(.underlineStyle, range: range)
+        text.removeAttribute(.strikethroughStyle, range: range)
+        // Only the clear overlay takes .link, which would draw in UIKit's own link style.
+        text.enumerateAttribute(.renderedTableLinkDestination, in: range) { value, range, _ in
+          guard let destination = value as? MarkdownTable.UTF8Key,
+            let url = linkURLs[destination]
+          else { return }
+          text.addAttribute(.link, value: url, range: range)
+        }
         let frame = CGRect(
           x: columnLeft[col] + cellHPadding,
           y: rowTop[0] + cellVPadding,

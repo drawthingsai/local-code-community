@@ -7,9 +7,69 @@ enum MarkdownTableAlignment {
 }
 
 struct MarkdownTable {
+  /// Compare exact URL spellings and hash all bytes, including the middle of long paths.
+  struct UTF8Key: Hashable {
+    let string: String
+
+    init(string: String) {
+      // Keep the UTF-8 conversion of a Cocoa substring across cache lookups.
+      var string = string
+      string.makeContiguousUTF8()
+      self.string = string
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.string.utf8.elementsEqual(rhs.string.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) {
+      var string = string
+      string.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+      // Separate adjacent fields with a byte that cannot occur in UTF-8.
+      hasher.combine(0xFF as UInt8)
+    }
+  }
+
   let header: [String]
   let alignments: [MarkdownTableAlignment]
   let rows: [[String]]
+
+  struct LinkCells {
+    var destinations = Set<UTF8Key>()
+    var nodes: [UTF8Key: [InlineNode]] = [:]
+  }
+
+  /// Parse candidate cells once for both link collection and rendering.
+  ///
+  /// The document parser can pair delimiters across cells and hide a link between them.
+  func linkCells(registry: ExtensionRegistry) -> LinkCells {
+    var links = LinkCells()
+    func collect(_ nodes: [InlineNode], in text: NSString) {
+      for node in nodes {
+        switch node {
+        case .link(_, _, let destination, _, let children):
+          links.destinations.insert(UTF8Key(string: text.substring(with: destination)))
+          collect(children, in: text)
+        case .emphasis(_, _, _, let children):
+          collect(children, in: text)
+        case .ext(let span):
+          collect(span.children, in: text)
+        default:
+          break
+        }
+      }
+    }
+    for row in [header] + rows {
+      for cell in row where cell.utf8.contains("](".utf8) {
+        let key = UTF8Key(string: cell)
+        guard links.nodes[key] == nil else { continue }
+        let nodes = InlineParser.parse(cell, registry: registry)
+        links.nodes[key] = nodes
+        collect(nodes, in: cell as NSString)
+      }
+    }
+    return links
+  }
 }
 
 enum MarkdownTableParser {

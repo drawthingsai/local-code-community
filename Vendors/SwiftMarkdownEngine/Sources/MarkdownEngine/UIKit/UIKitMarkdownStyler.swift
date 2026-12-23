@@ -29,6 +29,7 @@
       wikiLinkIDProvider: (NSRange) -> String?,
       precomputedTokens: [MarkdownToken]? = nil,
       precomputedBlocks: [Block]? = nil,
+      tableLinks: MarkdownTableLinks? = nil,
       configuration: MarkdownEditorConfiguration
     ) -> NSAttributedString {
       let nsText = text as NSString
@@ -111,15 +112,21 @@
           range: match.range)
       }
 
-      styleTables(
-        tokens: tokens,
-        activeTokenIndices: activeTokenIndices,
-        text: text,
-        nsText: nsText,
-        result: result,
-        baseFont: baseFont,
-        configuration: configuration
-      )
+      if !tableTokens.isEmpty {
+        styleTables(
+          tokens: tokens,
+          activeTokenIndices: activeTokenIndices,
+          text: text,
+          nsText: nsText,
+          result: result,
+          baseFont: baseFont,
+          links: tableLinks
+            ?? MarkdownTableLinks(
+              resolver: configuration.services.links, previous: nil, edit: nil,
+              textLength: nsText.length),
+          configuration: configuration
+        )
+      }
 
       for (index, token) in tokens.enumerated() {
         if token.kind != .codeBlock && token.kind != .inlineCode

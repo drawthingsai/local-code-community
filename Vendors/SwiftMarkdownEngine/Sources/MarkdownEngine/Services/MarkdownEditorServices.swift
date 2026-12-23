@@ -82,10 +82,14 @@ public protocol MarkdownLinkResolver: Sendable {
   func url(for destination: String) -> URL?
   /// The URL attached to an automatically detected link, or nil to leave it as plain text.
   func url(forDetected url: URL) -> URL?
+  /// Opt in to reusing table link resolutions (including nil) during appends in one UIKit view.
+  /// Change the key whenever the resolution context (including permissions) changes.
+  var tableLinkCacheKey: AnyHashable? { get }
 }
 
 extension MarkdownLinkResolver {
   public func url(forDetected url: URL) -> URL? { url }
+  public var tableLinkCacheKey: AnyHashable? { nil }
 }
 
 /// Default resolver preserving the engine's web-link behavior.
@@ -120,6 +124,44 @@ func normalizedMarkdownLinkDestination(_ destination: String) -> String {
     resolved.append(escaped)
   }
   return resolved
+}
+
+/// A single view's table links for one styling pass. Appending even one row changes the
+/// table image key, but only new destinations should need another trip to the filesystem.
+final class MarkdownTableLinks {
+  private let resolver: any MarkdownLinkResolver
+  private let key: AnyHashable?
+  private let previous: [MarkdownTable.UTF8Key: URL?]
+  private var current: [MarkdownTable.UTF8Key: URL?] = [:]
+
+  init(
+    resolver: any MarkdownLinkResolver, previous: MarkdownTableLinks?,
+    edit: ParseEditDescriptor?, textLength: Int
+  ) {
+    self.resolver = resolver
+    key = resolver.tableLinkCacheKey
+    // Keep only destinations present in the preceding pass. Never retain a chain of passes.
+    if let key, let previous, previous.key == key, let edit, edit.delta > 0,
+      edit.delta == edit.editedRange.length, NSMaxRange(edit.editedRange) == textLength
+    {
+      self.previous = previous.current
+    } else {
+      self.previous = [:]
+    }
+  }
+
+  func url(for destination: MarkdownTable.UTF8Key) -> URL? {
+    guard key != nil else {
+      return resolver.url(for: normalizedMarkdownLinkDestination(destination.string))
+    }
+    if let url = current[destination] { return url }
+    let url =
+      previous[destination]
+      ?? resolver.url(for: normalizedMarkdownLinkDestination(destination.string))
+    // A rejected destination is also a resolution and may have required filesystem access.
+    current.updateValue(url, forKey: destination)
+    return url
+  }
 }
 
 // MARK: - Embedded Images

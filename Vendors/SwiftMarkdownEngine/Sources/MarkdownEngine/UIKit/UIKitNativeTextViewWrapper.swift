@@ -215,6 +215,7 @@
       var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)?
       weak var forwardingDelegate: UITextViewDelegate?
       private let parseState = DocumentParseState()
+      private var tableLinks: MarkdownTableLinks?
 
       init(
         text: Binding<String>,
@@ -518,6 +519,13 @@
         lastStyledAvailableWidth = availableWidth
         let tokens = parseState.tokens(
           for: displayText, edit: edit, registry: configuration.extensionRegistry)
+        if tokens.contains(where: { $0.kind == .table }) {
+          tableLinks = MarkdownTableLinks(
+            resolver: configuration.services.links, previous: tableLinks, edit: edit,
+            textLength: nsText.length)
+        } else {
+          tableLinks = nil
+        }
         let styledText = UIKitMarkdownStyler.attributedString(
           text: displayText,
           fontName: fontName,
@@ -531,6 +539,7 @@
           },
           precomputedTokens: tokens,
           precomputedBlocks: parseState.currentBlocks,
+          tableLinks: tableLinks,
           configuration: configuration
         )
         hasWidthDependentMarkdownImage = false
@@ -781,6 +790,52 @@
 
     /// A rendered table's image, with its columns as selectable text over it while read-only.
     private final class RenderedTableImageView: UIImageView {
+      /// Forwards taps on a cell's links to the markdown text view's delegate.
+      private final class ObjCResponder: NSObject, UITextViewDelegate {
+        func textView(
+          _ textView: UITextView, shouldInteractWith url: URL, in characterRange: NSRange,
+          interaction: UITextItemInteraction
+        ) -> Bool {
+          var superview = textView.superview
+          while let view = superview, !(view is MarkdownTextView) { superview = view.superview }
+          guard let markdownTextView = superview as? MarkdownTextView else { return false }
+          if url.isFileURL {
+            let storage = textView.textStorage
+            guard characterRange.location >= 0, characterRange.length > 0,
+              characterRange.length <= storage.length - characterRange.location
+            else { return false }
+            let coordinator =
+              markdownTextView.delegate as? NativeTextViewWrapper.Coordinator
+              ?? markdownTextView.directCoordinator
+            // Adjacent Markdown destinations can share a single .link range when they
+            // resolve to the same file. Either path may have changed since rendering.
+            let links = coordinator.configuration.services.links
+            var isCurrent = true
+            storage.enumerateAttribute(.renderedTableLinkDestination, in: characterRange) {
+              value, _, stop in
+              guard let destination = value as? MarkdownTable.UTF8Key,
+                links.url(for: normalizedMarkdownLinkDestination(destination.string)) == url
+              else {
+                isCurrent = false
+                stop.pointee = true
+                return
+              }
+            }
+            // UIKit can open the original URL directly. Require a new interaction after refresh.
+            guard isCurrent else {
+              markdownTextView.traitCollection.performAsCurrent {
+                coordinator.applyStylePreservingSelection(markdownTextView)
+              }
+              return false
+            }
+          }
+          return markdownTextView.forwardingDelegate?.textView?(
+            textView, shouldInteractWith: url, in: characterRange, interaction: interaction) ?? true
+        }
+      }
+
+      private let objCResponder = ObjCResponder()
+
       var columns: RenderedTableColumns? {
         didSet {
           guard columns !== oldValue else { return }
@@ -794,6 +849,9 @@
             textView.backgroundColor = .clear
             textView.textContainerInset = .zero
             textView.textContainer.lineFragmentPadding = 0
+            // The image already draws the links.
+            textView.linkTextAttributes = [.foregroundColor: UIColor.clear]
+            textView.delegate = objCResponder
             textView.attributedText = column.text
             addSubview(textView)
           }
@@ -1860,6 +1918,7 @@
       hasher.combine(spellChecking.continuousSpellChecking)
       hasher.combine(spellChecking.grammarChecking)
       hasher.combine(spellChecking.automaticSpellingCorrection)
+      hasher.combine(services.links.tableLinkCacheKey)
       hasher.combine(services.images.fingerprint())
       hasher.combine(services.videos.fingerprint())
       hasher.combine(services.html.fingerprint())
