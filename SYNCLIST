@@ -38,6 +38,7 @@ Libraries/ImageGenerator
 Libraries/ImageSegmentation
 Libraries/LocalImageGenerator
 Libraries/Localization
+Libraries/MCPClient
 Libraries/ModelOp
 Libraries/ModelZoo
 Libraries/PDFTextExtractor
@@ -59,6 +60,7 @@ Libraries/WebSearch
 Libraries/WeightsCache
 Vendors/Advance
 Vendors/curl
+Vendors/EventSource
 Vendors/ExceptionCatcher
 Vendors/FBShimmer
 Vendors/FFmpeg
@@ -71,6 +73,7 @@ Vendors/libcaca
 Vendors/libgit2
 Vendors/LibreOffice
 Vendors/Madrid
+Vendors/MCP
 Vendors/MultiSlider
 Vendors/Nantes
 Vendors/NodeJS

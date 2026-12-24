@@ -61,11 +61,20 @@ extension ConfigurationZoo {
     _ oldConfiguration: GenerationConfiguration
   ) -> ConfigurationZoo.Specification? {
     guard let model = oldConfiguration.model else { return nil }
+    return findRecommendedSettings(
+      model: model, loras: Set(oldConfiguration.loras.compactMap(\.file)), configurations: community
+    )
+  }
+
+  public static func findRecommendedSettings(
+    model: String, loras: Set<String>, configurations: [Specification]
+  )
+    -> ConfigurationZoo.Specification?
+  {
     let version = ModelZoo.versionForModel(model)
     let prefix = modelPrefix(for: model)
-    let loras = Set(oldConfiguration.loras.compactMap { $0.file })
     var bestMatch = matchWithLoRAs(
-      configurations: ConfigurationZoo.community, loras,
+      configurations: configurations, loras,
       first: {
         ($0.configuration["model"] as? String) == model
       },
@@ -76,7 +85,7 @@ extension ConfigurationZoo {
         return Self.modelPrefix(for: model) == prefix
       })
     if bestMatch == nil {
-      bestMatch = Self.matchWithLoRAs(configurations: ConfigurationZoo.community, loras) {
+      bestMatch = Self.matchWithLoRAs(configurations: configurations, loras) {
         guard let model = $0.configuration["model"] as? String, !prefix.isEmpty else {
           return false
         }
@@ -85,7 +94,7 @@ extension ConfigurationZoo {
       }
     }
     if bestMatch == nil {
-      bestMatch = Self.matchWithLoRAs(configurations: ConfigurationZoo.community, loras) {
+      bestMatch = Self.matchWithLoRAs(configurations: configurations, loras) {
         $0.version == version
       }
     }
@@ -99,7 +108,15 @@ extension GenerationConfiguration {
     base.width = UInt32(startWidth) * 64
     base.height = UInt32(startHeight) * 64
     base.seed = Int64(seed)
-    guard let encoded = try? JSONEncoder().encode(base),
+    base.model = model
+    return base.applyingOverrides(settings)
+  }
+}
+
+extension JSGenerationConfiguration {
+  // Keep the resolved checkpoint and validate narrowing conversions before building the configuration.
+  public func applyingOverrides(_ settings: [String: Any]) -> GenerationConfiguration? {
+    guard let encoded = try? JSONEncoder().encode(self),
       var values = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any]
     else { return nil }
     values.merge(settings) { _, recommended in recommended }

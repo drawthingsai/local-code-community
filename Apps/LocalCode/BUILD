@@ -1230,6 +1230,7 @@ swift_library(
         "//Libraries/Downloader",
         "//Libraries/ImageGenerator",
         "//Libraries/Localization",
+        "//Libraries/MCPClient",
         "//Libraries/ModelZoo",
         "//Libraries/PDFTextExtractor",
         "//Libraries/ProjectHistoryManager",
@@ -1240,6 +1241,7 @@ swift_library(
         "//Libraries/Tokenizer",
         "//Libraries/WebSearch",
         "//Vendors/Lean:LeanCommand",
+        "//Vendors/MCP",
         "//Vendors/NodeJS:NodeMobile",
         "//Vendors/PythonIOS:PythonRuntime",
         "//Vendors/Ripgrep:api",
@@ -1302,6 +1304,7 @@ swift_test(
     tags = ["no-sandbox"],
     deps = [
         ":LocalCodeCLILib",
+        "//Libraries/MCPClient",
         "//Libraries/ModelZoo",
         "//Libraries/RemoteAPI",
         "//Vendors/ios_system:ios_system_api",
@@ -1826,5 +1829,17 @@ swift_test(
         "//Libraries/SwiftLLM",
         "@build_bazel_rules_swift//tools/test_observer",
         "@s4nnc//nnc",
+    ],
+)
+
+swift_test(
+    name = "MCPConnectionTests",
+    srcs = [
+        "Tests/MCPIntegrationTests/MCPConnectionTests.swift",
+        "Tests/MCPIntegrationTests/MCPHTTPFixture.swift",
+    ],
+    deps = [
+        "//Libraries/MCPClient",
+        "//Vendors/MCP",
     ],
 )

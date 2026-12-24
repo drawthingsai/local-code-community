@@ -114,6 +114,7 @@ extension LoRAZoo {
           ? nil : $0.file
       })
     community = communityOnDisk.filter { !availableModels.contains($0.file) }
+    OnlineModelLister.refreshLoRAFallbacks()
   }
 
   public static func mergeFileSHA256() {

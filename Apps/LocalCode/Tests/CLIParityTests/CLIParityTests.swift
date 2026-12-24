@@ -2,9 +2,11 @@ import AVFoundation
 import ArgumentParser
 import Darwin
 import Foundation
+import MCPClient
 import ModelZoo
 import NNC
 import RemoteAPI
+import Security
 import XCTest
 import ios_system
 
@@ -388,6 +390,60 @@ final class CLIParityTests: XCTestCase {
     } catch {
       XCTAssertEqual(error as? RemoteOAuthError, .invalidAuthorizationResponse)
     }
+  }
+
+  func testMCPCredentialsAreScopedToConfiguredServer() throws {
+    var server = MCPConfiguration.Server(
+      url: URL(string: "https://\(UUID().uuidString).invalid/mcp")!)
+    server.oauth = .init(clientId: nil, redirectUri: nil, scope: nil)
+    let first = MCPKeychain(serverName: "first", server: server)
+    let second = MCPKeychain(serverName: "second", server: server)
+    addTeardownBlock { try first.clear() }
+    addTeardownBlock { try second.clear() }
+    try first.save(
+      .init(
+        value: "first-token", tokenType: "Bearer", expiresAt: nil, scopes: [],
+        authorizationServer: nil, refreshToken: nil, clientID: "registered-first"))
+    XCTAssertNil(try second.load())
+    try second.save(
+      .init(
+        value: "second-token", tokenType: "Bearer", expiresAt: nil, scopes: [],
+        authorizationServer: nil, refreshToken: nil, clientID: "registered-second"))
+    let reopened = MCPKeychain(serverName: "first", server: server)
+    XCTAssertEqual(try reopened.load()?.clientID, "registered-first")
+    try first.save(
+      .init(
+        value: "updated", tokenType: "Bearer", expiresAt: nil, scopes: [],
+        authorizationServer: nil, refreshToken: "rotated", clientID: "registered-first"))
+    XCTAssertEqual(try reopened.load()?.refreshToken, "rotated")
+    try first.clear()
+    XCTAssertNil(try reopened.load())
+    XCTAssertEqual(try second.load()?.value, "second-token")
+  }
+
+  func testMCPCorruptCredentialCanBeReplacedDuringSignIn() throws {
+    var server = MCPConfiguration.Server(
+      url: URL(string: "https://\(UUID().uuidString).invalid/mcp")!)
+    server.oauth = .init(clientId: nil, redirectUri: nil, scope: nil)
+    let store = MCPKeychain(serverName: "fixture", server: server)
+    let item: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.liuliu.local-code.mcp.fixture",
+      kSecAttrAccount as String: server.url.absoluteString + "\n",
+      kSecValueData as String: Data("broken".utf8),
+    ]
+    XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess)
+    addTeardownBlock { try store.clear() }
+    XCTAssertThrowsError(try store.load())
+    let recovery = MCPKeychain(
+      serverName: "fixture", server: server, allowCredentialRepair: true)
+    XCTAssertNil(try recovery.load())
+    XCTAssertThrowsError(try store.load())
+    try recovery.save(
+      .init(
+        value: "repaired", tokenType: "Bearer", expiresAt: nil, scopes: [],
+        authorizationServer: nil, refreshToken: nil))
+    XCTAssertEqual(try store.load()?.value, "repaired")
   }
 
   func testSavedCredentialsSelectionRefreshAndLogout() async throws {

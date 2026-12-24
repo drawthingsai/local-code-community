@@ -28,6 +28,14 @@ extension OnlineModelLister {
     }
   }
 
+  static func refreshLoRAFallbacks() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let files = memorizer
+    let community = files.isEmpty ? [] : LoRAZoo.community.filter { files.contains($0.file) }
+    let specifications = community + LoRAZoo.onlineSpecifications
+    LoRAZoo.fallbackMapping = Dictionary(specifications.map { ($0.file, $0) }) { first, _ in first }
+  }
+
   public static func setOnline(
     files: [String], models: [ModelZoo.Specification], LoRAs: [LoRAZoo.Specification],
     controlNets: [ControlNetZoo.Specification],
@@ -43,9 +51,7 @@ extension OnlineModelLister {
     Self.textualInversions = textualInversions
     // Now set fallbacks.
     refreshModelFallbacks()
-    LoRAZoo.fallbackMapping = Dictionary(LoRAZoo.onlineSpecifications.map { ($0.file, $0) }) {
-      v, _ in v
-    }
+    refreshLoRAFallbacks()
     ControlNetZoo.fallbackMapping = Dictionary(
       ControlNetZoo.onlineSpecifications.map { ($0.file, $0) }
     ) { v, _ in v }

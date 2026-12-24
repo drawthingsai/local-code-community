@@ -53,7 +53,8 @@ final class ModelZooTests: XCTestCase {
     let specification = try XCTUnwrap(LLMZoo.specificationForModel("inkling_2_small_i2x.ckpt"))
     XCTAssertEqual(specification.version.rawValue, "inkling_2_small")
     XCTAssertEqual(specification.requiredFiles, [specification.file])
-    XCTAssertEqual(specification.files, [specification.file])
+    XCTAssertEqual(specification.draftFile, "inkling_2_small_dspark_i5x.ckpt")
+    XCTAssertEqual(specification.files, [specification.file, "inkling_2_small_dspark_i5x.ckpt"])
     XCTAssertEqual(LLMZoo.subtitleForModel(specification.file), "Thinking Machines Lab")
     XCTAssertFalse(LLMZoo.isModelDeprecated(specification.file))
     XCTAssertEqual(
@@ -174,11 +175,30 @@ final class ModelZooTests: XCTestCase {
     XCTAssertEqual(coefficients?.4, 0)
   }
 
-  func testMiniMaxH3CheckpointSupportsFirstFrameConditioning() {
-    XCTAssertEqual(ModelZoo.modifierForModel("minimax_h3_i8x.ckpt"), .fl2va)
+  private func registerMiniMaxH3CommunityCheckpoint() throws -> String {
+    let json = """
+      {
+        "name": "MiniMax H3", "file": "test-minimax-h3-fl2va.ckpt", "prefix": "",
+        "version": "minimax_h3", "upcast_attention": false, "default_scale": 12,
+        "modifier": "fl2va"
+      }
+      """
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let checkpoint = try decoder.decode(ModelZoo.Specification.self, from: Data(json.utf8))
+    let file = checkpoint.file
+    let previous = ModelZoo.fallbackMapping.updateValue(checkpoint, forKey: file)
+    addTeardownBlock { ModelZoo.fallbackMapping[file] = previous }
+    return file
   }
 
-  func testMiniMaxH3DefaultLatentsScaling() {
+  func testMiniMaxH3CheckpointSupportsFirstFrameConditioning() throws {
+    let file = try registerMiniMaxH3CommunityCheckpoint()
+    XCTAssertEqual(ModelZoo.versionForModel(file), .minimaxH3)
+    XCTAssertEqual(ModelZoo.modifierForModel(file), .fl2va)
+  }
+
+  func testMiniMaxH3DefaultLatentsScaling() throws {
     let name = "test-minimax-h3-default-latents.ckpt"
     let previous = ModelZoo.overrideMapping[name]
     defer { ModelZoo.overrideMapping[name] = previous }
@@ -201,13 +221,13 @@ final class ModelZooTests: XCTestCase {
     XCTAssertEqual(scaling.scalingFactor, 1)
     XCTAssertNil(scaling.shiftFactor)
 
-    let builtin = ModelZoo.latentsScalingForModel("minimax_h3_i8x.ckpt")
-    XCTAssertEqual(scaling.mean, builtin.mean)
-    XCTAssertEqual(scaling.std, builtin.std)
-    XCTAssertEqual(scaling.audioMean, builtin.audioMean)
-    XCTAssertEqual(scaling.audioStd, builtin.audioStd)
-    XCTAssertEqual(scaling.scalingFactor, builtin.scalingFactor)
-    XCTAssertEqual(scaling.shiftFactor, builtin.shiftFactor)
+    let community = ModelZoo.latentsScalingForModel(try registerMiniMaxH3CommunityCheckpoint())
+    XCTAssertEqual(scaling.mean, community.mean)
+    XCTAssertEqual(scaling.std, community.std)
+    XCTAssertEqual(scaling.audioMean, community.audioMean)
+    XCTAssertEqual(scaling.audioStd, community.audioStd)
+    XCTAssertEqual(scaling.scalingFactor, community.scalingFactor)
+    XCTAssertEqual(scaling.shiftFactor, community.shiftFactor)
   }
 
   func testMiniMaxH3ExplicitLatentsScalingTakesPrecedence() {

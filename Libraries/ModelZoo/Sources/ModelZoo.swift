@@ -2731,42 +2731,27 @@ public struct ModelZoo: DownloadZoo {
   public static func isModelDownloaded(
     _ specification: Specification, memorizedBy: Set<String> = []
   ) -> Bool {
+    hasRequiredFiles(specification) { isModelDownloaded($0, memorizedBy: memorizedBy) }
+  }
+
+  public static func hasRequiredFiles(_ specification: Specification, contains: (String) -> Bool)
+    -> Bool
+  {
     if let _ = specification.remoteApiModelConfig {
       return true
     }
-    var result =
-      isModelDownloaded(specification.file, memorizedBy: memorizedBy)
-      && isModelDownloaded(
-        specification.autoencoder ?? "vae_ft_mse_840000_f16.ckpt", memorizedBy: memorizedBy)
-      && isModelDownloaded(
+    return contains(specification.file)
+      && contains(specification.autoencoder ?? "vae_ft_mse_840000_f16.ckpt")
+      && contains(
         specification.textEncoder
           ?? (specification.version == .v1
-            ? "clip_vit_l14_f16.ckpt" : "open_clip_vit_h14_f16.ckpt"),
-        memorizedBy: memorizedBy
-      )
-    if let imageEncoder = specification.imageEncoder {
-      result = result && isModelDownloaded(imageEncoder, memorizedBy: memorizedBy)
-    }
-    if let clipEncoder = specification.clipEncoder {
-      result = result && isModelDownloaded(clipEncoder, memorizedBy: memorizedBy)
-    }
-    result =
-      result
-      && (specification.additionalClipEncoders ?? []).allSatisfy {
-        isModelDownloaded($0, memorizedBy: memorizedBy)
-      }
-    if let t5Encoder = specification.t5Encoder {
-      result = result && isModelDownloaded(t5Encoder, memorizedBy: memorizedBy)
-    }
-    if let diffusionMapping = specification.diffusionMapping {
-      result = result && isModelDownloaded(diffusionMapping, memorizedBy: memorizedBy)
-    }
-    result =
-      result
-      && (specification.latentsUpscalers ?? []).allSatisfy {
-        isModelDownloaded($0.file, memorizedBy: memorizedBy)
-      }
-    return result
+            ? "clip_vit_l14_f16.ckpt" : "open_clip_vit_h14_f16.ckpt"))
+      && (specification.imageEncoder.map(contains) ?? true)
+      && (specification.clipEncoder.map(contains) ?? true)
+      && (specification.additionalClipEncoders ?? []).allSatisfy(contains)
+      && (specification.t5Encoder.map(contains) ?? true)
+      && (specification.diffusionMapping.map(contains) ?? true)
+      && (specification.latentsUpscalers ?? []).allSatisfy { contains($0.file) }
   }
 
   public static func isModelInExternalUrl(_ name: String) -> Bool {

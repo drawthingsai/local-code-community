@@ -403,16 +403,16 @@ public struct ControlNetZoo: DownloadZoo {
   public static func isModelDownloaded(
     _ specification: Specification, memorizedBy: Set<String> = []
   ) -> Bool {
-    // Make sure both the model and the image encoder is downloaded.
-    return ModelZoo.isModelDownloaded(specification.file, memorizedBy: memorizedBy)
-      && (specification.imageEncoder.map {
-        ModelZoo.isModelDownloaded($0, memorizedBy: memorizedBy)
-      } ?? true)
-      && (specification.autoencoder.map { ModelZoo.isModelDownloaded($0, memorizedBy: memorizedBy) }
-        ?? true)
-      && (specification.preprocessor.map {
-        ModelZoo.isModelDownloaded($0, memorizedBy: memorizedBy)
-      } ?? true)
+    hasRequiredFiles(specification) { ModelZoo.isModelDownloaded($0, memorizedBy: memorizedBy) }
+  }
+
+  public static func hasRequiredFiles(_ specification: Specification, contains: (String) -> Bool)
+    -> Bool
+  {
+    contains(specification.file)
+      && (specification.imageEncoder.map(contains) ?? true)
+      && (specification.autoencoder.map(contains) ?? true)
+      && (specification.preprocessor.map(contains) ?? true)
   }
 
   public static func humanReadableNameForModel(_ name: String) -> String {
