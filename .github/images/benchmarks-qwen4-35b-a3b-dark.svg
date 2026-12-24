@@ -22,11 +22,11 @@
 <text x="690.0" y="318" font-size="12" text-anchor="middle" fill="#898781" style="font-variant-numeric: tabular-nums">100%</text>
 <text x="435.0" y="344" font-size="12" text-anchor="middle" fill="#c3c2b7">Score (higher is better)</text>
 <text x="168" y="127.5" font-size="13" text-anchor="end" fill="#c3c2b7">AIME 2026</text>
-<g><title>AIME 2026, 2-bit S, 228/240 (95.0%), 95% confidence interval 91.43–97.39%</title>
-<path d="M180,102 H660.50 A4,4 0 0 1 664.50,106 V118 A4,4 0 0 1 660.50,122 H180 Z" fill="#3987e5"/>
-<path d="M646.29,107v10 M646.29,112H676.69 M676.69,107v10" fill="none" stroke="#1a1a19" stroke-width="3.5"/>
-<path d="M646.29,107v10 M646.29,112H676.69 M676.69,107v10" fill="none" stroke="#f0efec" stroke-width="1.8"/>
-<text x="683.69" y="116" font-size="12" fill="#c3c2b7" style="font-variant-numeric: tabular-nums">95.0%</text></g>
+<g><title>AIME 2026, 2-bit S, 230/240 (95.8%), 95% confidence interval 92.47–97.98%</title>
+<path d="M180,102 H664.75 A4,4 0 0 1 668.75,106 V118 A4,4 0 0 1 664.75,122 H180 Z" fill="#3987e5"/>
+<path d="M651.60,107v10 M651.60,112H679.72 M679.72,107v10" fill="none" stroke="#1a1a19" stroke-width="3.5"/>
+<path d="M651.60,107v10 M651.60,112H679.72 M679.72,107v10" fill="none" stroke="#f0efec" stroke-width="1.8"/>
+<text x="686.72" y="116" font-size="12" fill="#c3c2b7" style="font-variant-numeric: tabular-nums">95.8%</text></g>
 <g><title>AIME 2026, 4-bit S, 231/240 (96.3%), 95% confidence interval 93.00–98.27%</title>
 <path d="M180,124 H666.88 A4,4 0 0 1 670.88,128 V140 A4,4 0 0 1 666.88,144 H180 Z" fill="#d95926"/>
 <path d="M654.30,129v10 M654.30,134H681.18 M681.18,129v10" fill="none" stroke="#1a1a19" stroke-width="3.5"/>

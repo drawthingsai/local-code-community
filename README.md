@@ -359,6 +359,8 @@ Sizes leave out the engram table and the MTP layers. The checkpoints store the e
 
 ### Qwen 4 35B A3B
 
+The 2-bit S results below use the interleaved checkpoint. We calibrated it on 2,120 responses, quantizing each layer and reconstructing its output before moving to the next.
+
 #### Benchmarks
 
 <picture>
@@ -368,31 +370,31 @@ Sizes leave out the engram table and the MTP layers. The checkpoints store the e
 
 | Benchmark | Qwen 4 35B A3B (2-bit S) | Qwen 4 35B A3B (4-bit S) |
 | --- | --- | --- |
-| AIME 2026 | 228/240 (95.0%) | 231/240 (96.3%) |
+| AIME 2026 | 230/240 (95.8%) | 231/240 (96.3%) |
 | GPQA Diamond | 171/198 (86.4%) | 176/198 (88.9%) |
 | LongBench v2, 150-question subset | 108/150 (72.0%) | 110/150 (73.3%) |
 
 Both checkpoints ran at `xhigh` thinking effort with a budget of 262,144 reasoning tokens. We used the same 150 LongBench v2 questions as Inkling 2 Mini.
 
-AIME 2026 scores average eight runs of the same 30 problems. The 95% confidence intervals for accuracy on those problems are 91.43–97.39% for 2-bit S and 93.00–98.27% for 4-bit S.
+AIME 2026 scores average eight runs of the same 30 problems. The 95% confidence intervals for accuracy on those problems are 92.47–97.98% for 2-bit S and 93.00–98.27% for 4-bit S.
 
 **Average reasoning tokens per attempt**
 
 | Benchmark | Qwen 4 35B A3B (2-bit S) | Qwen 4 35B A3B (4-bit S) |
 | --- | --- | --- |
-| AIME 2026 | 17,819 | 17,258 |
-| GPQA Diamond | 9,314 | 10,221 |
-| LongBench v2, 150-question subset | 2,977 | 2,389 |
+| AIME 2026 | 17,604 | 17,258 |
+| GPQA Diamond | 8,970 | 10,221 |
+| LongBench v2, 150-question subset | 2,663 | 2,389 |
 
 The LongBench v2 prompts average 94,468 tokens, and the longest is 242,300.
 
 #### Quantization Quality
 
-Local Code's **4-bit S** has 5.94 GB more text weights than **2-bit S**. On Wiki10k, 4-bit S has 53% lower KL divergence and agrees with the original model's top prediction 89.08% of the time, up from 84.18%. On conversation traces, the gap is smaller. KLD falls by 26% and top-1 agreement rises from 91.86% to 93.12%.
+Local Code **2-bit S** and Unsloth UD-IQ2_S have nearly identical text weight sizes (13.53 GB and 13.52 GB). On Wiki10k, 2-bit S has 20.1% lower KL divergence and 2.18 percentage points higher top-1 agreement. On conversation traces, KL divergence is 17.5% lower and top-1 agreement is 0.81 percentage points higher.
 
 Top-1 agreement measures how often a checkpoint and the original model pick the same most likely next token. KLD compares their probabilities across all 248,077 tokens. We computed the original BF16 model's predictions in FP32 and scored each checkpoint on the same 45,580 positions. Wiki10k and Frankenstein17k contribute 10,000 and 17,000 positions. The other 18,580 are assistant tokens from 35 conversations, including reasoning, answers and tool calls.
 
-The charts count text weights in decimal GB, excluding vision, draft weights and the n-gram table. **The two Local Code runs used different n-gram tables.** The 2-bit S run used the checkpoint trained on 2,120 responses and the current 21.12 GB FP8 table. The 4-bit S run used the earlier 40.96 GB FP16 table. Both downloads now use the FP8 table.
+The charts show text weights in decimal GB, excluding vision weights, draft weights and the n-gram table. **The two Local Code runs used different n-gram tables.** We evaluated 2-bit S with the current 21.12 GB FP8 table and 4-bit S with the earlier 40.96 GB FP16 table. Both downloads now use the FP8 table.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-qwen4-35b-a3b-wiki10k-vs-size-dark.svg">
@@ -404,7 +406,7 @@ The charts count text weights in decimal GB, excluding vision, draft weights and
   <img alt="KL divergence on assistant tokens in 35 conversations against text weight size for Qwen 4 35B A3B. The table in this section gives all ten measurements." src=".github/images/kld-qwen4-35b-a3b-conversation-traces-vs-size-light.svg">
 </picture>
 
-Local Code 2-bit S and Unsloth UD-IQ2_S each use about 13.53 GB of text weights. Both agree with the original on about 84% of Wiki10k. On assistant tokens, 2-bit S has 13% lower KLD than UD-IQ2_S. Unsloth UD-Q3_K_XL is 0.61 GB smaller than 4-bit S and has lower KLD on all three datasets.
+Local Code **4-bit S** uses 5.94 GB more text weights than **2-bit S**. It reduces KL divergence by 40% on Wiki10k and 22% on conversation traces. Top-1 agreement rises from 86.25% to 89.08% on Wiki10k and from 92.12% to 93.12% on conversation traces. Unsloth UD-Q3_K_XL is 0.61 GB smaller than **4-bit S** and has lower KL divergence on all three datasets.
 
 <details>
 <summary>All ten checkpoints, Frankenstein17k and top-1 charts</summary>
@@ -416,7 +418,7 @@ Each result gives KLD in nats per token (lower is better) followed by top-1 agre
 | Unsloth UD-IQ2_XS | 12.46 GB | 11.52 GB | 0.18176 / 82.27% | 0.27645 / 90.40% | 0.08621 / 90.17% |
 | oMLX oQ2h v2 | 13.18 GB | 12.80 GB | 0.17528 / 83.78% | 0.30847 / 90.09% | 0.07159 / 91.16% |
 | Unsloth UD-IQ2_S | 13.52 GB | 11.52 GB | 0.14912 / 84.07% | 0.22891 / 91.48% | 0.06796 / 91.31% |
-| **Local Code 2-bit S** | 13.53 GB | 21.12 GB | 0.15220 / 84.18% | 0.24826 / 91.42% | 0.05893 / 91.86% |
+| **Local Code 2-bit S** | 13.53 GB | 21.12 GB | 0.11910 / 86.25% | 0.20023 / 92.58% | 0.05603 / 92.12% |
 | oMLX oQ3h v2 | 16.77 GB | 12.80 GB | 0.08210 / 88.38% | 0.15299 / 93.63% | 0.04634 / 93.36% |
 | Unsloth UD-Q3_K_XL | 18.86 GB | 11.52 GB | 0.05971 / 89.69% | 0.09721 / 94.94% | 0.03344 / 94.02% |
 | **Local Code 4-bit S** | 19.47 GB | 40.96 GB | 0.07165 / 89.08% | 0.10837 / 94.65% | 0.04376 / 93.12% |

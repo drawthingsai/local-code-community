@@ -47,14 +47,14 @@
 <text x="807.76" y="454.00" text-anchor="middle" fill="#9aa5b3" font-size="12" font-weight="400">24</text>
 <text x="867.25" y="454.00" text-anchor="middle" fill="#9aa5b3" font-size="12" font-weight="400">25</text>
 <text x="483.00" y="485.00" text-anchor="middle" fill="#b8becb" font-size="14" font-weight="400">Text weights in GB, excluding n-gram tables, vision and MTP</text>
-<polyline points="184.83,331.42 538.24,197.65" fill="none" stroke="#499fff" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
+<polyline points="184.83,283.58 538.24,197.65" fill="none" stroke="#499fff" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
 <polyline points="120.93,373.90 184.35,329.23 502.12,185.69 814.54,150.04" fill="none" stroke="#ff9460" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
 <polyline points="163.77,386.84 377.77,239.88 629.33,181.05" fill="none" stroke="#42d6b3" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
 <g data-model="UD-IQ2_XS"><title>UD-IQ2_XS · 12.456 GB · KL 0.27645 · top-1 90.40%</title>
 <circle cx="120.93" cy="373.90" r="6" fill="#ff9460" stroke="#191b20" stroke-width="2"/>
 </g>
 <g data-model="UD-IQ2_S"><title>UD-IQ2_S · 13.522 GB · KL 0.22891 · top-1 91.48%</title>
-<circle cx="184.35" cy="329.23" r="10" fill="#ff9460" stroke="#191b20" stroke-width="2"/>
+<circle cx="184.35" cy="329.23" r="6" fill="#ff9460" stroke="#191b20" stroke-width="2"/>
 </g>
 <g data-model="UD-Q3_K_XL"><title>UD-Q3_K_XL · 18.863 GB · KL 0.09721 · top-1 94.94%</title>
 <circle cx="502.12" cy="185.69" r="6" fill="#ff9460" stroke="#191b20" stroke-width="2"/>
@@ -65,8 +65,8 @@
 <g data-model="oQ4e"><title>oQ4e · 21.012 GB · KL 0.12530 · top-1 94.31%</title>
 <path d="M629.98,203.56l8,8 -8,8 -8,-8Z" fill="#e6b646" stroke="#191b20" stroke-width="2"/>
 </g>
-<g data-model="2-bit S"><title>2-bit S · 13.530 GB · KL 0.24826 · top-1 91.42%</title>
-<circle cx="184.83" cy="331.42" r="6" fill="#499fff" stroke="#191b20" stroke-width="2"/>
+<g data-model="2-bit S"><title>2-bit S · 13.530 GB · KL 0.20023 · top-1 92.58%</title>
+<circle cx="184.83" cy="283.58" r="6" fill="#499fff" stroke="#191b20" stroke-width="2"/>
 </g>
 <g data-model="4-bit S"><title>4-bit S · 19.470 GB · KL 0.10837 · top-1 94.65%</title>
 <circle cx="538.24" cy="197.65" r="6" fill="#499fff" stroke="#191b20" stroke-width="2"/>
@@ -84,16 +84,17 @@
 <text x="120.93" y="415.90" text-anchor="middle" fill="#ff9460" font-size="13" font-weight="620">UD-IQ2_XS</text>
 <rect x="175.8" y="376.8" width="43.8" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
 <text x="197.67" y="391.84" text-anchor="middle" fill="#42d6b3" font-size="13" font-weight="620">oQ2h</text>
-<rect x="146.5" y="282.2" width="75.8" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
-<text x="184.35" y="297.23" text-anchor="middle" fill="#ff9460" font-size="13" font-weight="620">UD-IQ2_S</text>
-<rect x="115.8" y="321.4" width="57.0" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
-<text x="144.33" y="336.42" text-anchor="middle" fill="#499fff" font-size="13" font-weight="620">2-bit S</text>
+<path d="M191.1,333.5L237.0,362.0" stroke="#ff9460" opacity=".75"/>
+<rect x="199.1" y="352.0" width="75.8" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
+<text x="237.00" y="367.00" text-anchor="middle" fill="#ff9460" font-size="13" font-weight="620">UD-IQ2_S</text>
+<rect x="113.5" y="271.0" width="57.0" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
+<text x="142.00" y="286.00" text-anchor="middle" fill="#499fff" font-size="13" font-weight="620">2-bit S</text>
 <rect x="355.9" y="266.9" width="43.8" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
 <text x="377.77" y="281.88" text-anchor="middle" fill="#42d6b3" font-size="13" font-weight="620">oQ3h</text>
 <rect x="513.1" y="143.7" width="94.2" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
 <text x="560.22" y="158.69" text-anchor="middle" fill="#ff9460" font-size="13" font-weight="620">UD-Q3_K_XL</text>
-<rect x="509.7" y="224.6" width="57.0" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
-<text x="538.24" y="239.65" text-anchor="middle" fill="#499fff" font-size="13" font-weight="620">4-bit S</text>
+<rect x="470.2" y="219.6" width="57.0" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
+<text x="498.74" y="234.65" text-anchor="middle" fill="#499fff" font-size="13" font-weight="620">4-bit S</text>
 <rect x="641.3" y="171.0" width="43.8" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
 <text x="663.23" y="186.05" text-anchor="middle" fill="#42d6b3" font-size="13" font-weight="620">oQ4h</text>
 <rect x="642.0" y="201.6" width="43.8" height="20" rx="3" fill="#191b20" fill-opacity=".94"/>
