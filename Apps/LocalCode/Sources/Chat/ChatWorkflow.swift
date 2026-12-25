@@ -86,23 +86,35 @@ final class ChatWorkflow: Workflow {
   var browserWorkflows = [ProjectThreadIdentifier: BrowserWorkflow]()
   /// Each project's cookies and other website data, shared by its threads' browsers.
   private let browserDataStores = BrowserDataStores()
-  private var transientErrorMessages =
-    [ProjectThreadIdentifier: ProjectHistoryItem.ActionableMessage]()
+  private var transientErrorMessages = [
+    ProjectThreadIdentifier: (message: ProjectHistoryItem.ActionableMessage, remoteModel: String?)
+  ]()
   {
     didSet {
       guard let projectURL, let threadId = projectHistoryManager?.threadId else { return }
       let conversationId = ProjectThreadIdentifier(
         projectURL: projectURL, threadId: threadId)
-      guard transientErrorMessages[conversationId] !== oldValue[conversationId]
+      guard transientErrorMessages[conversationId]?.message !== oldValue[conversationId]?.message
       else { return }
-      viewController.setActionableMessage(
-        transientErrorMessages[conversationId])
+      viewController.setActionableMessage(transientErrorMessages[conversationId]?.message)
     }
   }
   private var stopMediaGenerationAlertController: UIAlertController?
   let textHistoryManager: TextHistoryManager
   var codeAgentWrapper: CodeAgentWrapper? {
     didSet {
+      // The remote model identifier includes its provider. Image generation can run with
+      // any chat model, so its balance warning stays with the thread.
+      if !transientErrorMessages.isEmpty, let projectURL,
+        let threadId = projectHistoryManager?.threadId
+      {
+        let conversation = ProjectThreadIdentifier(projectURL: projectURL, threadId: threadId)
+        if let model = transientErrorMessages[conversation]?.remoteModel,
+          model != remoteChatProviderIdentifier
+        {
+          transientErrorMessages[conversation] = nil
+        }
+      }
       if let downloadController {
         if case .some(.local(let generator, _)) = codeAgentWrapper,
           downloadController.models.contains(where: {
@@ -1520,7 +1532,7 @@ final class ChatWorkflow: Workflow {
           self.showTopUpAction(
             title: LocalizedString.forKey("insufficient_balance"),
             subtitle: LocalizedString.forKey("insufficient_balance_description"),
-            conversation: identifier)
+            conversation: identifier, remoteModel: nil)
         }
         guard let controller = self.cliMediaGenerationControllers[identifier], controller.id == id
         else {
@@ -1536,15 +1548,15 @@ final class ChatWorkflow: Workflow {
   }
 
   func showTopUpAction(
-    title: String, subtitle: String, conversation: ProjectThreadIdentifier
+    title: String, subtitle: String, conversation: ProjectThreadIdentifier, remoteModel: String?
   ) {
     let actionMessage = ProjectHistoryItem.ActionableMessage(
       title: title, subtitle: subtitle, ctaText: LocalizedString.forKey("add_funds"),
       messageType: .warning)
-    transientErrorMessages[conversation] = actionMessage
+    transientErrorMessages[conversation] = (actionMessage, remoteModel)
     actionMessage.ctaHandler = { [weak self, weak actionMessage] in
       guard let self, let actionMessage,
-        self.transientErrorMessages[conversation] === actionMessage,
+        self.transientErrorMessages[conversation]?.message === actionMessage,
         let projectURL = self.projectURL, let threadId = self.projectHistoryManager?.threadId,
         ProjectThreadIdentifier(projectURL: projectURL, threadId: threadId)
           == conversation
@@ -1552,18 +1564,18 @@ final class ChatWorkflow: Workflow {
       self.settingsWorkflow.presentAccountTopUp(from: self.presentedViewController) {
         [weak self, weak actionMessage] result in
         guard let self, let actionMessage,
-          self.transientErrorMessages[conversation] === actionMessage
+          self.transientErrorMessages[conversation]?.message === actionMessage
         else { return }
         if result.didPurchase {
           let successMessage = ProjectHistoryItem.ActionableMessage(
             title: LocalizedString.forKey("account_balance_topped_up"),
             subtitle: LocalizedString.forKey("ready_to_continue"),
             messageType: .success)
-          self.transientErrorMessages[conversation] = successMessage
+          self.transientErrorMessages[conversation] = (successMessage, nil)
           DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             [weak self, weak successMessage] in
             guard let self, let successMessage,
-              self.transientErrorMessages[conversation] === successMessage
+              self.transientErrorMessages[conversation]?.message === successMessage
             else { return }
             self.transientErrorMessages[conversation] = nil
             if result.continueGeneration,
@@ -1670,7 +1682,7 @@ final class ChatWorkflow: Workflow {
       if let projectURL, let threadId = projectHistoryManager?.threadId {
         message =
           transientErrorMessages[
-            ProjectThreadIdentifier(projectURL: projectURL, threadId: threadId)]
+            ProjectThreadIdentifier(projectURL: projectURL, threadId: threadId)]?.message
       } else {
         message = nil
       }

@@ -664,12 +664,14 @@ extension ChatWorkflow {
             return
           }
           if remoteChatProvider.provider == .localCode, !wasCancelled,
-            case .failure(.provider(statusCode: 429, message: _)) = result
+            case .failure(.provider(statusCode: 429, message: _)) = result,
+            self.remoteConversationID() != conversationID
+              || self.remoteChatProviderIdentifier == conversationModel
           {
             self.showTopUpAction(
               title: LocalizedString.forKey("free_request_rate_limit_reached"),
               subtitle: LocalizedString.forKey("free_request_rate_limit_description"),
-              conversation: conversationID)
+              conversation: conversationID, remoteModel: conversationModel)
           }
           if self.isSelected(remoteChatProvider, conversation: conversationID) {
             viewController.setLastMessage(
