@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="900" height="352" viewBox="0 0 900 352" style="font-family:system-ui,-apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums">
+<title id="title">Accuracy and reasoning tokens · DeepSeek 4.1 Flash 1214</title>
+<desc id="desc">AIME 2026, 2-bit S 30 of 30 correct, 7,411 reasoning tokens per attempt, 4-bit S 30 of 30 correct, 6,467 reasoning tokens per attempt. MathArena Apex, 2-bit S 12 of 12 correct, 47,650 reasoning tokens per attempt, 4-bit S 12 of 12 correct, 38,964 reasoning tokens per attempt. GPQA Diamond, 2-bit S 185 of 198 correct, 10,340 reasoning tokens per attempt, 4-bit S 186 of 198 correct, 9,364 reasoning tokens per attempt.</desc>
+<rect x="0.5" y="0.5" width="899" height="351" rx="14" fill="#fcfcfb" stroke="#dddfdc"/>
+<text x="28.0" y="36.0" fill="#161715" font-size="20" font-weight="650" text-anchor="start">Accuracy and reasoning tokens</text>
+<text x="872.0" y="35.0" fill="#52514e" font-size="15" font-weight="500" text-anchor="end">DeepSeek 4.1 Flash 1214</text>
+<rect x="29" y="55" width="12" height="12" rx="3" fill="#2775cf"/>
+<text x="48.0" y="66.0" fill="#52514e" font-size="14" font-weight="500" text-anchor="start">2-bit S</text>
+<rect x="159" y="55" width="12" height="12" rx="3" fill="#df632f"/>
+<text x="178.0" y="66.0" fill="#52514e" font-size="14" font-weight="500" text-anchor="start">4-bit S</text>
+<line x1="28.0" y1="84.0" x2="872.0" y2="84.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="28.0" y="107.0" fill="#52514e" font-size="13" font-weight="550" text-anchor="start">Benchmark</text>
+<text x="219.0" y="107.0" fill="#52514e" font-size="13" font-weight="550" text-anchor="start">Correct answers</text>
+<text x="557.0" y="107.0" fill="#52514e" font-size="13" font-weight="550" text-anchor="start">Mean reasoning tokens per attempt</text>
+<text x="28.0" y="151.0" fill="#161715" font-size="15" font-weight="550" text-anchor="start">AIME 2026</text>
+<rect x="219" y="123" width="221.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="219" y="123" width="221.00" height="16" rx="3" fill="#2775cf"/>
+<text x="454.0" y="136.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">100%</text>
+<rect x="557" y="123" width="238.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="557" y="123" width="35.28" height="16" rx="3" fill="#2775cf"/>
+<text x="809.0" y="136.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">7,411</text>
+<rect x="219" y="153" width="221.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="219" y="153" width="221.00" height="16" rx="3" fill="#df632f"/>
+<text x="454.0" y="166.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">100%</text>
+<rect x="557" y="153" width="238.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="557" y="153" width="30.78" height="16" rx="3" fill="#df632f"/>
+<text x="809.0" y="166.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">6,467</text>
+<line x1="28.0" y1="188.0" x2="872.0" y2="188.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="28.0" y="235.0" fill="#161715" font-size="15" font-weight="550" text-anchor="start">MathArena Apex</text>
+<rect x="219" y="207" width="221.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="219" y="207" width="221.00" height="16" rx="3" fill="#2775cf"/>
+<text x="454.0" y="220.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">100%</text>
+<rect x="557" y="207" width="238.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="557" y="207" width="226.81" height="16" rx="3" fill="#2775cf"/>
+<text x="809.0" y="220.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">47,650</text>
+<rect x="219" y="237" width="221.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="219" y="237" width="221.00" height="16" rx="3" fill="#df632f"/>
+<text x="454.0" y="250.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">100%</text>
+<rect x="557" y="237" width="238.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="557" y="237" width="185.47" height="16" rx="3" fill="#df632f"/>
+<text x="809.0" y="250.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">38,964</text>
+<line x1="28.0" y1="272.0" x2="872.0" y2="272.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="28.0" y="319.0" fill="#161715" font-size="15" font-weight="550" text-anchor="start">GPQA Diamond</text>
+<rect x="219" y="291" width="221.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="219" y="291" width="206.49" height="16" rx="3" fill="#2775cf"/>
+<text x="454.0" y="304.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">93.4%</text>
+<rect x="557" y="291" width="238.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="557" y="291" width="49.22" height="16" rx="3" fill="#2775cf"/>
+<text x="809.0" y="304.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">10,340</text>
+<rect x="219" y="321" width="221.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="219" y="321" width="207.61" height="16" rx="3" fill="#df632f"/>
+<text x="454.0" y="334.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">93.9%</text>
+<rect x="557" y="321" width="238.00" height="16" rx="3" fill="#efefeb"/>
+<rect x="557" y="321" width="44.57" height="16" rx="3" fill="#df632f"/>
+<text x="809.0" y="334.0" fill="#161715" font-size="14" font-weight="550" text-anchor="start">9,364</text>
+</svg>

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="900" height="462" viewBox="0 0 900 462" style="font-family:system-ui,-apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums">
+<title id="title">Top-1 agreement  /  Wiki10k · DeepSeek 4.1 Flash 1214</title>
+<desc id="desc">Unsloth UD-IQ2_XXS, 165.3 GB, 84.94%. Local Code 2-bit S, 169.4 GB, 86.90%. oMLX oQ2h, 181.2 GB, 86.26%. Unsloth UD-Q2_K_XL, 199.6 GB, 88.35%. oMLX oQ2.5h, 210.1 GB, 88.43%. Unsloth UD-Q3_K_XL, 282.3 GB, 95.32%. Local Code 4-bit S, 285.8 GB, 97.04%. oMLX oQ4e, 300.1 GB, 93.92%.</desc>
+<rect x="0.5" y="0.5" width="899" height="461" rx="14" fill="#fcfcfb" stroke="#dddfdc"/>
+<text x="28.0" y="36.0" fill="#161715" font-size="20" font-weight="650" text-anchor="start">Top-1 agreement  /  Wiki10k</text>
+<text x="872.0" y="35.0" fill="#52514e" font-size="15" font-weight="500" text-anchor="end">DeepSeek 4.1 Flash 1214</text>
+<text x="28.0" y="63.0" fill="#52514e" font-size="14" font-weight="400" text-anchor="start">Matching next-token predictions · higher is closer</text>
+<text x="872.0" y="63.0" fill="#52514e" font-size="14" font-weight="400" text-anchor="end">10,000 positions</text>
+<circle cx="38.0" cy="94.0" r="7" fill="#2775cf" stroke="#fcfcfb" stroke-width="1.7"/>
+<text x="52.0" y="99.0" fill="#161715" font-size="14" font-weight="500" text-anchor="start">Local Code</text>
+<rect x="179.5" y="87.5" width="13" height="13" rx="2" fill="#df632f" stroke="#fcfcfb" stroke-width="1.7"/>
+<text x="200.0" y="99.0" fill="#161715" font-size="14" font-weight="500" text-anchor="start">Unsloth</text>
+<path d="M319.0 86.0l8 8 -8 8 -8 -8Z" fill="#13816e" stroke="#fcfcfb" stroke-width="1.7"/>
+<text x="333.0" y="99.0" fill="#161715" font-size="14" font-weight="500" text-anchor="start">oMLX</text>
+<line x1="82.0" y1="128.0" x2="82.0" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="82.0" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">150</text>
+<line x1="193.7" y1="128.0" x2="193.7" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="193.7" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">175</text>
+<line x1="305.4" y1="128.0" x2="305.4" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="305.4" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">200</text>
+<line x1="417.1" y1="128.0" x2="417.1" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="417.1" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">225</text>
+<line x1="528.9" y1="128.0" x2="528.9" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="528.9" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">250</text>
+<line x1="640.6" y1="128.0" x2="640.6" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="640.6" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">275</text>
+<line x1="752.3" y1="128.0" x2="752.3" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="752.3" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">300</text>
+<line x1="864.0" y1="128.0" x2="864.0" y2="384.0" stroke="#dddfdc" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="864.0" y="410.0" fill="#52514e" font-size="13" font-weight="400" text-anchor="middle">325</text>
+<line x1="82.0" y1="384.0" x2="864.0" y2="384.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="68.0" y="388.0" fill="#52514e" font-size="13" font-weight="450" text-anchor="end">80%</text>
+<line x1="82.0" y1="320.0" x2="864.0" y2="320.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="68.0" y="324.0" fill="#52514e" font-size="13" font-weight="450" text-anchor="end">85%</text>
+<line x1="82.0" y1="256.0" x2="864.0" y2="256.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="68.0" y="260.0" fill="#52514e" font-size="13" font-weight="450" text-anchor="end">90%</text>
+<line x1="82.0" y1="192.0" x2="864.0" y2="192.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="68.0" y="196.0" fill="#52514e" font-size="13" font-weight="450" text-anchor="end">95%</text>
+<line x1="82.0" y1="128.0" x2="864.0" y2="128.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="68.0" y="132.0" fill="#52514e" font-size="13" font-weight="450" text-anchor="end">100%</text>
+<line x1="82.0" y1="384.0" x2="864.0" y2="384.0" stroke="#dddfdc" stroke-width="1"/>
+<text x="466.0" y="441.0" fill="#52514e" font-size="14" font-weight="500" text-anchor="middle">Text weights (GB)</text>
+<polyline points="168.6,295.7 688.8,165.9" stroke="#2775cf" stroke-width="2" opacity="0.67" fill="none"/>
+<polyline points="150.4,320.8 303.7,277.1 673.2,187.9" stroke="#df632f" stroke-width="2" opacity="0.67" fill="none"/>
+<polyline points="221.5,303.9 350.6,276.1 752.9,205.8" stroke="#13816e" stroke-width="2" opacity="0.67" fill="none"/>
+<rect x="143.9" y="314.3" width="13" height="13" rx="2" fill="#df632f" stroke="#fcfcfb" stroke-width="1.7"/>
+<rect x="85.0" y="337.8" width="146.0" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="158.0" y="353.8" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">UD-IQ2_XXS  84.94%</text>
+<circle cx="168.6" cy="295.7" r="7" fill="#2775cf" stroke="#fcfcfb" stroke-width="1.7"/>
+<rect x="106.9" y="253.7" width="123.5" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="168.6" y="269.7" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">2-bit S  86.90%</text>
+<path d="M221.5 295.9l8 8 -8 8 -8 -8Z" fill="#13816e" stroke="#fcfcfb" stroke-width="1.7"/>
+<rect x="236.5" y="316.9" width="101.0" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="287.0" y="332.9" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">oQ2h  86.26%</text>
+<rect x="297.2" y="270.6" width="13" height="13" rx="2" fill="#df632f" stroke="#fcfcfb" stroke-width="1.7"/>
+<line x1="292.9" y1="271.9" x2="215.7" y2="234.1" stroke="#df632f" stroke-width="1.2"/>
+<rect x="142.7" y="223.1" width="146.0" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="215.7" y="239.1" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">UD-Q2_K_XL  88.35%</text>
+<path d="M350.6 268.1l8 8 -8 8 -8 -8Z" fill="#13816e" stroke="#fcfcfb" stroke-width="1.7"/>
+<rect x="365.6" y="289.1" width="116.0" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="423.6" y="305.1" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">oQ2.5h  88.43%</text>
+<rect x="666.7" y="181.4" width="13" height="13" rx="2" fill="#df632f" stroke="#fcfcfb" stroke-width="1.7"/>
+<line x1="662.1" y1="183.5" x2="585.2" y2="152.9" stroke="#df632f" stroke-width="1.2"/>
+<rect x="512.2" y="141.9" width="146.0" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="585.2" y="157.9" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">UD-Q3_K_XL  95.32%</text>
+<circle cx="688.8" cy="165.9" r="7" fill="#2775cf" stroke="#fcfcfb" stroke-width="1.7"/>
+<rect x="705.8" y="153.9" width="123.5" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="767.5" y="169.9" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">4-bit S  97.04%</text>
+<path d="M752.9 197.8l8 8 -8 8 -8 -8Z" fill="#13816e" stroke="#fcfcfb" stroke-width="1.7"/>
+<rect x="702.4" y="222.8" width="101.0" height="23" fill="#fcfcfb" opacity=".94" rx="4"/>
+<text x="752.9" y="238.8" fill="#161715" font-size="13" font-weight="550" text-anchor="middle">oQ4e  93.92%</text>
+</svg>

@@ -2,7 +2,7 @@
 
 Local Code is a private AI agent for Mac, iPad and iPhone, written mostly in Swift. It puts three things in one app: an LLM inference engine for Apple Silicon, a coding harness tuned to each model, and an agent runtime with Python, Node.js, a shell and other familiar tools built in. With these, the agent can work through whole tasks on files you choose, such as analyzing data, charting it, writing documents and slide decks, or building software.
 
-With an on-device quasi-frontier model, such as DeepSeek 4.1 Flash 1017, inference runs on your device and works offline. You can also pick a cloud model from Anthropic, OpenAI, OpenRouter or an OpenAI-compatible server. When you do, your prompts, file contents and tool output go to that provider. Either way, the agent's tools run inside the app's sandbox and can reach only the folders you allow.
+With an on-device quasi-frontier model, such as DeepSeek 4.1 Flash 1214, inference runs on your device and works offline. You can also pick a cloud model from Anthropic, OpenAI, OpenRouter or an OpenAI-compatible server. When you do, your prompts, file contents and tool output go to that provider. Either way, the agent's tools run inside the app's sandbox and can reach only the folders you allow.
 
 Download Local Code from [getlocalcode.app](https://getlocalcode.app).
 
@@ -25,16 +25,16 @@ Local Code downloads its own quantized checkpoints of each model:
 
 | Model | Quantizations | Input | Download size | Draft model |
 | --- | --- | --- | --- | --- |
-| DeepSeek 4.1 Flash 1017 | 2-bit S, 3-bit S | Text and images | 376 GB, 412 GB | DSpark, 7.4 GB |
+| [DeepSeek 4.1 Flash 1214](#deepseek-41-flash-1214) | 2-bit S, 4-bit S | Text and images | 373 GB, 490 GB | DSpark, 7.1 GB |
 | DeepSeek 4 Flash 0731 | 2-bit S | Text | 89.4 GB | — |
 | GLM 5.3 Flash | 4-bit S | Text and images | 157 GB | DFlash2, 1.1 GB |
 | Inkling 2 Small | 2-bit S | Text and images | 191 GB | DSpark, 1.5 GB |
 | Inkling 2 Mini | 2-bit S, 4-bit S | Text and images | 10.2 GB, 16.6 GB | DSpark, 0.4 GB |
 | [Qwen 4 35B A3B](#qwen-4-35b-a3b) | 2-bit S, 4-bit S | Text and images | 35.6 GB, 41.5 GB | — |
 
-The DeepSeek 4.1 Flash 1017 sizes include a 203 GB engram file, which both of its quantizations share. The Qwen 4 sizes include a shared 21.1 GB n-gram table. A draft model downloads along with its model, and the download size leaves it out. It makes decoding faster (see [Performance on Macs](#performance-on-macs)), but the model also runs without it.
+The DeepSeek 4.1 Flash 1214 sizes include a 203 GB engram file, which both of its quantizations share. The Qwen 4 sizes include a shared 21.1 GB n-gram table. A draft model downloads along with its model, and the download size leaves it out. It makes decoding faster (see [Performance on Macs](#performance-on-macs)), but the model also runs without it.
 
-The DeepSeek models, GLM 5.3 Flash and Inkling 2 Small are mixtures of experts, and they are larger than the memory of most Macs. For example, the DeepSeek 4.1 Flash 1017 (2-bit S) checkpoint is about 173 GB. Local Code keeps as many of the most used experts in memory as there is room for, and streams the rest from disk. It also leaves room for the other apps you run. The experts kept in memory never take more than the Mac's memory minus 32 GB, or more than about three quarters of the memory that is free when the model loads. So these models run on Macs with less memory than the checkpoint, run faster the more memory there is, and leave the rest of the Mac usable.
+The DeepSeek models, GLM 5.3 Flash and Inkling 2 Small are mixtures of experts, and they are larger than the memory of most Macs. For example, the DeepSeek 4.1 Flash 1214 (2-bit S) checkpoint is about 170 GB. Local Code keeps as many of the most used experts in memory as there is room for, and streams the rest from disk. It also leaves room for the other apps you run. The experts kept in memory never take more than the Mac's memory minus 32 GB, or more than about three quarters of the memory that is free when the model loads. So these models run on Macs with less memory than the checkpoint, run faster the more memory there is, and leave the rest of the Mac usable.
 
 Inkling 2 Mini is a mixture of experts too, small enough to stay in memory on devices with 32 GB or more. With less memory, such as on an iPhone or an iPad, it keeps between 2.3 and 6 GB of its experts in memory, depending on the device, and streams the rest.
 
@@ -43,7 +43,7 @@ During setup, Local Code suggests a model based on the device's memory:
 - under 32 GB: Inkling 2 Mini (2-bit S)
 - 32 GB and up: Inkling 2 Mini (4-bit S)
 - 64 GB and up: DeepSeek 4 Flash 0731
-- 96 GB and up: DeepSeek 4.1 Flash 1017
+- 96 GB and up: DeepSeek 4.1 Flash 1214 (2-bit S)
 
 Setup also lists the two DeepSeek models, Inkling 2 Mini, Qwen 4 35B A3B and Inkling 2 Small on every device. For both Inkling 2 Mini and Qwen 4, setup offers 2-bit S below 32 GB and 4-bit S from 32 GB. You can switch to any model later.
 
@@ -82,6 +82,8 @@ Built-in skills show the agent how to use these tools for common work:
 You can add your own skills to a project's `.agents/skills` folder.
 
 ### Performance on Macs
+
+The DeepSeek 4.1 Flash speed measurements below use 1017. The [benchmark scores and quantization results](#deepseek-41-flash-1214) use 1214.
 
 Speeds are in tokens per second, given as prefill / decode. Each column starts with that much context already in use. On top of it, Local Code prefills one more full chunk, and separately decodes 128 tokens. A chunk is the most Local Code prefills at once on that Mac: 4,096 tokens on the M5 Max, and 8,192 on the M5 Ultra.
 
@@ -301,7 +303,99 @@ bazel run -c opt //Apps/LocalCode:LocalCodeCLI -- speedometer \
   --model qwen_4_35b_a3b_i4x.ckpt --result-json /path/to/speed.json
 ```
 
-### Benchmarks
+### DeepSeek 4.1 Flash 1214
+
+#### Benchmarks
+
+Both checkpoints solved all 30 AIME 2026 problems and all 12 MathArena Apex problems. On GPQA Diamond, 4-bit S answered one more question correctly than 2-bit S.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/benchmarks-deepseek-41-flash-1214-dark.svg">
+  <img alt="Accuracy and mean reasoning tokens per attempt for DeepSeek 4.1 Flash 1214 on AIME 2026, MathArena Apex and GPQA Diamond. Both tables follow." src=".github/images/benchmarks-deepseek-41-flash-1214-light.svg">
+</picture>
+
+| Benchmark | 2-bit S | 4-bit S |
+| --- | ---: | ---: |
+| AIME 2026 | 30/30 (100%) | 30/30 (100%) |
+| MathArena Apex | 12/12 (100%) | 12/12 (100%) |
+| GPQA Diamond | 185/198 (93.4%) | 186/198 (93.9%) |
+
+We ran each question once per checkpoint with DSpark and maximum reasoning effort. Both runs used the same seed for each question (42 plus its zero-based index), with limits of 262,144 reasoning tokens and 4,096 answer tokens. The 2-bit S checkpoint ran in memory. The 4-bit S checkpoint streamed expert weights from disk.
+
+**Average reasoning tokens per attempt**
+
+Across all 240 questions, 4-bit S used **11.5% fewer reasoning tokens** than 2-bit S (2,515,748 vs. 2,841,464).
+
+| Benchmark | 2-bit S | 4-bit S |
+| --- | ---: | ---: |
+| AIME 2026 | 7,411 | 6,467 |
+| MathArena Apex | 47,650 | 38,964 |
+| GPQA Diamond | 10,340 | 9,364 |
+
+#### Quantization Quality
+
+Compared with 2-bit S, **4-bit S** reduced KL divergence by 96% on Wiki10k and 91% on conversation traces. Top-1 agreement rose from 86.90% to 97.04% on Wiki10k and from 94.54% to 98.43% on conversation traces.
+
+KL divergence (KLD) measures how much the checkpoint’s next-token probabilities differ from the original model’s. Lower is closer. Top-1 agreement measures how often the two models pick the same most likely next token.
+
+The charts show text weights in decimal GB, excluding the Engram table, vision weights and draft models. Lines connect checkpoints from the same maker.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-deepseek-41-flash-1214-vs-size-dark.svg">
+  <img alt="Wiki10k KL divergence on a log scale against text weight size for DeepSeek 4.1 Flash 1214. The table below gives the measurements." src=".github/images/kld-deepseek-41-flash-1214-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-conversation-traces-deepseek-41-flash-1214-vs-size-dark.svg">
+  <img alt="KL divergence on assistant tokens from conversation traces against text weight size for DeepSeek 4.1 Flash 1214. The table below gives the measurements." src=".github/images/kld-conversation-traces-deepseek-41-flash-1214-vs-size-light.svg">
+</picture>
+
+<details>
+<summary>All eight checkpoints, Frankenstein17k and top-1 charts</summary>
+
+We compared each checkpoint with the original 1214 model’s FP32 predictions, with DSpark off. We averaged KLD in nats over the scored positions, giving each position equal weight.
+
+- **Wiki10k** includes 5,010 positions used for calibration and 4,990 held out.
+- **Conversation traces** cover 18,866 assistant tokens from 35 conversations. We scored reasoning, replies, tool calls and assistant template markers. We excluded system and user messages and tool responses.
+
+| Checkpoint | Text weights | Wiki10k KLD | Wiki10k top-1 | Conversation KLD | Conversation top-1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Unsloth UD-IQ2_XXS](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/tree/main/UD-IQ2_XXS) | 165.3 GB | 0.172965 | 84.94% | 0.029362 | 94.07% |
+| **Local Code 2-bit S** | 169.4 GB | 0.125529 | 86.90% | 0.025206 | 94.54% |
+| [oMLX oQ2h](https://huggingface.co/Jundot/DeepSeek-V4.1-Flash-1214-oQ2h-mtp) | 181.2 GB | 0.149128 | 86.26% | 0.023555 | 94.54% |
+| [Unsloth UD-Q2_K_XL](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/tree/main/UD-Q2_K_XL) | 199.6 GB | 0.101384 | 88.35% | 0.019279 | 95.19% |
+| [oMLX oQ2.5h](https://huggingface.co/Jundot/DeepSeek-V4.1-Flash-1214-oQ2.5h-mtp) | 210.1 GB | 0.103821 | 88.43% | 0.015610 | 95.49% |
+| [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/tree/main/UD-Q3_K_XL) | 282.3 GB | 0.014133 | 95.32% | 0.005396 | 97.53% |
+| **Local Code 4-bit S** | 285.8 GB | 0.005414 | 97.04% | 0.002206 | 98.43% |
+| [oMLX oQ4e](https://huggingface.co/mlx-community/DeepSeek-V4.1-Flash-1214-oQ4e-mtp) | 300.1 GB | 0.026013 | 93.92% | 0.006167 | 97.34% |
+
+We ran the Local Code checkpoints in the app’s inference engine, Unsloth GGUFs in llama.cpp and oQ checkpoints in oMLX. UD-Q3_K_XL used a 64 GiB Metal cache for experts in layers 18–37. oQ4e cached 262 of 384 routed experts per layer.
+
+We also scored both Local Code checkpoints on 17,000 positions from *Frankenstein*.
+
+| Checkpoint | Frankenstein17k KLD | Frankenstein17k top-1 |
+| --- | ---: | ---: |
+| Local Code 2-bit S | 0.008519 | 99.58% |
+| Local Code 4-bit S | 0.000223 | 99.98% |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-deepseek-41-flash-1214-vs-size-dark.svg">
+  <img alt="Wiki10k top-1 agreement against text weight size for DeepSeek 4.1 Flash 1214. The table above gives the measurements." src=".github/images/top1-deepseek-41-flash-1214-vs-size-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/top1-conversation-traces-deepseek-41-flash-1214-vs-size-dark.svg">
+  <img alt="Top-1 agreement on assistant tokens from conversation traces against text weight size for DeepSeek 4.1 Flash 1214. The table above gives the measurements." src=".github/images/top1-conversation-traces-deepseek-41-flash-1214-vs-size-light.svg">
+</picture>
+
+</details>
+
+<details>
+<summary>DeepSeek 4.1 Flash 1017 (deprecated)</summary>
+
+### DeepSeek 4.1 Flash 1017
+
+#### Benchmarks
 
 This chart compares DeepSeek 4.1 Flash 1017 (2-bit S) in Local Code with the scores DeepSeek reported for DeepSeek 4.1 Flash 0910:
 
@@ -326,7 +420,7 @@ Average reasoning tokens per attempt:
 | MathArena Apex | — | 161,725 | 120,657 |
 | GPQA Diamond | — | 31,042 | 22,103 |
 
-### Quantization Quality
+#### Quantization Quality
 
 KL divergence (KLD) measures how far a quantized model's predictions drift from the original model's. Lower is closer. These charts compare the KLD of DeepSeek 4.1 Flash 1017 quantizations against the size of their weights, on two datasets: Wiki10k, and conversation traces (only assistant tokens).
 
@@ -354,6 +448,8 @@ Sizes leave out the engram table and the MTP layers. The checkpoints store the e
 | MLX-Serve iQ-MLX 3.0bpw | 213.9 GB | 0.20453 | 0.045695 |
 | oMLX oQ2.5e | 211.5 GB | 0.26888 | 0.045604 |
 | oMLX oQ3e | 248.6 GB | 0.13462 | 0.021685 |
+
+</details>
 
 </details>
 
@@ -544,7 +640,7 @@ The LongBench v2 prompts average 105,155 tokens, and the longest is 375,733.
 
 #### Quantization Quality
 
-These charts compare the KLD of Inkling 2 Mini quantizations against the size of their text weights, on the same two datasets as for [DeepSeek 4.1 Flash 1017](#quantization-quality). The 4-bit S measurements here use NVFP4 for the experts' down projections in layers 0 through 19.
+These charts compare the KLD of Inkling 2 Mini quantizations against the size of their text weights, on the same two datasets as for [DeepSeek 4.1 Flash 1214](#quantization-quality). The 4-bit S measurements here use NVFP4 for the experts' down projections in layers 0 through 19.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/kld-inkling2-mini-wiki10k-vs-size-dark.svg">

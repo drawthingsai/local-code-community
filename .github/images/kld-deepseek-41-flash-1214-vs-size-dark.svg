@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" width="900" height="462" viewBox="0 0 900 462" style="font-family:system-ui,-apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums">
+<title id="title">KL divergence  /  Wiki10k · DeepSeek 4.1 Flash 1214</title>
+<desc id="desc">Unsloth UD-IQ2_XXS, 165.3 GB, 0.172965. Local Code 2-bit S, 169.4 GB, 0.125529. oMLX oQ2h, 181.2 GB, 0.149128. Unsloth UD-Q2_K_XL, 199.6 GB, 0.101384. oMLX oQ2.5h, 210.1 GB, 0.103821. Unsloth UD-Q3_K_XL, 282.3 GB, 0.014133. Local Code 4-bit S, 285.8 GB, 0.005414. oMLX oQ4e, 300.1 GB, 0.026013.</desc>
+<rect x="0.5" y="0.5" width="899" height="461" rx="14" fill="#1a1a19" stroke="#424441"/>
+<text x="28.0" y="36.0" fill="#f0efec" font-size="20" font-weight="650" text-anchor="start">KL divergence  /  Wiki10k</text>
+<text x="872.0" y="35.0" fill="#c3c2b7" font-size="15" font-weight="500" text-anchor="end">DeepSeek 4.1 Flash 1214</text>
+<text x="28.0" y="63.0" fill="#c3c2b7" font-size="14" font-weight="400" text-anchor="start">Nats per position · log scale · lower is closer</text>
+<text x="872.0" y="63.0" fill="#c3c2b7" font-size="14" font-weight="400" text-anchor="end">10,000 positions</text>
+<circle cx="38.0" cy="94.0" r="7" fill="#64aaff" stroke="#1a1a19" stroke-width="1.7"/>
+<text x="52.0" y="99.0" fill="#f0efec" font-size="14" font-weight="500" text-anchor="start">Local Code</text>
+<rect x="179.5" y="87.5" width="13" height="13" rx="2" fill="#ff9666" stroke="#1a1a19" stroke-width="1.7"/>
+<text x="200.0" y="99.0" fill="#f0efec" font-size="14" font-weight="500" text-anchor="start">Unsloth</text>
+<path d="M319.0 86.0l8 8 -8 8 -8 -8Z" fill="#49c5a9" stroke="#1a1a19" stroke-width="1.7"/>
+<text x="333.0" y="99.0" fill="#f0efec" font-size="14" font-weight="500" text-anchor="start">oMLX</text>
+<line x1="82.0" y1="128.0" x2="82.0" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="82.0" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">150</text>
+<line x1="193.7" y1="128.0" x2="193.7" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="193.7" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">175</text>
+<line x1="305.4" y1="128.0" x2="305.4" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="305.4" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">200</text>
+<line x1="417.1" y1="128.0" x2="417.1" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="417.1" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">225</text>
+<line x1="528.9" y1="128.0" x2="528.9" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="528.9" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">250</text>
+<line x1="640.6" y1="128.0" x2="640.6" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="640.6" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">275</text>
+<line x1="752.3" y1="128.0" x2="752.3" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="752.3" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">300</text>
+<line x1="864.0" y1="128.0" x2="864.0" y2="384.0" stroke="#424441" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="864.0" y="410.0" fill="#c3c2b7" font-size="13" font-weight="400" text-anchor="middle">325</text>
+<line x1="82.0" y1="370.8" x2="864.0" y2="370.8" stroke="#424441" stroke-width="1"/>
+<text x="68.0" y="374.8" fill="#c3c2b7" font-size="13" font-weight="450" text-anchor="end">0.005</text>
+<line x1="82.0" y1="329.7" x2="864.0" y2="329.7" stroke="#424441" stroke-width="1"/>
+<text x="68.0" y="333.7" fill="#c3c2b7" font-size="13" font-weight="450" text-anchor="end">0.01</text>
+<line x1="82.0" y1="288.6" x2="864.0" y2="288.6" stroke="#424441" stroke-width="1"/>
+<text x="68.0" y="292.6" fill="#c3c2b7" font-size="13" font-weight="450" text-anchor="end">0.02</text>
+<line x1="82.0" y1="234.2" x2="864.0" y2="234.2" stroke="#424441" stroke-width="1"/>
+<text x="68.0" y="238.2" fill="#c3c2b7" font-size="13" font-weight="450" text-anchor="end">0.05</text>
+<line x1="82.0" y1="193.1" x2="864.0" y2="193.1" stroke="#424441" stroke-width="1"/>
+<text x="68.0" y="197.1" fill="#c3c2b7" font-size="13" font-weight="450" text-anchor="end">0.1</text>
+<line x1="82.0" y1="152.0" x2="864.0" y2="152.0" stroke="#424441" stroke-width="1"/>
+<text x="68.0" y="156.0" fill="#c3c2b7" font-size="13" font-weight="450" text-anchor="end">0.2</text>
+<line x1="82.0" y1="384.0" x2="864.0" y2="384.0" stroke="#424441" stroke-width="1"/>
+<text x="466.0" y="441.0" fill="#c3c2b7" font-size="14" font-weight="500" text-anchor="middle">Text weights (GB)</text>
+<polyline points="168.6,179.7 688.8,366.0" stroke="#64aaff" stroke-width="2" opacity="0.67" fill="none"/>
+<polyline points="150.4,160.7 303.7,192.3 673.2,309.2" stroke="#ff9666" stroke-width="2" opacity="0.67" fill="none"/>
+<polyline points="221.5,169.4 350.6,190.9 752.9,273.0" stroke="#49c5a9" stroke-width="2" opacity="0.67" fill="none"/>
+<rect x="143.9" y="154.2" width="13" height="13" rx="2" fill="#ff9666" stroke="#1a1a19" stroke-width="1.7"/>
+<rect x="85.0" y="118.7" width="161.0" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="165.5" y="134.7" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">UD-IQ2_XXS  0.172965</text>
+<circle cx="168.6" cy="179.7" r="7" fill="#64aaff" stroke="#1a1a19" stroke-width="1.7"/>
+<line x1="168.6" y1="191.7" x2="168.6" y2="223.7" stroke="#64aaff" stroke-width="1.2"/>
+<rect x="99.4" y="212.7" width="138.5" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="168.6" y="228.7" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">2-bit S  0.125529</text>
+<path d="M221.5 161.4l8 8 -8 8 -8 -8Z" fill="#49c5a9" stroke="#1a1a19" stroke-width="1.7"/>
+<line x1="227.6" y1="179.8" x2="270.5" y2="253.4" stroke="#49c5a9" stroke-width="1.2"/>
+<rect x="212.5" y="242.4" width="116.0" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="270.5" y="258.4" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">oQ2h  0.149128</text>
+<rect x="297.2" y="185.8" width="13" height="13" rx="2" fill="#ff9666" stroke="#1a1a19" stroke-width="1.7"/>
+<line x1="312.5" y1="184.2" x2="352.2" y2="147.3" stroke="#ff9666" stroke-width="1.2"/>
+<rect x="271.7" y="136.3" width="161.0" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="352.2" y="152.3" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">UD-Q2_K_XL  0.101384</text>
+<path d="M350.6 182.9l8 8 -8 8 -8 -8Z" fill="#49c5a9" stroke="#1a1a19" stroke-width="1.7"/>
+<line x1="362.4" y1="188.9" x2="505.1" y2="163.9" stroke="#49c5a9" stroke-width="1.2"/>
+<rect x="439.6" y="152.9" width="131.0" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="505.1" y="168.9" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">oQ2.5h  0.103821</text>
+<rect x="666.7" y="302.7" width="13" height="13" rx="2" fill="#ff9666" stroke="#1a1a19" stroke-width="1.7"/>
+<rect x="690.2" y="297.2" width="161.0" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="770.7" y="313.2" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">UD-Q3_K_XL  0.014133</text>
+<circle cx="688.8" cy="366.0" r="7" fill="#64aaff" stroke="#1a1a19" stroke-width="1.7"/>
+<rect x="705.8" y="354.0" width="138.5" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="775.0" y="370.0" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">4-bit S  0.005414</text>
+<path d="M752.9 265.0l8 8 -8 8 -8 -8Z" fill="#49c5a9" stroke="#1a1a19" stroke-width="1.7"/>
+<rect x="694.9" y="231.0" width="116.0" height="23" fill="#1a1a19" opacity=".94" rx="4"/>
+<text x="752.9" y="247.0" fill="#f0efec" font-size="13" font-weight="550" text-anchor="middle">oQ4e  0.026013</text>
+</svg>
