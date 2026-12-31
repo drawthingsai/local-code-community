@@ -42,10 +42,27 @@ public struct Mistral5TextGenerator: TextGenerator {
   public static let contextWindowLength = 256 * 1_024
   public static let maximumContextLength = Mistral5ModelConfiguration.nano.maximumContextLength
 
-  private static let tekken = try! TekkenTokenizer(data: BinaryResources.mistral_5_tekken_json)
-  public static let unsafeTokenizer = try! TiktokenTokenizer(
-    tekken: tekken, splitSpecialTokens: false)
-  public static let safeTokenizer = try! TiktokenTokenizer(tekken: tekken, splitSpecialTokens: true)
+  private static let specialTokens: [String: Int32] = [
+    "<unk>": 0, "<s>": 1, "</s>": 2, "[INST]": 3, "[/INST]": 4,
+    "[AVAILABLE_TOOLS]": 5, "[/AVAILABLE_TOOLS]": 6, "[TOOL_RESULTS]": 7,
+    "[/TOOL_RESULTS]": 8, "[TOOL_CALLS]": 9, "[IMG]": 10, "<pad>": 11,
+    "[IMG_BREAK]": 12, "[IMG_END]": 13, "[PREFIX]": 14, "[MIDDLE]": 15, "[SUFFIX]": 16,
+    "[SYSTEM_PROMPT]": 17, "[/SYSTEM_PROMPT]": 18, "[TOOL_CONTENT]": 19,
+    "[AUDIO]": 24, "[BEGIN_AUDIO]": 25, "[ARGS]": 32, "[CALL_ID]": 33,
+    "[THINK]": 34, "[/THINK]": 35, "[MODEL_SETTINGS]": 36, "[/MODEL_SETTINGS]": 37,
+  ]
+
+  public static let unsafeTokenizer = TiktokenTokenizer(
+    vocabulary: BinaryResources.vocab_mistral5_json, merges: BinaryResources.merges_mistral5_txt,
+    specialTokens: specialTokens, unknownToken: "<unk>", startToken: "<s>", endToken: "</s>",
+    pretokenizer: .mistral5, ignoreMerges: true)
+
+  public static let safeTokenizer = TiktokenTokenizer(
+    vocabulary: BinaryResources.vocab_mistral5_json, merges: BinaryResources.merges_mistral5_txt,
+    specialTokens: ["<unk>": 0, "<s>": 1, "</s>": 2], unknownToken: "<unk>", startToken: "<s>",
+    endToken: "</s>", pretokenizer: .mistral5, ignoreMerges: true, splitSpecialTokens: true)
+
+  public var safeTokenizer: TiktokenTokenizer { Self.safeTokenizer }
 
   public enum ContinuationState {
     case `continue`
@@ -73,7 +90,6 @@ public struct Mistral5TextGenerator: TextGenerator {
   }
 
   public enum Error: LocalizedError {
-    case invalidTokenizer
     case invalidLength
     case invalidTokens
     case invalidCache
@@ -82,7 +98,6 @@ public struct Mistral5TextGenerator: TextGenerator {
 
     public var errorDescription: String? {
       switch self {
-      case .invalidTokenizer: return "Expected the Mistral 5 Tekken vocabulary."
       case .invalidLength: return "Invalid prompt, prefill or context length for Mistral 5."
       case .invalidTokens: return "Expected valid Mistral 5 token IDs."
       case .invalidCache: return "The supplied cache does not match the conversation prefix."
@@ -253,7 +268,6 @@ public struct Mistral5TextGenerator: TextGenerator {
   }
 
   private let storage: Storage
-  public let safeTokenizer: TiktokenTokenizer
   public let filePath: String
   let configuration: Mistral5ModelConfiguration
   public internal(set) var chunkedPrefillMaxLength: Int
@@ -269,7 +283,6 @@ public struct Mistral5TextGenerator: TextGenerator {
     precondition(chunkedPrefillMaxLength > 0)
     self.filePath = filePath
     self.configuration = configuration
-    safeTokenizer = Self.safeTokenizer
     self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
     contextLimit = configuration.maximumContextLength
     sampleThinking = true
@@ -277,21 +290,14 @@ public struct Mistral5TextGenerator: TextGenerator {
   }
 
   public init(
-    filePath: String, tokenizer: TekkenTokenizer, configuration config: Mistral5ModelConfiguration,
+    filePath: String, configuration config: Mistral5ModelConfiguration,
     chunkedPrefillMaxLength: Int, maximumContextLength: Int, sampleThinking: Bool
   ) throws {
-    guard tokenizer.vocabularySize == config.vocabularySize,
-      tokenizer.specialTokens["<s>"] == 1, tokenizer.specialTokens["</s>"] == config.eosTokenID,
-      tokenizer.specialTokens["[/INST]"] == Self.instructionEndToken,
-      tokenizer.specialTokens["[THINK]"] == Self.thinkStartToken,
-      tokenizer.specialTokens["[/THINK]"] == Self.thinkEndToken
-    else { throw Error.invalidTokenizer }
     guard chunkedPrefillMaxLength > 0,
       (1...config.maximumContextLength).contains(maximumContextLength)
     else { throw Error.invalidLength }
     self.filePath = filePath
     self.configuration = config
-    self.safeTokenizer = try TiktokenTokenizer(tekken: tokenizer, splitSpecialTokens: true)
     self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
     self.contextLimit = maximumContextLength
     self.sampleThinking = sampleThinking

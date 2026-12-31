@@ -116,7 +116,11 @@ final class Mistral5AgentTests: XCTestCase {
 
   func testControlTokensAndIncompleteUTF8BeforeToolMarkers() {
     let safe = Mistral5TextGenerator.safeTokenizer
-    XCTAssertEqual(safe.decode((0..<1000).map(Int32.init)), "")
+    let unsafe = Mistral5TextGenerator.unsafeTokenizer
+    XCTAssertEqual(safe.decode((0..<1_000).map(Int32.init)), "<unk><s></s>")
+    XCTAssertEqual(unsafe.tokenize(text: "[THINK][/THINK]").0, [34, 35])
+    XCTAssertEqual(
+      unsafe.tokenize(text: "<SPECIAL_999>").0, safe.tokenize(text: "<SPECIAL_999>").0)
     var tokens: [Int32] = [34, 999, 35, 34]
     tokens += safe.tokenize(text: "Reading.", addSpecialTokens: false).0
     // 1195 is the first byte of a two-byte character (0xc3).
