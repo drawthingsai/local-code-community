@@ -856,7 +856,7 @@ struct ProjectMemoryTests {
     #expect(ProjectMemory.reviewPrompt.contains("Use edit for small corrections"))
     for prompt in [
       systemPromptForDeepSeek4, systemPromptForDeepSeek4_1, systemPromptForQwen3_5,
-      systemPromptForQwen4, systemPromptForGLM5_3, systemPromptForInkling2,
+      systemPromptForQwen4, systemPromptForMistral5, systemPromptForGLM5_3, systemPromptForInkling2,
     ] {
       #expect(prompt.contains("detail"))
       #expect(prompt.contains(".localc/user/"))

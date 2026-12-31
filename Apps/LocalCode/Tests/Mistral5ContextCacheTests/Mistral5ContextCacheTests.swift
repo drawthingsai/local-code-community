@@ -71,6 +71,29 @@ final class Mistral5ContextCacheTests: XCTestCase {
     )
   }
 
+  func testPrefillChunkAndCheckpointStride() {
+    for config in Mistral5ModelConfiguration.all {
+      for (chunk, stride) in [(2_048, 4_096), (4_096, 4_096), (8_192, 8_192)] {
+        let generator = Mistral5TextGenerator(
+          filePath: file, configuration: config, chunkedPrefillMaxLength: chunk)
+        XCTAssertEqual(generator.chunkedPrefillMaxLength, chunk)
+        XCTAssertEqual(generator.checkpointStride, stride)
+      }
+    }
+  }
+
+  func testWorkingCacheSizeIncludesBothRecurrentStatesAndAllocatedRows() {
+    let nano = Mistral5ModelConfiguration.nano
+    let states = UInt64(2 * 32 * nano.recurrentStateBytes)
+    XCTAssertEqual(Mistral5TextGenerator.estimatedKVCacheSize, states + 262_144 * 10_240)
+    XCTAssertEqual(
+      Mistral5TextGenerator.kvCacheSize(configuration: nano, tokenLength: 4097),
+      states + 8192 * 10_240)
+    XCTAssertEqual(
+      Mistral5TextGenerator.kvCacheSize(configuration: .flash, tokenLength: 4096),
+      UInt64(2 * 40 * Mistral5ModelConfiguration.flash.recurrentStateBytes + 4096 * 15_360))
+  }
+
   func testCacheAllocationGrowthAndSnapshot() {
     XCTAssertEqual(Mistral5ModelConfiguration.nano.linearProjectionDim, 18_528)
     XCTAssertEqual(Mistral5ModelConfiguration.nano.linearConvDim, 16_896)

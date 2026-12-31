@@ -19,6 +19,8 @@ extension ChatWorkflow {
       targetSafeTokenizer = Qwen3_5TextGenerator.safeTokenizer
     case .qwen_4_35b_a3b:
       targetSafeTokenizer = Qwen4TextGenerator.safeTokenizer
+    case .mistral_5_nano:
+      targetSafeTokenizer = Mistral5TextGenerator.safeTokenizer
     case .deepseek_4_flash:
       targetSafeTokenizer = DeepSeek4TextGenerator.safeTokenizer
     case .deepseek_4_1_flash:
@@ -88,16 +90,19 @@ extension ChatWorkflow {
       switch targetVersion {
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b:
         return history
-      case .qwen_4_35b_a3b, .deepseek_4_flash, .deepseek_4_1_flash, .glm_5_3_flash,
+      case .qwen_4_35b_a3b, .mistral_5_nano, .deepseek_4_flash, .deepseek_4_1_flash, .glm_5_3_flash,
         .inkling_2_small, .inkling_2_mini:
         break
       }
     case .qwen_4_35b_a3b:
       // Qwen 4 shares Qwen 3.5's vocabulary, but not its tokenizer or its chat format.
       if targetVersion == .qwen_4_35b_a3b { return history }
+    case .mistral_5_nano:
+      if targetVersion == .mistral_5_nano { return history }
     case .deepseek_4_flash, .deepseek_4_1_flash:
       switch targetVersion {
-      case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, .qwen_4_35b_a3b, .glm_5_3_flash,
+      case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, .qwen_4_35b_a3b, .mistral_5_nano,
+        .glm_5_3_flash,
         .inkling_2_small, .inkling_2_mini:
         break
       case .deepseek_4_flash, .deepseek_4_1_flash:
@@ -115,6 +120,8 @@ extension ChatWorkflow {
       sourceSafeTokenizer = Qwen3_5TextGenerator.safeTokenizer
     case .qwen_4_35b_a3b:
       sourceSafeTokenizer = Qwen4TextGenerator.safeTokenizer
+    case .mistral_5_nano:
+      sourceSafeTokenizer = Mistral5TextGenerator.safeTokenizer
     case .deepseek_4_flash:
       sourceSafeTokenizer = DeepSeek4TextGenerator.safeTokenizer
     case .deepseek_4_1_flash:
@@ -165,6 +172,8 @@ extension ChatWorkflow {
       sourceSafeTokenizer = Qwen3_5TextGenerator.safeTokenizer
     case .qwen_4_35b_a3b:
       sourceSafeTokenizer = Qwen4TextGenerator.safeTokenizer
+    case .mistral_5_nano:
+      sourceSafeTokenizer = Mistral5TextGenerator.safeTokenizer
     case .deepseek_4_flash:
       sourceSafeTokenizer = DeepSeek4TextGenerator.safeTokenizer
     case .deepseek_4_1_flash:
@@ -194,8 +203,8 @@ extension ChatWorkflow {
             case .glm_5_3_flash:
               text = sourceSafeTokenizer.decode(
                 node.tokens, specialTokens: GLM5_3ToolCallParser.toolCallSpecialTokens)
-            case .inkling_2_small, .inkling_2_mini:
-              // Inkling 2 keeps only the visible text in a node's tokens.
+            case .mistral_5_nano, .inkling_2_small, .inkling_2_mini:
+              // Mistral 5 and Inkling 2 keep only the visible text in a node's tokens.
               text = sourceSafeTokenizer.decode(node.tokens)
             case .deepseek_4_flash, .deepseek_4_1_flash:
               text = sourceSafeTokenizer.decode(
@@ -284,6 +293,23 @@ extension ChatWorkflow {
       codeAgent = Qwen4CodeAgent(
         textGenerator: textGenerator, graph: graph, streamContext: streamContext,
         unsafeTokenizer: Qwen4TextGenerator.unsafeTokenizer,
+        safeTokenizer: textGenerator.safeTokenizer,
+        systemPromptTemplate: systemPromptTemplate,
+        reasoningEffort: .init(reasoningEffort),
+        skillCatalog: skillCatalog,
+        projectContext: projectContext,
+        environmentContext: environmentContext,
+        memoryContext: systemSeenMemoryContext,
+        prefixTokens: prefixTokens, prefixEmbedSpans: prefixEmbedSpans,
+        bashToolContext: bashToolContext,
+        shouldInjectSystemSeenMemoryContext: shouldInjectSystemSeenMemoryContext)
+    case let textGenerator as Mistral5TextGenerator:
+      let systemPromptTemplate = SystemPromptTemplate.load(
+        projectURL: projectURL, model: systemPromptModel,
+        template: systemPromptForMistral5)
+      codeAgent = Mistral5CodeAgent(
+        textGenerator: textGenerator, graph: graph, streamContext: streamContext,
+        unsafeTokenizer: Mistral5TextGenerator.unsafeTokenizer,
         safeTokenizer: textGenerator.safeTokenizer,
         systemPromptTemplate: systemPromptTemplate,
         reasoningEffort: .init(reasoningEffort),
@@ -399,6 +425,8 @@ extension ChatWorkflow {
       return Qwen3_5CodeAgent.parse(tokens)
     case .qwen_4_35b_a3b:
       return Qwen4CodeAgent.parse(tokens)
+    case .mistral_5_nano:
+      return Mistral5CodeAgent.parse(tokens)
     case .deepseek_4_flash:
       return DeepSeek4CodeAgent<DeepSeek4TextGenerator>.parse(tokens)
     case .deepseek_4_1_flash:
@@ -420,6 +448,8 @@ extension ChatWorkflow {
       return Qwen3_5CodeAgent.parse(transcript)
     case .qwen_4_35b_a3b:
       return Qwen4CodeAgent.parse(transcript)
+    case .mistral_5_nano:
+      return Mistral5CodeAgent.parse(transcript)
     case .deepseek_4_flash:
       return DeepSeek4CodeAgent<DeepSeek4TextGenerator>.parse(transcript)
     case .deepseek_4_1_flash:

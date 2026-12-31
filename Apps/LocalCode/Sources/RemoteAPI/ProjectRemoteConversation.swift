@@ -28,6 +28,8 @@ struct ProjectRemoteConversation {
         parseLogTokens = Qwen3_5CodeAgent.parse
       case .qwen_4_35b_a3b:
         parseLogTokens = Qwen4CodeAgent.parse
+      case .mistral_5_nano:
+        parseLogTokens = Mistral5CodeAgent.parse
       case .deepseek_4_flash:
         parseLogTokens = DeepSeek4CodeAgent<DeepSeek4TextGenerator>.parse
       case .deepseek_4_1_flash:

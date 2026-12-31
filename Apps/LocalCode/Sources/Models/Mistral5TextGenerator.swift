@@ -1,3 +1,4 @@
+import BinaryResources
 import Foundation
 import LLM
 import NNC
@@ -8,25 +9,43 @@ import os.lock
 
 /// Copies share model weights. Each conversation owns its graph, recurrent state and attention rows.
 public struct Mistral5TextGenerator: TextGenerator {
-  // TextGenerator budgets by type. Use the larger of the two cache layouts.
-  public static let estimatedKVCacheSize = Mistral5ModelConfiguration.all.reduce(UInt64(0)) {
-    size, config in
+  // Local Code runs Nano with a 256K working window.
+  public static let estimatedKVCacheSize = kvCacheSize(
+    configuration: .nano, tokenLength: contextWindowLength)
+
+  static func kvCacheSize(
+    configuration config: Mistral5ModelConfiguration, tokenLength: Int
+  ) -> UInt64 {
     let recurrent = config.layerKinds.filter { $0 == .deltaProduct }.count
     let attention = config.layerKinds.filter { $0 == .attention }.count
-    return max(
-      size,
-      UInt64(
-        2 * recurrent * config.recurrentStateBytes
-          + attention * config.attentionBytesPerToken * config.maximumContextLength))
+    let capacity = (tokenLength + 4_095) / 4_096 * 4_096
+    return UInt64(
+      2 * recurrent * config.recurrentStateBytes
+        + attention * config.attentionBytesPerToken * capacity)
   }
+
   public var residentWeightsSize: UInt64 {
     let url = URL(fileURLWithPath: filePath).resolvingSymlinksInPath()
     return UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
   }
 
+  static let messageEndToken: Int32 = 2
+  static let instructionStartToken: Int32 = 3
   static let instructionEndToken: Int32 = 4
+  static let toolResultsStartToken: Int32 = 7
+  static let toolResultsEndToken: Int32 = 8
+  static let toolCallStartToken: Int32 = 9
+  static let argumentsToken: Int32 = 32
   static let thinkStartToken: Int32 = 34
   static let thinkEndToken: Int32 = 35
+
+  public static let contextWindowLength = 256 * 1_024
+  public static let maximumContextLength = Mistral5ModelConfiguration.nano.maximumContextLength
+
+  private static let tekken = try! TekkenTokenizer(data: BinaryResources.mistral_5_tekken_json)
+  public static let unsafeTokenizer = try! TiktokenTokenizer(
+    tekken: tekken, splitSpecialTokens: false)
+  public static let safeTokenizer = try! TiktokenTokenizer(tekken: tekken, splitSpecialTokens: true)
 
   public enum ContinuationState {
     case `continue`
@@ -236,14 +255,30 @@ public struct Mistral5TextGenerator: TextGenerator {
   private let storage: Storage
   public let safeTokenizer: TiktokenTokenizer
   public let filePath: String
-  private let configuration: Mistral5ModelConfiguration
+  let configuration: Mistral5ModelConfiguration
   public internal(set) var chunkedPrefillMaxLength: Int
   private let contextLimit: Int
-  public var checkpointStride: Int { Mistral5ContextCache.checkpointStorageStride }
+  private let sampleThinking: Bool
+  public var checkpointStride: Int {
+    max(Mistral5ContextCache.checkpointStorageStride, chunkedPrefillMaxLength / 4_096 * 4_096)
+  }
+
+  public init(
+    filePath: String, configuration: Mistral5ModelConfiguration, chunkedPrefillMaxLength: Int
+  ) {
+    precondition(chunkedPrefillMaxLength > 0)
+    self.filePath = filePath
+    self.configuration = configuration
+    safeTokenizer = Self.safeTokenizer
+    self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
+    contextLimit = configuration.maximumContextLength
+    sampleThinking = true
+    storage = Storage(configuration: configuration, indexed: true)
+  }
 
   public init(
     filePath: String, tokenizer: TekkenTokenizer, configuration config: Mistral5ModelConfiguration,
-    chunkedPrefillMaxLength: Int, maximumContextLength: Int
+    chunkedPrefillMaxLength: Int, maximumContextLength: Int, sampleThinking: Bool
   ) throws {
     guard tokenizer.vocabularySize == config.vocabularySize,
       tokenizer.specialTokens["<s>"] == 1, tokenizer.specialTokens["</s>"] == config.eosTokenID,
@@ -257,8 +292,9 @@ public struct Mistral5TextGenerator: TextGenerator {
     self.filePath = filePath
     self.configuration = config
     self.safeTokenizer = try TiktokenTokenizer(tekken: tokenizer, splitSpecialTokens: true)
-    self.chunkedPrefillMaxLength = min(chunkedPrefillMaxLength, config.prefillChunkLimit)
+    self.chunkedPrefillMaxLength = chunkedPrefillMaxLength
     self.contextLimit = maximumContextLength
+    self.sampleThinking = sampleThinking
     storage = Storage(configuration: config, indexed: maximumContextLength > config.indexerTopK)
   }
 
@@ -292,7 +328,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     Mistral5Image.grid(filePath: filePath).map { Mistral5VisionTokenCount(grid: $0) }
   }
 
-  private func encodeImage(graph: DynamicGraph, image: Mistral5Image) throws
+  private func encodeImage(graph: DynamicGraph, image: Mistral5Image)
     -> DynamicGraph.Tensor<Float16>?
   {
     guard let patches = image.patches() else { return nil }
@@ -304,7 +340,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     let hidden = configuration.hiddenSize
     if !storage.isVisionLoaded {
       vision.compile(image.grid, inputs: inputs)
-      try graph.openStore(filePath, flags: .readOnly) { store in
+      let result = try? graph.openStore(filePath, flags: .readOnly) { store in
         guard let row = store.read("image_break", kind: .CPU),
           let end = store.read("image_end", kind: .CPU),
           row.dataType == .Float16, end.dataType == .Float16,
@@ -313,7 +349,8 @@ public struct Mistral5TextGenerator: TextGenerator {
         try store.read(
           "vision_model", model: vision, strict: true, codec: [.jit, .externalData(.wholeFile)])
         storage.imageMarkers = [Tensor<Float16>(row), Tensor<Float16>(end)]
-      }.get()
+      }
+      guard let result, (try? result.get()) != nil else { return nil }
       storage.isVisionLoaded = true
     }
     let features = vision(image.grid, inputs: inputs[0], Array(inputs.dropFirst()))[0].as(
@@ -350,7 +387,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     let indexed = storage.indexed
     let length = tokens.shape[0]
     guard tokenOffset >= 0, length > 0, length <= contextLimit - tokenOffset,
-      (1...config.prefillChunkLimit).contains(chunkedPrefillMaxLength),
+      chunkedPrefillMaxLength > 0,
       contextTokens.count == tokenOffset + length, thinkingBudget >= 0
     else { throw Error.invalidLength }
     guard tokens.graph === graph, kvCache.tokenLength == tokenOffset,
@@ -403,28 +440,39 @@ public struct Mistral5TextGenerator: TextGenerator {
         isEager: isEager)
     }
 
-    // Only an open reasoning block in the current assistant turn consumes this budget.
-    var thinking: Int?
-    let turnStart = contextTokens.lastIndex {
-      $0 == Self.instructionEndToken || $0 == config.eosTokenID
-    }
-    let turn = contextTokens[((turnStart ?? -1) + 1)...]
-    if let start = turn.lastIndex(of: Self.thinkStartToken),
-      !turn[(start + 1)...].contains(Self.thinkEndToken)
-    {
-      thinking = contextTokens.count - start - 1
+    // A resumed generation keeps both the current turn's thinking state and its budget.
+    var thinkingEnded = thinkingBudget <= 0
+    var thinkingTokenCount = 0
+    if !thinkingEnded {
+      let turnStart = contextTokens.lastIndex {
+        $0 == Self.instructionEndToken || $0 == Self.toolResultsEndToken || $0 == config.eosTokenID
+      }
+      let turn = contextTokens[((turnStart ?? -1) + 1)...]
+      if turn.contains(Self.thinkEndToken) || turn.contains(Self.toolCallStartToken) {
+        thinkingEnded = true
+      } else if let thinkStart = turn.firstIndex(of: Self.thinkStartToken) {
+        thinkingTokenCount = contextTokens.count - thinkStart - 1
+      } else {
+        // A raw CLI prompt can omit the reasoning block entirely.
+        thinkingEnded = true
+      }
     }
     func select(_ logits: DynamicGraph.Tensor<Float16>) -> DynamicGraph.Tensor<Int32> {
-      if deterministic {
+      // The standalone CLI uses greedy decoding throughout unless --sample is set.
+      let temperature: Float
+      if !thinkingEnded && sampleThinking {
+        temperature = 1
+      } else if !deterministic {
+        temperature = 0.7
+      } else {
         return Functional.argmax(logits, axis: 1).reshaped(.C(1))
       }
-      let temperature: Float = thinking == nil ? 0.7 : 1
       let maximum = logits.reduced(.max, axis: [1])
       logits.fill(-Float.infinity, if: logits < (maximum - temperature * log(1 / 0.05)))
       return Functional.gumbelArgmax(logits, axis: 1, scale: temperature).reshaped(.C(1))
     }
     func forcingThinkingEnd(_ token: DynamicGraph.Tensor<Int32>) -> DynamicGraph.Tensor<Int32> {
-      guard let thinking, thinking >= thinkingBudget else { return token }
+      guard !thinkingEnded, thinkingTokenCount >= thinkingBudget else { return token }
       return graph.variable(Tensor<Int32>([Self.thinkEndToken], .CPU, .C(1)).toGPU(0))
     }
 
@@ -450,7 +498,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     let prefillStart = CACurrentMediaTime()
     var pending: DynamicGraph.Tensor<Int32>?
     while offset < length {
-      try autoreleasepool {
+      autoreleasepool {
         if GenerationMemoryWarning.take() { graph.garbageCollect() }
         let position = kvCache.tokenLength
         let remaining = stride - position % stride
@@ -473,7 +521,7 @@ public struct Mistral5TextGenerator: TextGenerator {
             if let image = Mistral5Image(filePath: path), image.tokenCount == span.length,
               Array(image.digest) == span.digest
             {
-              encodedImages[span.digest] = try encodeImage(graph: graph, image: image)
+              encodedImages[span.digest] = encodeImage(graph: graph, image: image)
             }
           }
           if encodedImages[span.digest] == nil {
@@ -571,12 +619,10 @@ public struct Mistral5TextGenerator: TextGenerator {
         let token = cpu[0]
         generated.append(token)
         runningContextTokens.append(token)
-        if token == Self.thinkEndToken {
-          thinking = nil
-        } else if token == Self.thinkStartToken {
-          thinking = 0
-        } else if let count = thinking {
-          thinking = count + 1
+        if token == Self.thinkEndToken || token == Self.toolCallStartToken {
+          thinkingEnded = true
+        } else if !thinkingEnded {
+          thinkingTokenCount += 1
         }
         let complete = token == config.eosTokenID || kvCache.tokenLength == contextLimit
         if !complete {

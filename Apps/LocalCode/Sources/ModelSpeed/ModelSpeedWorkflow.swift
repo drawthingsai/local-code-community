@@ -143,6 +143,11 @@ final class ModelSpeedWorkflow: Workflow {
         textGenerator: textGenerator, contextLengths: SpeedometerReading.contextLengths,
         graph: graph, streamContext: streamContext, storePath: Self.storePath,
         libraryURL: Self.libraryURL, thinkingBudget: thinkingBudget, deterministic: deterministic)
+    case let textGenerator as Mistral5TextGenerator:
+      return Mistral5Speedometer(
+        textGenerator: textGenerator, contextLengths: SpeedometerReading.contextLengths,
+        graph: graph, streamContext: streamContext, storePath: Self.storePath,
+        libraryURL: Self.libraryURL, thinkingBudget: thinkingBudget, deterministic: deterministic)
     case let textGenerator as DeepSeek4TextGenerator:
       return DeepSeek4Speedometer(
         textGenerator: textGenerator, contextLengths: SpeedometerReading.contextLengths,

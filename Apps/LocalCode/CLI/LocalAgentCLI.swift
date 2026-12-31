@@ -17,7 +17,7 @@ struct LocalAgentCLI: ParsableCommand {
 
   @Option(
     help:
-      "Image file path to prepend to the prompt; may be repeated (Qwen, DeepSeek 4.1 or GLM-5.3).")
+      "Image file path to prepend to the prompt. May be repeated for models that support images.")
   var image: [String] = []
 
   @Option(help: "Model file identifier or display name from the models command.")
@@ -140,6 +140,8 @@ struct LocalAgentCLI: ParsableCommand {
         vocabularySize = Qwen3_5ModelConfiguration.qwen3_5_27B.vocabularySize
       case .qwen_4_35b_a3b:
         vocabularySize = Qwen4ModelConfiguration.qwen4_35BA3B.vocabularySize
+      case .mistral_5_nano:
+        vocabularySize = Mistral5ModelConfiguration.nano.vocabularySize
       }
       guard restored.prefixTokens.allSatisfy({ $0 >= 0 && Int($0) < vocabularySize }) else {
         throw ValidationError("The saved conversation contains invalid token IDs for this model.")
@@ -223,6 +225,18 @@ struct LocalAgentCLI: ParsableCommand {
         safeTokenizer: Qwen4TextGenerator.safeTokenizer,
         systemPromptTemplate: SystemPromptTemplate.load(
           projectURL: directories.project, model: templateModel, template: systemPromptForQwen4),
+        reasoningEffort: .init(reasoningEffort), skillCatalog: catalog,
+        projectContext: projectContext, environmentContext: environment, prefixTokens: prefixTokens,
+        prefixEmbedSpans: prefixEmbedSpans)
+    case .mistral_5_nano:
+      let generator = Mistral5TextGenerator(
+        filePath: checkpoint, configuration: .nano, chunkedPrefillMaxLength: chunkLength)
+      agent = Mistral5CodeAgent(
+        textGenerator: generator, graph: graph, streamContext: stream,
+        unsafeTokenizer: Mistral5TextGenerator.unsafeTokenizer,
+        safeTokenizer: Mistral5TextGenerator.safeTokenizer,
+        systemPromptTemplate: SystemPromptTemplate.load(
+          projectURL: directories.project, model: templateModel, template: systemPromptForMistral5),
         reasoningEffort: .init(reasoningEffort), skillCatalog: catalog,
         projectContext: projectContext, environmentContext: environment, prefixTokens: prefixTokens,
         prefixEmbedSpans: prefixEmbedSpans)
@@ -507,6 +521,7 @@ private final class LocalAgentTrace {
       let restoredTokenLength =
         (agent as? GLM5_3CodeAgent)?.restoredTokenLength
         ?? (agent as? Qwen4CodeAgent)?.restoredTokenLength
+        ?? (agent as? Mistral5CodeAgent)?.restoredTokenLength
         ?? (agent as? Inkling2CodeAgent<Inkling2SmallTextGenerator>)?.restoredTokenLength
         ?? (agent as? Inkling2CodeAgent<Inkling2MiniTextGenerator>)?.restoredTokenLength ?? 0
       if restoredTokenLength > reportedRestoredTokenLength {

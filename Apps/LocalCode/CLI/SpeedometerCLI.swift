@@ -170,6 +170,13 @@ struct SpeedometerCLI: ParsableCommand {
         contextLengths: contextLengths, graph: graph, streamContext: stream,
         storePath: storePath, libraryURL: libraryURL, thinkingBudget: thinkingBudget,
         deterministic: deterministic)
+    case .mistral_5_nano:
+      speedometer = Mistral5Speedometer(
+        textGenerator: Mistral5TextGenerator(
+          filePath: checkpoint, configuration: .nano, chunkedPrefillMaxLength: chunkLength),
+        contextLengths: contextLengths, graph: graph, streamContext: stream,
+        storePath: storePath, libraryURL: libraryURL, thinkingBudget: thinkingBudget,
+        deterministic: deterministic)
     case .glm_5_3_flash:
       speedometer = GLM5_3Speedometer(
         // Without the drafter beside the checkpoint, decoding runs without DFlash2.

@@ -2082,6 +2082,8 @@ extension SettingsWorkflow: ProjectControllerDelegate {
       safeTokenizer = GLM5_3TextGenerator.safeTokenizer
     case .qwen_4_35b_a3b:
       safeTokenizer = Qwen4TextGenerator.safeTokenizer
+    case .mistral_5_nano:
+      safeTokenizer = Mistral5TextGenerator.safeTokenizer
     case .inkling_2_small, .inkling_2_mini:
       safeTokenizer = Inkling2SmallTextGenerator.safeTokenizer
     case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, nil:
@@ -2206,6 +2208,8 @@ extension SettingsWorkflow: ProjectControllerDelegate {
           unsafeTokenizer = Qwen3_5TextGenerator.unsafeTokenizer
         case .qwen_4_35b_a3b:
           unsafeTokenizer = Qwen4TextGenerator.unsafeTokenizer
+        case .mistral_5_nano:
+          unsafeTokenizer = Mistral5TextGenerator.unsafeTokenizer
         case .deepseek_4_flash:
           unsafeTokenizer = DeepSeek4TextGenerator.unsafeTokenizer
         case .deepseek_4_1_flash:

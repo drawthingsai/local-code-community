@@ -324,6 +324,10 @@ final class ChatWorkflow: Workflow {
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
           ngramFilePath: LLMZoo.filePathForModelDownloaded(ngram),
           chunkedPrefillMaxLength: chunkedPrefillMaxLength, weightsStreaming: weightsStreaming)
+      case .mistral_5_nano:
+        textGenerator = Mistral5TextGenerator(
+          filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
+          configuration: .nano, chunkedPrefillMaxLength: chunkedPrefillMaxLength)
       case .glm_5_3_flash:
         textGenerator = GLM5_3TextGenerator(
           filePath: LLMZoo.filePathForModelDownloaded(initialLLM),
@@ -782,6 +786,8 @@ final class ChatWorkflow: Workflow {
       codeAgent.reasoningEffort = .init(reasoningEffort)
     case let codeAgent as Qwen4CodeAgent:
       codeAgent.reasoningEffort = .init(reasoningEffort)
+    case let codeAgent as Mistral5CodeAgent:
+      codeAgent.reasoningEffort = .init(reasoningEffort)
     case let codeAgent as DeepSeek4CodeAgent<DeepSeek4TextGenerator>:
       codeAgent.reasoningEffort = .init(reasoningEffort)
     case let codeAgent as DeepSeek4CodeAgent<DeepSeek4_1TextGenerator>:
@@ -945,6 +951,8 @@ final class ChatWorkflow: Workflow {
       return #imageLiteral(resourceName: "qwen-20")
     case .deepseek_4_1_flash, .deepseek_4_flash:
       return #imageLiteral(resourceName: "deepseek-20")
+    case .mistral_5_nano:
+      return #imageLiteral(resourceName: "mistral-20")
     case .glm_5_3_flash:
       // The Z.ai mark is a flat dark glyph; template rendering keeps it visible in dark mode.
       return #imageLiteral(resourceName: "zai-20").withRenderingMode(.alwaysTemplate)
@@ -1180,6 +1188,10 @@ final class ChatWorkflow: Workflow {
       return Qwen4TextGenerator(
         filePath: filePath, ngramFilePath: LLMZoo.filePathForModelDownloaded(ngram),
         chunkedPrefillMaxLength: chunkedPrefillMaxLength, weightsStreaming: weightsStreaming)
+    case .mistral_5_nano:
+      return Mistral5TextGenerator(
+        filePath: filePath, configuration: .nano,
+        chunkedPrefillMaxLength: chunkedPrefillMaxLength)
     case .glm_5_3_flash:
       return GLM5_3TextGenerator(
         filePath: filePath, chunkedPrefillMaxLength: chunkedPrefillMaxLength,
@@ -2055,6 +2067,11 @@ final class ChatWorkflow: Workflow {
         Qwen4ContextCache(
           projectPath: projectURL.path, checkpointStride: textGenerator.checkpointStride
         ).loadSuspension(threadId: threadId) != nil
+    case let textGenerator as Mistral5TextGenerator:
+      hasPersistedSuspension =
+        Mistral5ContextCache(
+          projectPath: projectURL.path, checkpointStride: textGenerator.checkpointStride
+        ).loadSuspension(threadId: threadId) != nil
     case let textGenerator as GLM5_3TextGenerator:
       hasPersistedSuspension =
         GLM5_3ContextCache(
@@ -2096,7 +2113,7 @@ final class ChatWorkflow: Workflow {
               $0.request, projectPath: projectURL.path, workspacePath: workspacePath
             )?.subtitle(for: .past)
           }.joined(separator: "\n")
-          // Inkling 2's output is its visible text alone, so a call can come without any.
+          // Mistral 5 and Inkling 2 can issue calls with no visible text.
           if suspendedResult.output.isEmpty, suspendedResult.toolCalls.isEmpty,
             !suspendedResult.hasIncompleteToolCall
           {
@@ -2185,6 +2202,8 @@ final class ChatWorkflow: Workflow {
         safeTokenizer = Inkling2SmallTextGenerator.safeTokenizer
       case .qwen_4_35b_a3b:
         safeTokenizer = Qwen4TextGenerator.safeTokenizer
+      case .mistral_5_nano:
+        safeTokenizer = Mistral5TextGenerator.safeTokenizer
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, nil:
         safeTokenizer = Qwen3_5TextGenerator.safeTokenizer
       }
@@ -2262,8 +2281,9 @@ final class ChatWorkflow: Workflow {
         toolCallSpecialTokens = DeepSeek4ToolCallParser.toolCallSpecialTokens
       } else if textGenerator is GLM5_3TextGenerator {
         toolCallSpecialTokens = GLM5_3ToolCallParser.toolCallSpecialTokens
-      } else if textGenerator is any Inkling2TextGenerator {
-        // Inkling 2 keeps only the visible text in a node's tokens.
+      } else if textGenerator is Mistral5TextGenerator || textGenerator is any Inkling2TextGenerator
+      {
+        // These models keep only the visible text in a node's tokens.
         toolCallSpecialTokens = [:]
       } else {
         toolCallSpecialTokens = Qwen3_5ToolCallParser.toolCallSpecialTokens
@@ -2288,6 +2308,9 @@ final class ChatWorkflow: Workflow {
       case .qwen_4_35b_a3b:
         safeTokenizer = Qwen4TextGenerator.safeTokenizer
         toolCallSpecialTokens = Qwen3_5ToolCallParser.toolCallSpecialTokens
+      case .mistral_5_nano:
+        safeTokenizer = Mistral5TextGenerator.safeTokenizer
+        toolCallSpecialTokens = [:]
       case .qwen_3_5_4b, .qwen_3_5_9b, .qwen_3_5_27b, nil:
         safeTokenizer = Qwen3_5TextGenerator.safeTokenizer
         toolCallSpecialTokens = Qwen3_5ToolCallParser.toolCallSpecialTokens
@@ -4306,7 +4329,7 @@ extension ChatWorkflow: ChatInputControllerDelegate {
     let incompleteToolCall = partialResult.incompleteToolCall
     let hasIncompleteToolCall = partialResult.hasIncompleteToolCall
     let tokens = partialResult.thinkTokens.count + partialResult.outputTokens.count
-    // Inkling 2's output is its visible text alone, so a call can come without any.
+    // Mistral 5 and Inkling 2 can issue calls with no visible text.
     if outputText.isEmpty, toolCalls.isEmpty, !hasIncompleteToolCall {
       let toolCallContext = toolCallHistory.compactMap {
         ToolsRegistry.parse(

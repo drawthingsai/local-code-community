@@ -11,6 +11,20 @@ public struct Mistral5Image {
   public let tokenCount: Int
   private let image: CGImage
 
+  /// Each merged row has its own marker, including the final [IMG_END].
+  public static func tokens(grid: (height: Int, width: Int)) -> [Int32] {
+    let vision = Mistral5VisionConfiguration.mistral5
+    let rows = grid.height / vision.spatialMergeSize
+    let columns = grid.width / vision.spatialMergeSize
+    var tokens = [Int32]()
+    tokens.reserveCapacity(Mistral5VisionTokenCount(grid: grid))
+    for row in 0..<rows {
+      tokens += repeatElement(vision.imageTokenID, count: columns)
+      tokens.append(row == rows - 1 ? vision.imageEndTokenID : vision.imageBreakTokenID)
+    }
+    return tokens
+  }
+
   /// The patch grid from the file's size alone, upright after EXIF orientation.
   public static func grid(filePath: String) -> (height: Int, width: Int)? {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: filePath) as CFURL, nil),

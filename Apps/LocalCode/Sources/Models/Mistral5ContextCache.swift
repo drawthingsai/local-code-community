@@ -44,6 +44,36 @@ public final class Mistral5ContextCache: ContextCache {
     self.maximumRestoredTokenLength = maximumRestoredTokenLength
   }
 
+  func saveSuspension(_ data: Data, threadId: Int64) {
+    guard let storePath else { return }
+    var tensor = Tensor<UInt8>(.CPU, .C(data.count))
+    tensor.withUnsafeMutableBytes { destination in
+      data.withUnsafeBytes { destination.copyMemory(from: $0) }
+    }
+    DynamicGraph().openStore(storePath, flags: []) { store in
+      store.withTransaction {
+        store.write("suspension/\(threadId)/state", tensor: tensor)
+      }
+    }
+  }
+
+  func loadSuspension(threadId: Int64) -> Data? {
+    guard let storePath, FileManager.default.fileExists(atPath: storePath) else { return nil }
+    let result = DynamicGraph().openStore(storePath, flags: .readOnly) { store -> Data? in
+      guard let stored = store.read("suspension/\(threadId)/state", kind: .CPU) else {
+        return nil
+      }
+      return Tensor<UInt8>(stored).withUnsafeBytes { Data($0) }
+    }
+    guard case .success(let data) = result else { return nil }
+    return data
+  }
+
+  func removeSuspension(threadId: Int64) {
+    guard let storePath else { return }
+    removeContextCacheSuspension(storePath: storePath, threadId: threadId)
+  }
+
   /// Restores the latest complete checkpoint, leaving at least one prompt token to evaluate.
   ///
   /// An incomplete slice breaks the prefix. A missing checkpoint still allows

@@ -43,6 +43,7 @@ protocol ResponsesToolCallScanner {
   /// The model's turn has nothing left to say, whether or not it stops by itself.
   var didCompleteToolCalls: Bool { get }
   mutating func append(_ text: String)
+  mutating func append(_ token: Int32, streamer: inout TiktokenTokenizer.TokenStreamer)
   /// `output` with its tool calls, and any start of one still being written, taken out.
   func visibleText(in output: String) -> String
   /// The output is over: what was held back as the possible start of a call is settled.
@@ -50,6 +51,10 @@ protocol ResponsesToolCallScanner {
 }
 
 extension ResponsesToolCallScanner {
+  mutating func append(_ token: Int32, streamer: inout TiktokenTokenizer.TokenStreamer) {
+    append(streamer.append([token]))
+  }
+
   mutating func finish() {}
 }
 
@@ -73,7 +78,7 @@ struct ResponsesOutputParser {
   init(
     isThinking: Bool, thinkEndToken: Int32, toolCallStartToken: Int32? = nil,
     isTerminal: @escaping (Int32) -> Bool, safeTokenizer: TiktokenTokenizer,
-    unsafeTokenizer: TiktokenTokenizer, toolCallSpecialTokens: [Int32: String],
+    toolCallTokenizer: TiktokenTokenizer, toolCallSpecialTokens: [Int32: String],
     scanner: any ResponsesToolCallScanner
   ) {
     self.thinkEndToken = thinkEndToken
@@ -83,7 +88,7 @@ struct ResponsesOutputParser {
     isThinkingOpen = isThinking
     thinkStreamer = safeTokenizer.makeTokenStreamer()
     outputStreamer = safeTokenizer.makeTokenStreamer(specialTokens: toolCallSpecialTokens)
-    toolCallStreamer = unsafeTokenizer.makeTokenStreamer()
+    toolCallStreamer = toolCallTokenizer.makeTokenStreamer()
   }
 
   var toolCalls: [ToolCall] { scanner.toolCalls }
@@ -107,7 +112,7 @@ struct ResponsesOutputParser {
         think += thinkStreamer.append([token])
       } else {
         output += outputStreamer.append([token])
-        scanner.append(toolCallStreamer.append([token]))
+        scanner.append(token, streamer: &toolCallStreamer)
       }
     }
   }
@@ -128,6 +133,8 @@ func responsesModelAdapter(for textGenerator: any TextGenerator, projectPath: St
     return Qwen3_5ResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
   case let textGenerator as Qwen4TextGenerator:
     return Qwen4ResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
+  case let textGenerator as Mistral5TextGenerator:
+    return Mistral5ResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
   case let textGenerator as DeepSeek4TextGenerator:
     return DeepSeekResponsesModelAdapter(textGenerator: textGenerator, projectPath: projectPath)
   case let textGenerator as DeepSeek4_1TextGenerator:
@@ -318,7 +325,7 @@ final class Qwen3_5ResponsesModelAdapter: ResponsesModelAdapter {
       isTerminal: { [self] in
         isTerminal($0)
       }, safeTokenizer: Qwen3_5TextGenerator.safeTokenizer,
-      unsafeTokenizer: Qwen3_5TextGenerator.unsafeTokenizer,
+      toolCallTokenizer: Qwen3_5TextGenerator.unsafeTokenizer,
       toolCallSpecialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens, scanner: Scanner())
   }
 
@@ -496,7 +503,7 @@ final class Qwen4ResponsesModelAdapter: ResponsesModelAdapter {
       isTerminal: { [self] in
         isTerminal($0)
       }, safeTokenizer: Qwen4TextGenerator.safeTokenizer,
-      unsafeTokenizer: Qwen4TextGenerator.unsafeTokenizer,
+      toolCallTokenizer: Qwen4TextGenerator.unsafeTokenizer,
       toolCallSpecialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens, scanner: Scanner())
   }
 
@@ -532,6 +539,147 @@ final class Qwen4ResponsesModelAdapter: ResponsesModelAdapter {
 
   func resetCaches() {
     kvCache = Qwen4TextGenerator.KVCache()
+  }
+}
+
+final class Mistral5ResponsesModelAdapter: ResponsesModelAdapter {
+  private struct Scanner: ResponsesToolCallScanner {
+    var parser = Mistral5ToolCallParser()
+    var toolCalls: [ToolCall] { parser.toolCalls }
+    // The model ends its turn after the calls it wants.
+    var didCompleteToolCalls: Bool { false }
+    mutating func append(_ text: String) { parser.append(text) }
+    mutating func append(_ token: Int32, streamer: inout TiktokenTokenizer.TokenStreamer) {
+      parser.append(token, streamer: &streamer)
+    }
+    func visibleText(in output: String) -> String { parser.text }
+    mutating func finish() { parser.finish() }
+  }
+
+  private var textGenerator: Mistral5TextGenerator
+  private let projectPath: String
+  private var kvCache: Mistral5TextGenerator.KVCache
+  var kvCacheTokenLength: Int { kvCache.tokenLength }
+  private(set) var restoredTokenLength: Int?
+
+  init(textGenerator: Mistral5TextGenerator, projectPath: String) {
+    self.textGenerator = textGenerator
+    self.projectPath = projectPath
+    kvCache = Mistral5TextGenerator.KVCache(configuration: textGenerator.configuration)
+  }
+
+  var filePath: String { textGenerator.filePath }
+  var maximumContextLength: Int { Mistral5CodeAgent.maximumContextLength }
+  var minimumGenerationReserve: Int { Mistral5CodeAgent.minimumGenerationReserve }
+  var isImageSupported: Bool { true }
+  // The generator reads the open thinking and its length from the assistant turn.
+  var countsThinkingFromContext: Bool { true }
+
+  func prompt(
+    for request: ResponsesRequest, reasoningEffort: CodeAgentReasoningEffort, isThinking: Bool
+  ) -> ResponsesPrompt {
+    // Each section tokenizes on its own, as in the model's chat encoder, so no token spans where
+    // two of them meet.
+    let systemTokens = Self.systemSections(
+      instructions: request.instructions, tools: request.tools,
+      reasoningEffort: isThinking ? Mistral5CodeAgent.ReasoningEffort(reasoningEffort) : .low
+    ).flatMap { section in
+      (section.allowsSpecialTokens
+        ? Mistral5TextGenerator.unsafeTokenizer : Mistral5TextGenerator.safeTokenizer).tokenize(
+          text: section.text, addSpecialTokens: false
+        ).0
+    }
+    let store = EmbedsFileStore(projectPath: projectPath)
+    var embedSpans = [EmbedSpan]()
+    // The agent's renderer keeps each turn's thinking and writes calls the way the model does.
+    let transcriptTokens = Mistral5CodeAgent.parse(request.transcript) { image, tokenOffset in
+      guard let digest = try? store.insert(data: image.data),
+        let grid = Mistral5Image.grid(filePath: store.filePath(for: digest))
+      else { return [] }
+      let tokens = Mistral5Image.tokens(grid: grid)
+      embedSpans.append(
+        EmbedSpan(
+          start: Int64(systemTokens.count + tokenOffset), length: Int64(tokens.count),
+          digest: Array(digest), kind: .image))
+      return tokens
+    }
+    return ResponsesPrompt(
+      tokens: systemTokens + transcriptTokens + replyOpening(isThinking: isThinking),
+      embedSpans: embedSpans)
+  }
+
+  func replyOpening(isThinking: Bool) -> [Int32] {
+    isThinking
+      ? Mistral5CodeAgent.assistantTurnStartTokens
+      : Mistral5CodeAgent.assistantTurnStartTokens + [Mistral5TextGenerator.thinkEndToken]
+  }
+
+  /// Only the chat template can introduce control tokens. Instructions and schemas are data.
+  static func systemSections(
+    instructions: String, tools: [ResponsesRequest.Tool],
+    reasoningEffort: Mistral5CodeAgent.ReasoningEffort
+  ) -> [SystemPromptSection] {
+    var sections: [SystemPromptSection] = [("<s>", true)]
+    if !instructions.isEmpty {
+      sections.append(("[SYSTEM_PROMPT]", true))
+      sections.append((instructions, false))
+      sections.append(("[/SYSTEM_PROMPT]", true))
+    }
+    if !tools.isEmpty {
+      sections.append(("[AVAILABLE_TOOLS]", true))
+      sections.append(("[" + tools.map(\.schemaLine).joined(separator: ", ") + "]", false))
+      sections.append(("[/AVAILABLE_TOOLS]", true))
+    }
+    sections += reasoningEffort.emitSections([
+      (#"[MODEL_SETTINGS]{"reasoning_effort": "{{REASONING_EFFORT}}"}[/MODEL_SETTINGS]"#, true)
+    ])
+    return sections
+  }
+
+  func makeOutputParser(isThinking: Bool) -> ResponsesOutputParser {
+    ResponsesOutputParser(
+      isThinking: isThinking, thinkEndToken: Mistral5TextGenerator.thinkEndToken,
+      toolCallStartToken: Mistral5TextGenerator.toolCallStartToken,
+      isTerminal: { [self] in
+        isTerminal($0)
+      }, safeTokenizer: Mistral5TextGenerator.safeTokenizer,
+      toolCallTokenizer: Mistral5TextGenerator.safeTokenizer,
+      toolCallSpecialTokens: [:], scanner: Scanner())
+  }
+
+  func isTerminal(_ token: Int32) -> Bool {
+    token == Mistral5TextGenerator.messageEndToken
+  }
+
+  func decode(
+    graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
+    contextTokens: [Int32], embedSpans: [EmbedSpan], thinkingBudget: Int, deterministic: Bool,
+    handler: (Int, Int, [Int32], CodeAgentStatistics) -> ContinuationState
+  ) -> [Int32] {
+    let contextCache = Mistral5ContextCache(
+      projectPath: projectPath, checkpointStride: textGenerator.checkpointStride)
+    defer { restoredTokenLength = contextCache.restoredTokenLength }
+    return
+      (try? textGenerator.decode(
+        graph: graph, tokens: tokens, tokenOffset: tokenOffset, thinkingBudget: thinkingBudget,
+        deterministic: deterministic, kvCache: &kvCache, contextTokens: contextTokens,
+        contextCache: contextCache, embedSpans: embedSpans, projectPath: projectPath
+      ) { prefillStart, prefillLength, generatedTokens, statistics in
+        Mistral5TextGenerator.ContinuationState(
+          handler(
+            prefillStart, prefillLength, generatedTokens,
+            CodeAgentStatistics(
+              prefillDurationSoFar: statistics.prefillDurationSoFar,
+              prefillTokensSoFar: statistics.prefillTokensSoFar,
+              tokenGenerationDurationSoFar: statistics.tokenGenerationDurationSoFar,
+              tokenGeneratedSoFar: statistics.tokenGeneratedSoFar,
+              contextUsedTokens: contextTokens.count + generatedTokens.count,
+              contextWindowTokens: Mistral5CodeAgent.maximumContextLength)))
+      }) ?? []
+  }
+
+  func resetCaches() {
+    kvCache = Mistral5TextGenerator.KVCache(configuration: textGenerator.configuration)
   }
 }
 
@@ -677,7 +825,7 @@ final class DeepSeekResponsesModelAdapter<Generator: DeepSeekTextGenerator>: Res
       isThinking: isThinking, thinkEndToken: Self.thinkEndToken,
       isTerminal: { [self] in
         isTerminal($0)
-      }, safeTokenizer: Generator.safeTokenizer, unsafeTokenizer: Generator.unsafeTokenizer,
+      }, safeTokenizer: Generator.safeTokenizer, toolCallTokenizer: Generator.unsafeTokenizer,
       toolCallSpecialTokens: DeepSeek4ToolCallParser.toolCallSpecialTokens,
       scanner: Scanner(format: DeepSeek4ToolCallParser.Format(version: Generator.version)))
   }
@@ -835,7 +983,7 @@ final class GLM5_3ResponsesModelAdapter: ResponsesModelAdapter {
       isTerminal: { [self] in
         isTerminal($0)
       }, safeTokenizer: GLM5_3TextGenerator.safeTokenizer,
-      unsafeTokenizer: GLM5_3TextGenerator.unsafeTokenizer,
+      toolCallTokenizer: GLM5_3TextGenerator.unsafeTokenizer,
       toolCallSpecialTokens: GLM5_3ToolCallParser.toolCallSpecialTokens, scanner: Scanner())
   }
 
@@ -996,7 +1144,7 @@ final class Inkling2ResponsesModelAdapter<Generator: Inkling2TextGenerator>: Res
       isTerminal: { [self] in
         isTerminal($0)
       }, safeTokenizer: Inkling2SmallTextGenerator.safeTokenizer,
-      unsafeTokenizer: Inkling2SmallTextGenerator.unsafeTokenizer, toolCallSpecialTokens: [:],
+      toolCallTokenizer: Inkling2SmallTextGenerator.unsafeTokenizer, toolCallSpecialTokens: [:],
       scanner: Scanner(isMessageOpen: !isThinking))
   }
 

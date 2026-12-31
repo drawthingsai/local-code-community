@@ -160,6 +160,8 @@ enum RemoteConversationCodec {
       return Qwen3_5TextGenerator.safeTokenizer.decode(tokens)
     case .qwen_4_35b_a3b:
       return Qwen4TextGenerator.safeTokenizer.decode(tokens)
+    case .mistral_5_nano:
+      return Mistral5TextGenerator.safeTokenizer.decode(tokens)
     case .deepseek_4_flash:
       return DeepSeek4TextGenerator.safeTokenizer.decode(tokens)
     case .deepseek_4_1_flash:
@@ -181,6 +183,8 @@ enum RemoteConversationCodec {
     case .qwen_4_35b_a3b:
       decoded = Qwen4TextGenerator.safeTokenizer.decode(
         tokens, specialTokens: Qwen3_5ToolCallParser.toolCallSpecialTokens)
+    case .mistral_5_nano:
+      decoded = Mistral5TextGenerator.safeTokenizer.decode(tokens)
     case .deepseek_4_flash:
       decoded = DeepSeek4TextGenerator.safeTokenizer.decode(
         tokens, specialTokens: DeepSeek4ToolCallParser.toolCallSpecialTokens)
