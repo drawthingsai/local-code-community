@@ -14,7 +14,32 @@ extension Mistral5CodeAgent {
 
   static var contextCheckpointCompactionPrompt: String {
     """
-    Pause work and write a concise handoff for the next turn. Summarize only what is known. Preserve the current goal, explicit constraints, decisions and reasons, changed paths, verified results, pending requests, and the next concrete step. Distinguish completed actions from actions that failed or never ran. Use plain text. Do not call tools, continue the task or answer the requests in the transcript.
+    Summarize the conversation above into a handoff brief for the agent that continues this work.
+
+    This is a single completion with no tools and no follow-up turn. Do not attempt to inspect a file or run a command; summarize what the transcript already shows. Your entire output must be one <summary>...</summary> block -- thinking is not passed on and does not count as the summary.
+
+    Once you answer, the next agent sees only the most recent part of the conversation and your summary. Without a precise handoff they reliably drift: they REDO finished work, ABANDON an approach that was already working, RE-READ files already understood, and RE-DERIVE facts already established. Write specifically to prevent that.
+
+    - Preserve exact values verbatim: paths, identifiers, commands, numbers, thresholds, error text. Never replace a concrete value with prose.
+    - Record anything verified as DONE, quoting the command or output that proved it, so it is not undone.
+    - Record failed approaches with the specific reason, described generally enough that a re-attempt is recognizable.
+    - Enumerate every in-flight goal, not just the most recent -- dropping an earlier unfinished request is the most common failure.
+    - State the single most important next action explicitly.
+
+    Use these sections, omitting any that are genuinely empty:
+
+    <summary>
+    ## Goals
+    ## Constraints and Success Criteria
+    ## Done and Working -- Do Not Redo
+    ## Tried and Rejected -- Do Not Retry
+    ## Findings (exact values)
+    ## Files and State
+    ## Current Hypothesis and Immediate Next Step
+    ## Other Next Steps
+    ## Environment and Exploration Ledger
+    </summary>
+
     """
   }
   static var contextCheckpointCompactionSummaryPrefix: String {
