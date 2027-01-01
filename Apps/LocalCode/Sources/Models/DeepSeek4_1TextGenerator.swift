@@ -517,6 +517,7 @@ public struct DeepSeek4_1TextGenerator: DeepSeekTextGenerator {
   public let engramFilePath: String
   public let minor: LLMVersion.Minor?
   public let chunkedPrefillMaxLength: Int
+  public var checkpointStride: Int { 4_096 }
   public let compilePrefillHeadroom: Int
   /// The requested tier, or nil for automatic. An explicit `.disabled` disables streaming; otherwise
   /// each weights load resolves the tier it uses from this ceiling and available memory.
@@ -1070,14 +1071,24 @@ extension DeepSeek4_1TextGenerator {
         }
       }
 
+      let checkpointStride = contextCache.checkpointStride
+      let sliceStride = DeepSeek4_1ContextCache.checkpointStorageStride
+      let prefillStride = max(checkpointStride, prefillChunk / checkpointStride * checkpointStride)
+      let prefillCheckpoint = promptEnd / sliceStride * sliceStride
+      var thisContextTokens = contextTokens
+      func saveCheckpoint(_ cache: KVCache, at length: Int) {
+        contextCache.save(
+          graph: graph, tokens: thisContextTokens, checkpointLength: length,
+          configuration: config, boundedReplay: boundedReplay, kvCache: cache,
+          hasher: &contextCacheHasher, embeddingSpans: embedSpans)
+      }
       var prefillChunkStart = prefillStart
       let prefillStartTime = CACurrentMediaTime()
+      var checkpointDuration: CFTimeInterval = 0
       while prefillChunkStart < tokenLength {
         let remaining = tokenLength - prefillChunkStart
         // Unaligned starts fill straight to the next checkpoint; compaction makes room on overflow.
-        let alignmentLength = min(
-          prefillChunk,
-          contextCache.checkpointStride - kvCache.tokenLength % contextCache.checkpointStride)
+        let alignmentLength = min(prefillChunk, prefillStride - kvCache.tokenLength % prefillStride)
         let position = kvCache.tokenLength
         let imageIndex = embedSpans.firstIndex { $0.start <= position && position < $0.end }
         let count: Int
@@ -1091,8 +1102,7 @@ extension DeepSeek4_1TextGenerator {
           if boundedReplay && remaining < maximumPrefillLength {
             // Keep checkpoints before the replay window. Absorb the rest of the
             // tail so replay stays together; strict < reserves the compressor-state row.
-            let nextCheckpoint =
-              (position / contextCache.checkpointStride + 1) * contextCache.checkpointStride
+            let nextCheckpoint = (position / prefillStride + 1) * prefillStride
             ordinary =
               promptEnd - nextCheckpoint >= config.rawWindow
               ? min(remaining, nextCheckpoint - position) : remaining
@@ -1234,16 +1244,18 @@ extension DeepSeek4_1TextGenerator {
           graph.joined()
           kvCache.tokenLength = position + count
           kvCache.history = engram.history
-          if !kvCache.hasPaddedImages,
-            kvCache.tokenLength.isMultiple(of: contextCache.checkpointStride)
+          // The raw buffers still contain the window ending at the last whole slice.
+          // Save it without splitting the chunk or the final bounded replay.
+          if contextCache.canSave, !kvCache.hasPaddedImages,
+            kvCache.tokenLength.isMultiple(of: prefillStride)
+              || (position < prefillCheckpoint && kvCache.tokenLength >= prefillCheckpoint)
           {
-            contextCache.save(
-              graph: graph, tokens: contextTokens, checkpointLength: kvCache.tokenLength,
-              configuration: config, boundedReplay: boundedReplay, kvCache: kvCache,
-              hasher: &contextCacheHasher, embeddingSpans: embedSpans)
+            let saveStart = CACurrentMediaTime()
+            saveCheckpoint(kvCache, at: min(kvCache.tokenLength, prefillCheckpoint))
+            checkpointDuration += CACurrentMediaTime() - saveStart
           }
           recentInteractionStatistics[interactionStatisticsIndex].prefillDurationSoFar =
-            Float(CACurrentMediaTime() - prefillStartTime)
+            Float(CACurrentMediaTime() - prefillStartTime - checkpointDuration)
           recentInteractionStatistics[interactionStatisticsIndex].prefillTokensSoFar += count
           if end == tokenLength {
             precondition(token! >= 0 && token! < config.vocabularySize)
@@ -1272,7 +1284,6 @@ extension DeepSeek4_1TextGenerator {
       defer { DynamicGraph.queueWatermark = queueWatermark }
       let decodeEnd = Self.maximumContextLength
       var nextToken = firstToken
-      var thisContextTokens = contextTokens
       var thinkingEnded = firstToken == 128_822
       var decodeIndex = 0
       var shouldAppendPendingToken = true
@@ -1327,9 +1338,22 @@ extension DeepSeek4_1TextGenerator {
         )
       }
       let tokenGenerationStartTime = CACurrentMediaTime()
+      // Compaction keeps the preceding raw window at the front of each 512-token page.
+      // Only the drafter overwrites its keys before the next boundary.
+      var pendingCheckpoint = KVCache()
       defer {
         recentInteractionStatistics[interactionStatisticsIndex].tokenGenerationDurationSoFar =
           Float(CACurrentMediaTime() - tokenGenerationStartTime)
+        let end = kvCache.tokenLength / sliceStride * sliceStride
+        if contextCache.canSave, !kvCache.hasPaddedImages, end > promptEnd,
+          !end.isMultiple(of: checkpointStride)
+        {
+          autoreleasepool {
+            pendingCheckpoint.layers = kvCache.layers
+            pendingCheckpoint.tokenLength = kvCache.tokenLength
+            saveCheckpoint(pendingCheckpoint, at: end)
+          }
+        }
       }
       while kvCache.tokenLength < decodeEnd {
         if thinkingBudget > 0 && !thinkingEnded && decodeIndex == thinkingBudget {
@@ -1358,9 +1382,9 @@ extension DeepSeek4_1TextGenerator {
           let sampling: (temperature: Float, window: Float)? =
             deterministic && (thinkingBudget == 0 || samplingThinkingEnded)
             ? nil : thinking ? (1, 4.605_170_2) : (0.7, 2.097_012_5)
-          // A step never crosses a context-cache checkpoint.
-          let nextCheckpoint =
-            (position / contextCache.checkpointStride + 1) * contextCache.checkpointStride
+          // Start a new step at each slice so the raw window is compacted there.
+          let stepStride = contextCache.canSave ? sliceStride : checkpointStride
+          let nextCheckpoint = (position / stepStride + 1) * stepStride
           var sequenceLength = 1
           // The drafts the step verifies, and the logits each was drawn from.
           var draftTokens = [Int32]()
@@ -1432,8 +1456,9 @@ extension DeepSeek4_1TextGenerator {
               // these cache lengths.
               let tokenLength = max(
                 1, min(mainRows, maxDraftLength, nextCheckpoint - position, decodeEnd - position))
+              let longestStep = min(maxDraftLength, nextCheckpoint - position)
               Self.compactCachesIfNeeded(
-                &kvCache, tokenLength: maxDraftLength, boundedReplayTokens: maxDraftLength,
+                &kvCache, tokenLength: longestStep, boundedReplayTokens: longestStep,
                 configuration: config)
               let rawCacheLengths = kvCache.layers.map(\.rawTokenLength)
               let engram = verifyStandIns.engram.map {
@@ -1723,14 +1748,16 @@ extension DeepSeek4_1TextGenerator {
                 kvCache.draftData = (targets, commitCount, position)
               }
             }
-            if !kvCache.hasPaddedImages,
-              kvCache.tokenLength.isMultiple(of: contextCache.checkpointStride)
+            if contextCache.canSave, !kvCache.hasPaddedImages,
+              kvCache.tokenLength.isMultiple(of: sliceStride)
             {
-              graph.joined()
-              contextCache.save(
-                graph: graph, tokens: thisContextTokens, checkpointLength: kvCache.tokenLength,
-                configuration: config, boundedReplay: boundedReplay, kvCache: kvCache,
-                hasher: &contextCacheHasher, embeddingSpans: embedSpans)
+              if kvCache.tokenLength.isMultiple(of: checkpointStride) {
+                saveCheckpoint(kvCache, at: kvCache.tokenLength)
+              } else if let draftData = kvCache.draftData {
+                pendingCheckpoint.draftData = draftData
+                pendingCheckpoint.draftCacheOrigin = kvCache.draftCacheOrigin
+                pendingCheckpoint.draftCache = kvCache.draftCache.map { $0.copied() }
+              }
             }
             recentInteractionStatistics[interactionStatisticsIndex].tokenGenerationDurationSoFar =
               Float(CACurrentMediaTime() - tokenGenerationStartTime)

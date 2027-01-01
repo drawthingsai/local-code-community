@@ -7,8 +7,8 @@ import SQLiteDflat
 /// Keeps DeepSeek 4.1's part of a project's context cache to one full context, or to 32 GiB on a
 /// Mac if that is more.
 ///
-/// A `ContextCacheEntry` records each slice, `<hash>/deepseek4_1/<mode>`, with the slice it
-/// extends. Every slice has the compressed and indexer KV the slices after it need, and a
+/// A `ContextCacheEntry` records each slice, `<hash>/<stride>/deepseek4_1/<mode>`, and its
+/// parent. Every slice has the compressed and indexer KV the slices after it need, and a
 /// checkpoint slice also has the raw windows and drafter state a restore resumes from. After a
 /// save, the manager evicts until the cache fits: a slice no other one extends goes whole, first if
 /// it has no checkpoint and otherwise by its last save or restore, and a slice others extend loses

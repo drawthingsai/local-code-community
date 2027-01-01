@@ -10,15 +10,14 @@ final class DeepSeek4_1ContextCacheEvictionTests: XCTestCase {
   private typealias Context = DeepSeek4_1ContextCacheEvictionManager.Context
 
   /// Three source layers at ratio 2 and one at ratio 1, 512 compressed and 128 indexer Float16
-  /// columns each, for 4,096 tokens.
-  private static let sliceBytes = (3 * 2_048 + 4_096) * (512 + 128) * 2
+  /// columns each, for 512 tokens.
+  private static let sliceBytes = (3 * 256 + 512) * (512 + 128) * 2
   /// The raw lengths, every layer's and drafter stage's full raw window, and the drafter's target
   /// rows.
   private static let checkpointBytes = 40 * 4 + (40 + 3) * 128 * 512 * 2 + 128 * 3 * 5_120 * 4
-  /// With one checkpoint a context, a full context is 256 slices and one checkpoint. The tests run
-  /// on a Mac, where the limit is 32 GiB if that is more.
+  /// A full context here is 2,048 slices and one checkpoint. The Mac limit is at least 32 GiB.
   private static let checkpointStride = 1 << 20
-  private static let limit = max(256 * sliceBytes + checkpointBytes, 32 << 30)
+  private static let limit = max(2_048 * sliceBytes + checkpointBytes, 32 << 30)
   /// A third of the limit, which the seeded slices are sized in.
   private static let unit = limit / 3
 
@@ -37,7 +36,7 @@ final class DeepSeek4_1ContextCacheEvictionTests: XCTestCase {
   }
 
   private func key(_ index: Int) -> String {
-    String(format: "%064x/deepseek4_1/full", index)
+    String(format: "%064x/512/deepseek4_1/full", index)
   }
 
   private var manager: DeepSeek4_1ContextCacheEvictionManager {

@@ -62,6 +62,7 @@ public protocol DeepSeekTextGenerator: TextGenerator {
   static var unsafeTokenizer: TiktokenTokenizer { get }
   static var safeTokenizer: TiktokenTokenizer { get }
   var chunkedPrefillMaxLength: Int { get }
+  var checkpointStride: Int { get }
   var statistics: DeepSeekGenerationStatistics { get }
   /// The latest decode on its own; `statistics` averages the recent ones.
   var lastInteractionStatistics: DeepSeekGenerationStatistics { get }

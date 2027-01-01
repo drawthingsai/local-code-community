@@ -12,13 +12,13 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
 
   // Global KV is stored in fixed slices, which both compressor ratios divide, so there is no
   // compressor carry to save and any checkpoint stride reads and writes the same slices.
-  static let checkpointStorageStride = 4_096
-  // How often the generator saves a resumable local snapshot, a multiple of
-  // `checkpointStorageStride`.
+  static let checkpointStorageStride = 512
+  // The periodic decode interval. Prefill and decode also save the last complete slice.
   public let checkpointStride: Int
   private let storePath: String?
   // Model Speed restores without saving, so checkpoint writes stay out of its timings.
   private let isReadOnly: Bool
+  var canSave: Bool { storePath != nil && !isReadOnly }
   private let maximumRestoredTokenLength: Int
   public private(set) var restoredTokenLength: Int?
 
@@ -69,13 +69,16 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
       var restoredTokenLength = 0
       var segmentHasher = hasher
       var sliceKeys = [String]()
+      var snapshots = [(end: Int, key: String, hasher: ContextCachePrefixHasher)]()
+      // Keep the CPU slices alive until their streamed uploads finish.
+      var uploads = [Tensor<Float16>]()
       for segmentEnd in stride(
         from: Self.checkpointStorageStride, through: lastSegmentEnd,
         by: Self.checkpointStorageStride)
       {
         let segmentHash: String = segmentHasher.hash(
           tokens: tokens, to: segmentEnd, embeddingSpans: embeddingSpans)
-        let key = "\(segmentHash)/deepseek4_1/\(mode)"
+        let key = "\(segmentHash)/\(Self.checkpointStorageStride)/deepseek4_1/\(mode)"
         sliceKeys.append(key)
         var states = [LayerState](repeating: LayerState(), count: configuration.layers)
         var complete = true
@@ -104,11 +107,21 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
           let end = segmentEnd / ratio
           var global = kvCache.layers[layer].compressedKeyValue!
           var indexer = kvCache.layers[layer].indexerKeyValue!
-          global[start..<end, 0..<configuration.attentionHeadDim] = graph.variable(
-            states[layer].compressedKeyValue!.toGPU(0))
-          indexer[start..<end, 0..<configuration.indexerHeadDim] = graph.variable(
-            states[layer].indexerKeyValue!.toGPU(0))
+          let compressed = states[layer].compressedKeyValue!
+          let indices = states[layer].indexerKeyValue!
+          uploads.append(contentsOf: [compressed, indices])
+          global[start..<end, 0..<configuration.attentionHeadDim] = graph.variable(compressed)
+            .toGPU(0)
+          indexer[start..<end, 0..<configuration.indexerHeadDim] = graph.variable(indices).toGPU(0)
         }
+        if segmentEnd.isMultiple(of: checkpointStride) {
+          graph.joined()
+          uploads.removeAll(keepingCapacity: true)
+        }
+        snapshots.append((segmentEnd, key, segmentHasher))
+      }
+      // Only the newest usable snapshot needs its local windows and drafter state uploaded.
+      for (segmentEnd, key, prefix) in snapshots.reversed() {
         // Slices between snapshots, such as inside an image or a longer prefill chunk, have no
         // resumable local snapshot.
         guard let storedLengths = store.read("\(key)/raw_lengths", kind: .CPU),
@@ -121,14 +134,13 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
             if !boundedReplay || layer < configuration.candidateSourceLayer {
               return length == configuration.rawWindow
             }
+            // A slice inside the final replay has only the rows before its boundary.
             return (0...configuration.rawWindow).contains(length)
+              && length + (tokens.count - segmentEnd) >= configuration.rawWindow
           })
         else { continue }
-        if boundedReplay, rawLengths[configuration.candidateSourceLayer...].contains(0),
-          tokens.count - segmentEnd < configuration.rawWindow
-        {
-          continue
-        }
+        var states = [LayerState](repeating: LayerState(), count: configuration.layers)
+        var complete = true
         for layer in 0..<configuration.layers where rawLengths[layer] > 0 {
           guard let raw = store.read("\(key)/raw/\(layer)/kv", kind: .CPU),
             raw.dataType == .Float16,
@@ -143,8 +155,10 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
         for layer in 0..<configuration.layers {
           if let raw = states[layer].rawKeyValue {
             var destination = kvCache.layers[layer].rawKeyValue
+            uploads.append(raw)
             destination[0..<rawLengths[layer], 0..<configuration.attentionHeadDim] = graph.variable(
-              raw.toGPU(0))
+              raw
+            ).toGPU(0)
           }
           kvCache.layers[layer].rawTokenLength = rawLengths[layer]
         }
@@ -180,8 +194,10 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
           }
         }
         restoredTokenLength = segmentEnd
-        hasher = segmentHasher
+        hasher = prefix
+        break
       }
+      if !uploads.isEmpty { withExtendedLifetime(uploads) { graph.joined() } }
       guard restoredTokenLength > 0 else { return 0 }
       // Model Speed reads a store of its own and records nothing in it.
       if !isReadOnly {
@@ -217,10 +233,14 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
     guard !isReadOnly, let storePath, checkpointLength > 0,
       checkpointLength.isMultiple(of: Self.checkpointStorageStride),
       checkpointLength <= tokens.count,
-      checkpointLength == kvCache.tokenLength
+      checkpointLength <= kvCache.tokenLength
     else { return }
     precondition(hasher.hashedTokenCount.isMultiple(of: Self.checkpointStorageStride))
-    graph.joined()
+    // A prefill chunk or the last decode page can extend past the saved boundary.
+    let tail = kvCache.tokenLength - checkpointLength
+    let rawLengths = kvCache.layers.map {
+      min(max(0, $0.rawTokenLength - tail), configuration.rawWindow)
+    }
     var nextHasher = hasher
     let firstStorageEnd = nextHasher.hashedTokenCount + Self.checkpointStorageStride
     let mode = boundedReplay ? "boundedReplay" : "full"
@@ -229,7 +249,7 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
     if nextHasher.hashedTokenCount > 0 {
       let hash: String = nextHasher.hash(
         tokens: tokens, to: nextHasher.hashedTokenCount, embeddingSpans: embeddingSpans)
-      context.parentKey = "\(hash)/deepseek4_1/\(mode)"
+      context.parentKey = "\(hash)/\(Self.checkpointStorageStride)/deepseek4_1/\(mode)"
     }
     var evictionManager: DeepSeek4_1ContextCacheEvictionManager? = nil
     let result = graph.openStore(storePath, flags: []) { store in
@@ -241,8 +261,8 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
         {
           let hash: String = nextHasher.hash(
             tokens: tokens, to: end, embeddingSpans: embeddingSpans)
-          let key = "\(hash)/deepseek4_1/\(mode)"
-          context.keys.append(key)
+          let key = "\(hash)/\(Self.checkpointStorageStride)/deepseek4_1/\(mode)"
+          var slices = [(String, DynamicGraph.Tensor<Float16>)]()
           for layerIndex in configuration.kvSourceLayers {
             let layer = kvCache.layers[layerIndex]
             let ratio = configuration.compressionRatios[layerIndex]
@@ -258,51 +278,67 @@ public final class DeepSeek4_1ContextCache: DeepSeekContextCache {
               let slice = tensor.reshaped(
                 .WC(rows, width), offset: [start, 0], strides: [width, 1]
               ).toCPU()
-              graph.joined()
-              store.write(tensorKey, tensor: slice.rawValue)
+              slices.append((tensorKey, slice))
             }
+          }
+          // Leave the already stored prefix eligible for snapshot thinning.
+          if context.keys.isEmpty, slices.isEmpty, end < checkpointLength {
+            context.parentKey = key
+            continue
+          }
+          context.keys.append(key)
+          if !slices.isEmpty {
+            graph.joined()
+            for (name, slice) in slices { store.write(name, tensor: slice.rawValue) }
           }
         }
         let hash: String = nextHasher.hash(
           tokens: tokens, to: checkpointLength, embeddingSpans: embeddingSpans)
-        let key = "\(hash)/deepseek4_1/\(mode)"
-        let rawLengths = kvCache.layers.map { min($0.rawTokenLength, configuration.rawWindow) }
-        store.write(
-          "\(key)/raw_lengths",
-          tensor: Tensor<Int32>(rawLengths.map(Int32.init), .CPU, .C(configuration.layers)))
+        let key = "\(hash)/\(Self.checkpointStorageStride)/deepseek4_1/\(mode)"
+        var windows = [(String, DynamicGraph.Tensor<Float16>)]()
         for (layerIndex, layer) in kvCache.layers.enumerated() {
           let length = rawLengths[layerIndex]
           if length > 0 {
             let raw = layer.rawKeyValue.reshaped(
               .WC(length, configuration.attentionHeadDim),
-              offset: [layer.rawTokenLength - length, 0],
+              offset: [layer.rawTokenLength - tail - length, 0],
               strides: [configuration.attentionHeadDim, 1]
             ).toCPU()
-            graph.joined()
-            store.write("\(key)/raw/\(layerIndex)/kv", tensor: raw.rawValue)
+            windows.append(("\(key)/raw/\(layerIndex)/kv", raw))
           } else {
             store.remove("\(key)/raw/\(layerIndex)/kv")
           }
         }
         // The drafter's state when it reaches the checkpoint: each stage's keys of the rawWindow
         // positions before the target rows, then the target rows.
-        if let draftData = kvCache.draftData, draftData.first + draftData.rows == checkpointLength {
+        var targets: DynamicGraph.Tensor<Float>?
+        if let draftData = kvCache.draftData, draftData.first < checkpointLength,
+          draftData.first + draftData.rows >= checkpointLength
+        {
           let base = draftData.first - configuration.rawWindow - kvCache.draftCacheOrigin
           for (stage, keys) in kvCache.draftCache.enumerated() {
             let window = keys.reshaped(
               .WC(configuration.rawWindow, configuration.attentionHeadDim), offset: [base, 0],
               strides: [configuration.attentionHeadDim, 1]
             ).toCPU()
-            graph.joined()
-            store.write("\(key)/dspark/keys/\(stage)", tensor: window.rawValue)
+            windows.append(("\(key)/dspark/keys/\(stage)", window))
           }
           let width = draftData.targets.shape[1]
-          let targets = draftData.targets.reshaped(
-            .WC(draftData.rows, width), offset: [0, 0], strides: [width, 1]
+          targets = draftData.targets.reshaped(
+            .WC(checkpointLength - draftData.first, width), offset: [0, 0], strides: [width, 1]
           ).toCPU()
-          graph.joined()
-          store.write("\(key)/dspark/targets", tensor: targets.rawValue)
+        } else if existing.contains("\(key)/dspark/targets") {
+          store.remove("\(key)/dspark/targets")
+          for stage in 0..<DeepSeek4_1DSparkConfiguration.deepSeekV4_1Flash.stages {
+            store.remove("\(key)/dspark/keys/\(stage)")
+          }
         }
+        graph.joined()
+        for (name, window) in windows { store.write(name, tensor: window.rawValue) }
+        if let targets { store.write("\(key)/dspark/targets", tensor: targets.rawValue) }
+        store.write(
+          "\(key)/raw_lengths",
+          tensor: Tensor<Int32>(rawLengths.map(Int32.init), .CPU, .C(configuration.layers)))
       }
       let manager = DeepSeek4_1ContextCacheEvictionManager(
         storePath: storePath, configuration: configuration, checkpointStride: checkpointStride)
