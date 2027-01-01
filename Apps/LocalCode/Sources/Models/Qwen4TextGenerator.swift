@@ -439,7 +439,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
     thinkingBudget: Int, deterministic: Bool = true, kvCache: inout KVCache,
     contextTokens: [Int32], contextCache: Qwen4ContextCache, embedSpans: [EmbedSpan] = [],
-    projectPath: String? = nil,
+    projectPath: String? = nil, shouldSaveCheckpoint: () -> Bool = { true },
     continuationHandler: (Int, Int, [Int32], Statistics) -> ContinuationState
   ) -> [Int32] {
     os_unfair_lock_lock(&storage.lock)
@@ -938,7 +938,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     defer {
       recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
         Float(CACurrentMediaTime() - decodeStartTime) + initialDecodeDuration
-      if let pendingCheckpoint {
+      if let pendingCheckpoint, shouldSaveCheckpoint() {
         autoreleasepool { saveCheckpoint(pendingCheckpoint) }
       }
     }

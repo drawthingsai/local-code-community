@@ -367,6 +367,7 @@ extension DeepSeek4TextGenerator {
     thinkingBudget: Int, deterministic: Bool = true, kvCache: inout KVCache,
     contextTokens: [Int32], contextCache: DeepSeek4ContextCache,
     embedSpans: [EmbedSpan] = [], projectPath: String? = nil,
+    shouldSaveCheckpoint: () -> Bool = { true },
     continuationHandler: (Int, Int, [Int32], DeepSeekGenerationStatistics) ->
       DeepSeekGenerationContinuationState
   ) -> [Int32] {

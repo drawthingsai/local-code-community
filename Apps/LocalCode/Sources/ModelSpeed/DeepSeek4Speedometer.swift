@@ -172,7 +172,8 @@ final class DeepSeek4Speedometer<Generator: DeepSeekTextGenerator>: Speedometer 
         textGenerator.decode(
           graph: graph, tokens: tokensGPU, tokenOffset: 0, thinkingBudget: thinkingBudget,
           deterministic: deterministic, kvCache: &kvCache, contextTokens: tokens,
-          contextCache: contextCache, embedSpans: [], projectPath: nil
+          contextCache: contextCache, embedSpans: [], projectPath: nil,
+          shouldSaveCheckpoint: { true }
         ) { prefillStart, _, generatedTokens, _ in
           guard !isStopped.load(ordering: .acquiring) else { return .abort }
           // Stops right after a restore that fell short, before any of the context is prefilled.
@@ -227,7 +228,8 @@ final class DeepSeek4Speedometer<Generator: DeepSeekTextGenerator>: Speedometer 
         textGenerator.decode(
           graph: graph, tokens: tokensGPU, tokenOffset: 0, thinkingBudget: thinkingBudget,
           deterministic: deterministic, kvCache: &kvCache, contextTokens: context,
-          contextCache: contextCache, embedSpans: [], projectPath: nil
+          contextCache: contextCache, embedSpans: [], projectPath: nil,
+          shouldSaveCheckpoint: { true }
         ) { prefillStart, tokenLength, generatedTokens, _ in
           guard !isStopped.load(ordering: .acquiring) else { return .abort }
           delegate?.speedometer(

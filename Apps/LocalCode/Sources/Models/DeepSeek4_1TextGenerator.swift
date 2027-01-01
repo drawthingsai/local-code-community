@@ -720,6 +720,7 @@ extension DeepSeek4_1TextGenerator {
     thinkingBudget: Int, deterministic: Bool = true, kvCache: inout KVCache,
     contextTokens: [Int32], contextCache: DeepSeek4_1ContextCache,
     embedSpans: [EmbedSpan] = [], projectPath: String? = nil,
+    shouldSaveCheckpoint: () -> Bool = { true },
     continuationHandler: (Int, Int, [Int32], DeepSeekGenerationStatistics) ->
       DeepSeekGenerationContinuationState
   ) -> [Int32] {
@@ -1346,7 +1347,7 @@ extension DeepSeek4_1TextGenerator {
           Float(CACurrentMediaTime() - tokenGenerationStartTime)
         let end = kvCache.tokenLength / sliceStride * sliceStride
         if contextCache.canSave, !kvCache.hasPaddedImages, end > promptEnd,
-          !end.isMultiple(of: checkpointStride)
+          !end.isMultiple(of: checkpointStride), shouldSaveCheckpoint()
         {
           autoreleasepool {
             pendingCheckpoint.layers = kvCache.layers

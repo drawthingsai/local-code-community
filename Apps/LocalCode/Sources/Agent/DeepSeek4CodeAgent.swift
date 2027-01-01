@@ -1053,7 +1053,8 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
             graph: graph, tokens: tokenGPU, tokenOffset: tokenOffset,
             thinkingBudget: thisThinkingBudget, deterministic: deterministic,
             kvCache: &kvCache, contextTokens: contextTokens, contextCache: contextCache,
-            embedSpans: generation.baseContextEmbedSpans ?? [], projectPath: environment.cachePath
+            embedSpans: generation.baseContextEmbedSpans ?? [], projectPath: environment.cachePath,
+            shouldSaveCheckpoint: { !stoppedForCompletedToolCalls }
           ) { prefillStart, prefillLength, tokens, generatorStatistics in
             let statistics = CodeAgentStatistics(
               prefillDurationSoFar: generatorStatistics.prefillDurationSoFar,
@@ -1246,7 +1247,9 @@ public final class DeepSeek4CodeAgent<Generator: DeepSeekTextGenerator>: CodeAge
               contextTokens: generation.baseContextTokens + generation.outputTokens
                 + forcedTerminalTokens,
               contextCache: contextCache,
-              embedSpans: generation.baseContextEmbedSpans ?? [], projectPath: environment.cachePath
+              embedSpans: generation.baseContextEmbedSpans ?? [],
+              projectPath: environment.cachePath,
+              shouldSaveCheckpoint: { true }
             ) { prefillStart, prefillLength, _, _ in
               cachedTokenLength = forcedTokenOffset + prefillStart
               return prefillStart < prefillLength ? .continue : .abort

@@ -75,7 +75,7 @@ public protocol DeepSeekTextGenerator: TextGenerator {
     graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
     thinkingBudget: Int, deterministic: Bool, kvCache: inout KVCache,
     contextTokens: [Int32], contextCache: ContextCache,
-    embedSpans: [EmbedSpan], projectPath: String?,
+    embedSpans: [EmbedSpan], projectPath: String?, shouldSaveCheckpoint: () -> Bool,
     continuationHandler: (Int, Int, [Int32], DeepSeekGenerationStatistics) ->
       DeepSeekGenerationContinuationState
   ) -> [Int32]

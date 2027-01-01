@@ -1050,7 +1050,11 @@ public final class Qwen4CodeAgent: CodeAgent {
             graph: graph, tokens: tokenGPU, tokenOffset: tokenOffset,
             thinkingBudget: thisThinkingBudget, deterministic: deterministic,
             kvCache: &kvCache, contextTokens: contextTokens, contextCache: contextCache,
-            embedSpans: generation.baseContextEmbedSpans ?? [], projectPath: environment.cachePath
+            embedSpans: generation.baseContextEmbedSpans ?? [], projectPath: environment.cachePath,
+            shouldSaveCheckpoint: {
+              didPause || stoppedByUser
+                || (toolCallParser.toolCalls.isEmpty && !toolCallParser.hasIncompleteToolCall)
+            }
           ) { prefillStart, prefillLength, tokens, generatorStatistics in
             let statistics = CodeAgentStatistics(
               prefillDurationSoFar: generatorStatistics.prefillDurationSoFar,

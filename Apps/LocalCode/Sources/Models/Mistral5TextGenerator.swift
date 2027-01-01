@@ -385,7 +385,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
     thinkingBudget: Int, deterministic: Bool = true, kvCache: inout KVCache,
     contextTokens: [Int32], contextCache: Mistral5ContextCache, embedSpans: [EmbedSpan] = [],
-    projectPath: String? = nil,
+    projectPath: String? = nil, shouldSaveCheckpoint: () -> Bool = { true },
     continuationHandler: (Int, Int, [Int32], Statistics) -> ContinuationState
   ) throws -> [Int32] {
     let config = configuration
@@ -631,7 +631,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     defer {
       recentInteractionStatistics[index].tokenGenerationDurationSoFar =
         Float(CACurrentMediaTime() - decodeStart)
-      if let pendingCheckpoint {
+      if let pendingCheckpoint, shouldSaveCheckpoint() {
         autoreleasepool { saveCheckpoint(pendingCheckpoint) }
       }
     }

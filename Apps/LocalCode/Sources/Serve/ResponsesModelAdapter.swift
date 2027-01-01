@@ -845,7 +845,8 @@ final class DeepSeekResponsesModelAdapter<Generator: DeepSeekTextGenerator>: Res
     return textGenerator.decode(
       graph: graph, tokens: tokens, tokenOffset: tokenOffset, thinkingBudget: thinkingBudget,
       deterministic: deterministic, kvCache: &kvCache, contextTokens: contextTokens,
-      contextCache: contextCache, embedSpans: embedSpans, projectPath: projectPath
+      contextCache: contextCache, embedSpans: embedSpans, projectPath: projectPath,
+      shouldSaveCheckpoint: { true }
     ) { prefillStart, prefillLength, generatedTokens, statistics in
       DeepSeekGenerationContinuationState(
         handler(

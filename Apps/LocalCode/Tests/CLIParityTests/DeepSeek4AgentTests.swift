@@ -32,6 +32,7 @@ private struct ScriptedDeepSeekGenerator: DeepSeekTextGenerator {
 
   final class Recorder {
     var decodes = [(tokenOffset: Int, contextTokens: [Int32])]()
+    var checkpointDecisions = [Bool]()
     /// One reply for each decode that generates, in place of `generatedTokens`.
     var replies = [[Int32]]()
     /// Tokens a step hands back, as a drafted verify hands back several.
@@ -59,7 +60,7 @@ private struct ScriptedDeepSeekGenerator: DeepSeekTextGenerator {
     graph: DynamicGraph, tokens: DynamicGraph.Tensor<Int32>, tokenOffset: Int,
     thinkingBudget: Int, deterministic: Bool, kvCache: inout KVCache,
     contextTokens: [Int32], contextCache: ContextCache,
-    embedSpans: [EmbedSpan], projectPath: String?,
+    embedSpans: [EmbedSpan], projectPath: String?, shouldSaveCheckpoint: () -> Bool,
     continuationHandler: (Int, Int, [Int32], DeepSeekGenerationStatistics) ->
       DeepSeekGenerationContinuationState
   ) -> [Int32] {
@@ -92,6 +93,7 @@ private struct ScriptedDeepSeekGenerator: DeepSeekTextGenerator {
       break
     }
     recorder.reachedContextLengths.append(kvCache.tokenLength)
+    recorder.checkpointDecisions.append(shouldSaveCheckpoint())
     return generated
   }
 }
@@ -185,7 +187,10 @@ final class DeepSeek4AgentTests: XCTestCase {
     let call = DeepSeekAgent.parse([
       .assistant(text: "", thinking: "", toolCalls: [.init(function: "datetime", parameters: [:])])
     ])
-    recorder.replies = [Array(call.dropFirst(2).dropLast())]
+    recorder.replies = [
+      Array(call.dropFirst(2).dropLast()),
+      textTokens("Noon.") + [ScriptedDeepSeekGenerator.endOfSentenceToken],
+    ]
     let agent = makeAgent(generating: [], recorder: recorder)
     var waitingCount: Int?
     _ = agent.ask("What time is it?", isMemoryEnabled: false, threadId: 1, environment: environment)
@@ -201,7 +206,8 @@ final class DeepSeek4AgentTests: XCTestCase {
     XCTAssertEqual(waitingCount, beforeResult.count)
     XCTAssertEqual(agent.statistics.contextUsedTokens, beforeResult.count)
     respond(ToolResponse(text: "Noon"))
-    _ = agent.resume { _, _ in .abort }
+    _ = agent.resume { _, _ in .continue }
+    XCTAssertEqual(recorder.checkpointDecisions, [false, true])
     let next = try XCTUnwrap(recorder.decodes.last?.contextTokens)
     XCTAssertTrue(next.starts(with: beforeResult))
     XCTAssertGreaterThan(next.count, beforeResult.count)
