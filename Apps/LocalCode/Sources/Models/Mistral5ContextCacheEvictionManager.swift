@@ -30,8 +30,12 @@ struct Mistral5ContextCacheEvictionManager: ContextCacheEvictionManager {
     sliceBytes =
       attentionLayerCount * Mistral5ContextCache.checkpointStorageStride
       * configuration.attentionBytesPerToken
-    checkpointBytes =
-      recurrentLayerCount * configuration.recurrentStateBytes + MemoryLayout<Int32>.size
+    let stateBytes =
+      (configuration.linearConvKernel - 1) * configuration.linearConvDim
+      * MemoryLayout<Float16>.size
+      + configuration.linearHeads * configuration.linearValueHeadDim
+      * (configuration.linearKeyHeadDim * MemoryLayout<Float16>.size + MemoryLayout<Float>.size)
+    checkpointBytes = recurrentLayerCount * stateBytes + MemoryLayout<Int32>.size
     self.checkpointStride = checkpointStride
     namespace = configuration.contextCacheNamespace
     workspace = SQLiteWorkspace(
@@ -102,6 +106,7 @@ struct Mistral5ContextCacheEvictionManager: ContextCacheEvictionManager {
         for i in 0..<recurrentLayerCount {
           store.remove("\(key)/conv/\(i)")
           store.remove("\(key)/recurrent/\(i)")
+          store.remove("\(key)/recurrent_scale/\(i)")
         }
       }
     }

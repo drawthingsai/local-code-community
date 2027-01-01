@@ -9,7 +9,7 @@ extension Mistral5ModelConfiguration {
 
 /// Stores append-only KV and indexer rows in 4,096-token slices.
 ///
-/// Each checkpoint also stores the convolution rows and FP32 DeltaProduct matrices.
+/// DeltaProduct matrices stay in FP32 on the GPU. Checkpoints use FP16 with an FP32 scale per row.
 public final class Mistral5ContextCache: ContextCache {
   static let checkpointStorageStride = 4_096
   /// Tokens between checkpoints, a positive multiple of 4,096.
@@ -94,7 +94,7 @@ public final class Mistral5ContextCache: ContextCache {
       let limit = min(tokens.count - 1, maximumRestoredTokenLength)
       var prefix = hasher
       var keys = [String]()
-      var snapshot: (length: Int, key: String, prefix: ContextCachePrefixHasher)?
+      var snapshots = [(length: Int, key: String, prefix: ContextCachePrefixHasher)]()
       for end in Swift.stride(from: stride, through: limit, by: stride) {
         let hash: String = prefix.hash(tokens: tokens, to: end, embeddingSpans: embeddingSpans)
         let key = "\(hash)/\(kvCache.configuration.contextCacheNamespace)"
@@ -115,22 +115,41 @@ public final class Mistral5ContextCache: ContextCache {
         if let marker = store.read("\(key)/snapshot", kind: .CPU), marker.dataType == .Int32,
           Array(marker.shape) == [1], Tensor<Int32>(marker)[0] == Int32(end)
         {
-          snapshot = (end, key, prefix)
+          snapshots.append((end, key, prefix))
         }
       }
-      guard let snapshot else { return }
-      var states = [(Tensor<Float16>, Tensor<Float>)]()
-      for (i, state) in kvCache.current.enumerated() {
-        guard let conv = store.read("\(snapshot.key)/conv/\(i)", kind: .CPU),
-          conv.dataType == .Float16, conv.shape == state.conv.shape,
-          let recurrent = store.read("\(snapshot.key)/recurrent/\(i)", kind: .CPU),
-          recurrent.dataType == .Float32, recurrent.shape == state.recurrent.shape
-        else { return }
-        states.append((Tensor<Float16>(conv), Tensor<Float>(recurrent)))
+      let config = kvCache.configuration
+      let scaleShape = [1, config.linearHeads, config.linearValueHeadDim, 1]
+      var states = [(conv: Tensor<Float16>, values: Tensor<Float16>, scales: Tensor<Float>)]()
+      // An interrupted prefill can leave FP32 checkpoints beyond the new FP16 prefix.
+      var latestSnapshot: (length: Int, key: String, prefix: ContextCachePrefixHasher)?
+      candidates: while let snapshot = snapshots.popLast() {
+        states.removeAll(keepingCapacity: true)
+        for (i, state) in kvCache.current.enumerated() {
+          guard let conv = store.read("\(snapshot.key)/conv/\(i)", kind: .CPU),
+            conv.dataType == .Float16, conv.shape == state.conv.shape,
+            let recurrent = store.read("\(snapshot.key)/recurrent/\(i)", kind: .CPU),
+            recurrent.dataType == .Float16, recurrent.shape == state.recurrent.shape,
+            let scale = store.read("\(snapshot.key)/recurrent_scale/\(i)", kind: .CPU),
+            scale.dataType == .Float32, Array(scale.shape) == scaleShape
+          else { continue candidates }
+          let values = Tensor<Float16>(recurrent)
+          guard Self.isFinite(values) else { continue candidates }
+          states.append((Tensor<Float16>(conv), values, Tensor<Float>(scale)))
+        }
+        latestSnapshot = snapshot
+        break
       }
-      kvCache.current = states.map {
-        .init(conv: graph.variable($0.0.toGPU(0)), recurrent: graph.variable($0.1.toGPU(0)))
+      guard let snapshot = latestSnapshot else { return }
+      kvCache.current = states.map { state in
+        let values = graph.variable(state.values).toGPU(0)
+        let scales = graph.variable(state.scales).toGPU(0)
+        return .init(
+          conv: graph.variable(state.conv).toGPU(0),
+          recurrent: DynamicGraph.Tensor<Float>(from: values) .* scales)
       }
+      // Keep the CPU inputs alive until all layers have been uploaded.
+      withExtendedLifetime(states) { graph.joined() }
       kvCache.tokenLength = snapshot.length
       hasher = snapshot.prefix
       restoredTokenLength = snapshot.length
@@ -163,7 +182,16 @@ public final class Mistral5ContextCache: ContextCache {
         tokens: tokens, to: prefix.hashedTokenCount, embeddingSpans: embeddingSpans)
       context.parentKey = "\(hash)/\(kvCache.configuration.contextCacheNamespace)"
     }
+    // Only scale the copy that goes to disk. Queue every layer on the same stream.
+    let states = kvCache.current.map { state in
+      let scales = (Functional.abs(state.recurrent).reduced(.max, axis: [3]) / 32_768)
+        .clamped(Float(1e-30)...)
+      let values = DynamicGraph.Tensor<Float16>(
+        from: state.recurrent .* Functional.reciprocal(scales))
+      return (conv: state.conv.toCPU(), values: values.toCPU(), scales: scales.toCPU())
+    }
     graph.joined()
+    guard states.allSatisfy({ Self.isFinite($0.values.rawValue) }) else { return }
     var manager: Mistral5ContextCacheEvictionManager?
     defer { manager?.joined() }
     let result = try? graph.openStore(storePath, flags: []) { store in
@@ -187,12 +215,11 @@ public final class Mistral5ContextCache: ContextCache {
           }
         }
         guard let key = context.keys.last else { return }
-        for (i, state) in kvCache.current.enumerated() {
-          let conv = state.conv.toCPU()
-          let recurrent = state.recurrent.toCPU()
-          graph.joined()
-          try store.write("\(key)/conv/\(i)", tensor: conv.rawValue, strict: true)
-          try store.write("\(key)/recurrent/\(i)", tensor: recurrent.rawValue, strict: true)
+        for (i, state) in states.enumerated() {
+          try store.write("\(key)/conv/\(i)", tensor: state.conv.rawValue, strict: true)
+          try store.write("\(key)/recurrent/\(i)", tensor: state.values.rawValue, strict: true)
+          try store.write(
+            "\(key)/recurrent_scale/\(i)", tensor: state.scales.rawValue, strict: true)
         }
         try store.write(
           "\(key)/snapshot", tensor: Tensor<Int32>([Int32(end)], .CPU, .C(1)), strict: true)
@@ -203,5 +230,9 @@ public final class Mistral5ContextCache: ContextCache {
       manager?.save(store: store, context: context)
     }
     if case .success? = result { hasher = prefix }
+  }
+
+  private static func isFinite(_ tensor: Tensor<Float16>) -> Bool {
+    tensor.withUnsafeBytes { $0.bindMemory(to: Float16.self).allSatisfy { $0.isFinite } }
   }
 }
