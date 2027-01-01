@@ -55,6 +55,49 @@ final class Qwen4ContextCacheTests: XCTestCase {
     XCTAssertEqual(rotary[0, 65], Float(sin(angle)), accuracy: 1e-6)
   }
 
+  func testRowScaledRecurrentStateOnStream() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let context = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 4_096)
+    let path = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
+    let graph = DynamicGraph()
+    let tokens = (0..<4_097).map(Int32.init)
+    let key = sliceKeys(tokens, count: 1)[0]
+    var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    var cache = makeCache(graph, length: 4_096, value: 2)
+    cache.layers[0].recurrentStates[0] = graph.variable(
+      Tensor<Float>([-3, 0.123456, 1e-10, -2e-10], .CPU, .NHWC(1, 1, 2, 2)).toGPU(0))
+    cache.layers[1].recurrentStates[0].full(0)
+    var restored = makeCache(graph, length: 0, value: -5)
+    graph.withStream(StreamContext(.GPU(0))) {
+      graph.withNoGrad {
+        context.save(
+          graph: graph, tokens: tokens, checkpointLength: 4_096, startLength: 0,
+          configuration: configuration, kvCache: cache, hasher: &hasher)
+        var prefix = ContextCachePrefixHasher(modelFilePath: modelPath)
+        XCTAssertEqual(
+          context.restore(
+            graph: graph, tokens: tokens, configuration: configuration, kvCache: &restored,
+            hasher: &prefix), 4_096)
+      }
+    }
+    XCTAssertEqual(cache.layers[0].recurrentStates[0].toCPU()[0, 0, 0, 1], 0.123456)
+    let state = restored.layers[0].recurrentStates[0].toCPU()
+    XCTAssertEqual(state[0, 0, 0, 0], -3)
+    XCTAssertEqual(state[0, 0, 0, 1], 0.123456, accuracy: 0.0001)
+    XCTAssertEqual(state[0, 0, 1, 0], 1e-10, accuracy: 1e-13)
+    XCTAssertEqual(restored.layers[1].recurrentStates[0].toCPU()[0, 0, 1, 1], 0)
+    try graph.openStore(path, flags: .readOnly) { store in
+      let values = try XCTUnwrap(store.read("\(key)/recurrent/0", kind: .CPU))
+      let scales = try XCTUnwrap(store.read("\(key)/recurrent_scale/0", kind: .CPU))
+      XCTAssertEqual(values.dataType, .Float16)
+      XCTAssertEqual(scales.dataType, .Float32)
+      XCTAssertEqual(Array(scales.shape), [1, 1, 2, 1])
+      XCTAssertEqual(Tensor<Float16>(values)[0, 0, 0, 0], -32_768)
+      XCTAssertEqual(Tensor<Float>(scales)[0, 0, 0, 0], 3 / 32_768)
+    }.get()
+  }
+
   func testCheckpointsShareSlicesAndRestoreLatestSnapshot() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -243,7 +286,7 @@ final class Qwen4ContextCacheTests: XCTestCase {
           [Float16](repeating: .nan, count: 4_096 * 4), .CPU, .NHWC(1, 4_096, 1, 4)))
       store.write(
         "\(keys[1])/recurrent/0",
-        tensor: Tensor<Float>([Float](repeating: .nan, count: 4), .CPU, .NHWC(1, 1, 2, 2)))
+        tensor: Tensor<Float16>([Float16](repeating: .nan, count: 4), .CPU, .NHWC(1, 1, 2, 2)))
     }
     // A longer prompt reads it and resumes at the checkpoint before. A prompt that ends on it
     // never reads it.

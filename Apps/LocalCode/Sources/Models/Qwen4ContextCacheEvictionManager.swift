@@ -55,7 +55,7 @@ struct Qwen4ContextCacheEvictionManager: ContextCacheEvictionManager {
       * ((configuration.linearConvKernel - 1) * configuration.linearConvDim
         * MemoryLayout<Float16>.size
         + configuration.linearValueHeads * configuration.linearHeadDim
-        * configuration.linearHeadDim * MemoryLayout<Float>.size)
+        * (configuration.linearHeadDim * MemoryLayout<Float16>.size + MemoryLayout<Float>.size))
       + (configuration.pleConvTaps - 1) * configuration.hcHiddenSize * MemoryLayout<Float16>.size
       + 2 * MemoryLayout<Int32>.size
   }
@@ -128,6 +128,7 @@ struct Qwen4ContextCacheEvictionManager: ContextCacheEvictionManager {
         for layer in 0..<configuration.layers {
           store.remove("\(key)/conv/\(layer)")
           store.remove("\(key)/recurrent/\(layer)")
+          store.remove("\(key)/recurrent_scale/\(layer)")
         }
         store.remove("\(key)/ple")
         store.remove("\(key)/rope_delta")
