@@ -273,9 +273,8 @@ public struct Mistral5TextGenerator: TextGenerator {
   public internal(set) var chunkedPrefillMaxLength: Int
   private let contextLimit: Int
   private let sampleThinking: Bool
-  public var checkpointStride: Int {
-    max(Mistral5ContextCache.checkpointStorageStride, chunkedPrefillMaxLength / 4_096 * 4_096)
-  }
+  /// Decode saves a checkpoint at each cache page boundary.
+  public var checkpointStride: Int { 4_096 }
 
   public init(
     filePath: String, configuration: Mistral5ModelConfiguration, chunkedPrefillMaxLength: Int
@@ -431,7 +430,18 @@ public struct Mistral5TextGenerator: TextGenerator {
         embeddingSpans: embedSpans)
     }
     var offset = kvCache.tokenLength - tokenOffset
-    let stride = contextCache.checkpointStride
+    let checkpointStride = contextCache.checkpointStride
+    let sliceStride = Mistral5ContextCache.checkpointStorageStride
+    let prefillStride = max(
+      checkpointStride, chunkedPrefillMaxLength / checkpointStride * checkpointStride)
+    let prefillCheckpoint =
+      contextCache.canSave ? contextTokens.count / sliceStride * sliceStride : 0
+    var runningContextTokens = contextTokens
+    func saveCheckpoint(_ cache: KVCache) {
+      contextCache.save(
+        graph: graph, tokens: runningContextTokens, kvCache: cache, hasher: &hasher,
+        embeddingSpans: embedSpans)
+    }
 
     // Reserve the arena with the whole cache visible. Each call still builds the graph for
     // its exact causal prefix, including the indexer's query offset.
@@ -482,7 +492,12 @@ public struct Mistral5TextGenerator: TextGenerator {
       return graph.variable(Tensor<Int32>([Self.thinkEndToken], .CPU, .C(1)).toGPU(0))
     }
 
-    let prefillCount = min(chunkedPrefillMaxLength, length - offset)
+    // The largest chunk on either side of the last complete slice, where prefill splits.
+    let prefillCount = min(
+      chunkedPrefillMaxLength,
+      max(
+        prefillCheckpoint - kvCache.tokenLength,
+        contextTokens.count - max(prefillCheckpoint, kvCache.tokenLength)))
     if !storage.isLoaded {
       compileHeadroom(count: prefillCount, isEager: false)
       try graph.openStore(filePath, flags: .readOnly) { store in
@@ -502,13 +517,17 @@ public struct Mistral5TextGenerator: TextGenerator {
     var unavailableImages = Set<[UInt8]>()
     var shouldCompilePrefill = false
     let prefillStart = CACurrentMediaTime()
+    var checkpointDuration: CFTimeInterval = 0
     var pending: DynamicGraph.Tensor<Int32>?
     while offset < length {
       autoreleasepool {
         if GenerationMemoryWarning.take() { graph.garbageCollect() }
         let position = kvCache.tokenLength
-        let remaining = stride - position % stride
-        var count = min(remaining, chunkedPrefillMaxLength, length - offset)
+        let remaining = prefillStride - position % prefillStride
+        // DeltaProduct returns its state only at the end of a chunk. Keep full prefill chunks
+        // and split off the tail so we can checkpoint the last complete slice.
+        let prefillEnd = position < prefillCheckpoint ? prefillCheckpoint : contextTokens.count
+        var count = min(remaining, chunkedPrefillMaxLength, prefillEnd - position)
         // A chunk holds text, at most one image, then more text. Encode each
         // image only when the first uncached chunk reaches it.
         let images = embedSpans.filter {
@@ -575,16 +594,21 @@ public struct Mistral5TextGenerator: TextGenerator {
         {
           pending = forcingThinkingEnd(select(outputs[0].as(of: Float16.self)))
         }
-        if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: stride) {
-          contextCache.save(
-            graph: graph, tokens: contextTokens, kvCache: kvCache, hasher: &hasher,
-            embeddingSpans: embedSpans)
+        if contextCache.canSave, !kvCache.hasPaddedImages,
+          kvCache.tokenLength == prefillCheckpoint
+            || kvCache.tokenLength.isMultiple(of: prefillStride)
+        {
+          // Count queued prefill work before timing the checkpoint separately.
+          graph.joined()
+          let saveStart = CACurrentMediaTime()
+          saveCheckpoint(kvCache)
+          checkpointDuration += CACurrentMediaTime() - saveStart
         }
         recentInteractionStatistics[index].prefillTokensSoFar += count
       }
       if offset == length { graph.joined() }
       recentInteractionStatistics[index].prefillDurationSoFar = Float(
-        CACurrentMediaTime() - prefillStart)
+        CACurrentMediaTime() - prefillStart - checkpointDuration)
       switch continuationHandler(offset, length, [], statistics) {
       case .continue: break
       case .pause:
@@ -600,11 +624,16 @@ public struct Mistral5TextGenerator: TextGenerator {
     defer { DynamicGraph.queueWatermark = watermark }
     compileHeadroom(count: 1, isEager: true)
     var generated = [Int32]()
-    var runningContextTokens = contextTokens
     let decodeStart = CACurrentMediaTime()
+    // The pending snapshot shares the KV buffers. Clear it every 4,096 tokens so it cannot
+    // keep the old buffers alive when the cache grows on the next step.
+    var pendingCheckpoint: KVCache?
     defer {
       recentInteractionStatistics[index].tokenGenerationDurationSoFar =
         Float(CACurrentMediaTime() - decodeStart)
+      if let pendingCheckpoint {
+        autoreleasepool { saveCheckpoint(pendingCheckpoint) }
+      }
     }
     while kvCache.tokenLength < contextLimit {
       let stop = autoreleasepool { () -> Bool in
@@ -634,10 +663,15 @@ public struct Mistral5TextGenerator: TextGenerator {
         if !complete {
           pendingToken = forcingThinkingEnd(select(outputs[0].as(of: Float16.self)))
         }
-        if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: stride) {
-          contextCache.save(
-            graph: graph, tokens: runningContextTokens, kvCache: kvCache, hasher: &hasher,
-            embeddingSpans: embedSpans)
+        if contextCache.canSave, !kvCache.hasPaddedImages,
+          kvCache.tokenLength.isMultiple(of: sliceStride)
+        {
+          pendingCheckpoint = nil
+          if kvCache.tokenLength.isMultiple(of: checkpointStride) {
+            saveCheckpoint(kvCache)
+          } else {
+            pendingCheckpoint = kvCache.snapshot()
+          }
         }
         recentInteractionStatistics[index].tokenGeneratedSoFar += 1
         recentInteractionStatistics[index].tokenGenerationDurationSoFar =

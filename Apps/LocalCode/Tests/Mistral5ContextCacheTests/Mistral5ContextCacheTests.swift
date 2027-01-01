@@ -26,7 +26,7 @@ final class Mistral5ContextCacheTests: XCTestCase {
     try graph.openStore(path, flags: []) { store in
       for key in [other, parent, old, new] {
         for name in attention + checkpoint {
-          try store.write("\(key)/\(name)", tensor: Tensor<Int32>([1], .CPU, .C(1)), strict: true)
+          store.write("\(key)/\(name)", tensor: Tensor<Int32>([1], .CPU, .C(1)))
         }
       }
     }.get()
@@ -76,11 +76,11 @@ final class Mistral5ContextCacheTests: XCTestCase {
 
   func testPrefillChunkAndCheckpointStride() {
     for config in Mistral5ModelConfiguration.all {
-      for (chunk, stride) in [(2_048, 4_096), (4_096, 4_096), (8_192, 8_192)] {
+      for chunk in [2_048, 4_096, 8_192] {
         let generator = Mistral5TextGenerator(
           filePath: file, configuration: config, chunkedPrefillMaxLength: chunk)
         XCTAssertEqual(generator.chunkedPrefillMaxLength, chunk)
-        XCTAssertEqual(generator.checkpointStride, stride)
+        XCTAssertEqual(generator.checkpointStride, 4_096)
       }
     }
   }
@@ -143,6 +143,101 @@ final class Mistral5ContextCacheTests: XCTestCase {
     }
   }
 
+  // With a checkpoint every 1,024 tokens, a turn can also end on a 512-token slice in between.
+  func testTurnCheckpointsShareSlicesWithPeriodicOnes() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
+    let config = Mistral5ModelConfiguration.nano
+    let tokens = (0..<2_561).map(Int32.init)
+    var keyHasher = ContextCachePrefixHasher(modelFilePath: file)
+    let keys = (1...5).map {
+      let hash: String = keyHasher.hash(tokens: tokens, to: $0 * 512)
+      return "\(hash)/512/mistral5nano"
+    }
+    let context = Mistral5ContextCache(projectPath: directory.path, checkpointStride: 1_024)
+    let graph = DynamicGraph()
+    try graph.withNoGrad {
+      var cache = Mistral5TextGenerator.KVCache(configuration: config)
+      cache.resize(graph: graph, capacity: tokens.count, indexed: true)
+      var hasher = ContextCachePrefixHasher(modelFilePath: file)
+      func save(_ length: Int, value: Float) {
+        cache.tokenLength = length
+        for state in cache.current {
+          state.conv.full(value)
+          state.recurrent.full(value)
+        }
+        for rows in cache.attention { rows.full(value) }
+        graph.withStream(StreamContext(.GPU(0))) {
+          context.save(graph: graph, tokens: tokens, kvCache: cache, hasher: &hasher)
+        }
+        XCTAssertEqual(hasher.hashedTokenCount, length)
+      }
+      // Checks the state restored from a prompt, and the last row of each slice.
+      func restore(_ count: Int, state: Float, rows: [Float16]) {
+        var restored = Mistral5TextGenerator.KVCache(configuration: config)
+        restored.resize(graph: graph, capacity: tokens.count, indexed: true)
+        var prefix = ContextCachePrefixHasher(modelFilePath: file)
+        graph.withStream(StreamContext(.GPU(0))) {
+          context.restore(
+            graph: graph, tokens: Array(tokens.prefix(count)), kvCache: &restored, hasher: &prefix)
+        }
+        XCTAssertEqual(restored.tokenLength, rows.count * 512)
+        XCTAssertEqual(prefix.hashedTokenCount, rows.count * 512)
+        XCTAssertEqual(restored.current[31].conv.toCPU()[0, 2, 0, 0], Float16(state))
+        XCTAssertEqual(restored.current[31].recurrent.toCPU()[0, 0, 0, 0], state)
+        for attention in restored.attention {
+          let stored = attention.toCPU()
+          for (i, row) in rows.enumerated() {
+            XCTAssertEqual(stored[0, (i + 1) * 512 - 1, 0, 0], row)
+          }
+        }
+      }
+      save(1_024, value: 1)
+      save(1_536, value: 2)
+      // A live continuation starts with a fresh hasher and keeps the rows already stored.
+      hasher = ContextCachePrefixHasher(modelFilePath: file)
+      save(2_048, value: 3)
+      try graph.openStore(path, flags: .readOnly) { store in
+        let rows = try XCTUnwrap(store.read("\(keys[0])/attention/0", kind: .CPU))
+        XCTAssertEqual(Array(rows.shape), [1, 512, 1, 2 * config.headDim])
+        XCTAssertNil(store.read("\(keys[0])/snapshot", kind: .CPU))
+        XCTAssertNil(store.read("\(keys[0])/recurrent/0", kind: .CPU))
+      }.get()
+      restore(2_561, state: 3, rows: [1, 1, 2, 3])
+      restore(2_048, state: 2, rows: [1, 1, 2])
+      restore(1_536, state: 1, rows: [1, 1])
+      restore(1_024, state: 0, rows: [])
+
+      // Over budget, the next live continuation thins every checkpoint before its own. The
+      // slices it extends keep their rows.
+      let workspace = SQLiteWorkspace(
+        filePath: path, fileProtectionLevel: .noProtection, writeConcurrency: .serial)
+      let entry = try XCTUnwrap(
+        workspace.fetch(for: ContextCacheEntry.self).where(ContextCacheEntry.key == keys[0]).first)
+      workspace.performChanges([ContextCacheEntry.self]) { transaction in
+        if let request = ContextCacheEntryChangeRequest.changeRequest(entry) {
+          request.segmentBytes = 1 << 50
+          transaction.try(submit: request)
+        }
+      }
+      workspace.shutdown(flags: .truncate, completion: nil)
+      hasher = ContextCachePrefixHasher(modelFilePath: file)
+      save(2_560, value: 4)
+      let reader = SQLiteWorkspace(
+        filePath: path, fileProtectionLevel: .noProtection, writeConcurrency: .serial)
+      defer { reader.shutdown(flags: [], completion: nil) }
+      let entries = Dictionary(
+        uniqueKeysWithValues: reader.fetch(for: ContextCacheEntry.self).all().map { ($0.key, $0) })
+      for (i, key) in keys.enumerated() {
+        XCTAssertEqual(entries[key]?.parentKey, i > 0 ? keys[i - 1] : "")
+        XCTAssertEqual((entries[key]?.snapshotBytes ?? 0) > 0, i == 4)
+      }
+      restore(2_561, state: 4, rows: [1, 1, 2, 3, 4])
+      restore(2_560, state: 0, rows: [])
+    }
+  }
+
   private func checkRestore(_ config: Mistral5ModelConfiguration) throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -194,7 +289,7 @@ final class Mistral5ContextCacheTests: XCTestCase {
       }
       let path = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
       let hash: String = hasher.hash(tokens: tokens, to: stride * 2)
-      let key = "\(hash)/\(config.contextCacheNamespace)"
+      let key = "\(hash)/\(stride)/\(config.contextCacheNamespace)"
       try graph.openStore(path, flags: .readOnly) { store in
         let values = try XCTUnwrap(store.read("\(key)/recurrent/0", kind: .CPU))
         let scales = try XCTUnwrap(store.read("\(key)/recurrent_scale/0", kind: .CPU))
@@ -264,25 +359,24 @@ final class Mistral5ContextCacheTests: XCTestCase {
       }.get()
       restore(tokens, model: file, expected: stride)
 
-      // An interrupted prefill can leave an older FP32 checkpoint beyond the new FP16 prefix.
+      // States that are not FP16, or not finite, fall back to the checkpoint before.
       let recurrent = cache.current[1].recurrent.toCPU().rawValue
       try graph.openStore(path, flags: []) { store in
-        try store.write(
-          "\(key)/snapshot", tensor: Tensor<Int32>([Int32(stride * 2)], .CPU, .C(1)), strict: true)
-        try store.write("\(key)/recurrent/1", tensor: recurrent, strict: true)
+        store.write("\(key)/snapshot", tensor: Tensor<Int32>([Int32(stride * 2)], .CPU, .C(1)))
+        store.write("\(key)/recurrent/1", tensor: recurrent)
       }.get()
       restore(tokens, model: file, expected: stride)
 
       var invalid = Tensor<Float16>(from: recurrent)
       invalid[0, 0, 0, 0] = .nan
       try graph.openStore(path, flags: []) { store in
-        try store.write("\(key)/recurrent/1", tensor: invalid, strict: true)
+        store.write("\(key)/recurrent/1", tensor: invalid)
       }.get()
       restore(tokens, model: file, expected: stride)
 
       let first: String = replacement.hash(tokens: tokens, to: stride)
       try graph.openStore(path, flags: []) { store in
-        store.remove("\(first)/\(config.contextCacheNamespace)/attention/0")
+        store.remove("\(first)/\(stride)/\(config.contextCacheNamespace)/attention/0")
       }.get()
       restore(tokens, model: file, expected: 0)
     }
