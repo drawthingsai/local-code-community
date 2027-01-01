@@ -319,11 +319,8 @@ public struct Qwen4TextGenerator: TextGenerator {
 
   public var filePaths: [String] { [filePath, ngramFilePath] }
 
-  /// Checkpoints land on whole prefill chunks: the chunk length rounded down to a multiple of
-  /// 4,096 tokens, and at least 4,096, so they share the context cache's fixed slices.
-  public var checkpointStride: Int {
-    max(Qwen4ContextCache.checkpointStorageStride, chunkedPrefillMaxLength / 4_096 * 4_096)
-  }
+  /// Decode saves a checkpoint at each cache page boundary.
+  public var checkpointStride: Int { 4_096 }
 
   public var statistics: Statistics {
     guard !recentInteractionStatistics.isEmpty else { return Statistics() }
@@ -548,10 +545,23 @@ public struct Qwen4TextGenerator: TextGenerator {
           format: .NHWC, shape: [count]))
     }
     let checkpointStride = contextCache.checkpointStride
+    let sliceStride = Qwen4ContextCache.checkpointStorageStride
+    let prefillStride = max(
+      checkpointStride, chunkedPrefillMaxLength / checkpointStride * checkpointStride)
+    let prefillCheckpoint = contextCache.canSave ? totalLength / sliceStride * sliceStride : 0
+    func saveCheckpoint(_ cache: KVCache) {
+      contextCache.save(
+        graph: graph, tokens: runningContextTokens, checkpointLength: cache.tokenLength,
+        startLength: tokenOffset + prefillStart, configuration: configuration,
+        kvCache: cache, hasher: &hasher, embeddingSpans: embedSpans)
+    }
     func chunkLength(start: Int) -> Int {
       let position = tokenOffset + start
-      let nextCheckpoint = (position / checkpointStride + 1) * checkpointStride
-      return min(chunkedPrefillMaxLength, tokenLength - start, nextCheckpoint - position)
+      let nextCheckpoint = (position / prefillStride + 1) * prefillStride
+      // Gated DeltaNet returns its state only at the end of a chunk. Keep full prefill chunks
+      // and split off the tail so we can checkpoint the last complete slice.
+      let end = position < prefillCheckpoint ? prefillCheckpoint : totalLength
+      return min(chunkedPrefillMaxLength, end - position, nextCheckpoint - position)
     }
     // Compile the largest chunk with the whole cache visible, and decode at the largest cached
     // length, so the tensor arena is reserved once per capacity: an arena a later shape outgrows is
@@ -770,6 +780,7 @@ public struct Qwen4TextGenerator: TextGenerator {
     var shouldCompilePrefill = false
     var chunkStart = prefillStart
     let prefillStartTime = CACurrentMediaTime()
+    var checkpointDuration: CFTimeInterval = 0
     let initialPrefillDuration = recentInteractionStatistics[statisticsIndex].prefillDurationSoFar
     let isStreaming = (0..<configuration.layers).contains(where: configuration.isStreamingLayer)
     do {
@@ -856,14 +867,21 @@ public struct Qwen4TextGenerator: TextGenerator {
               shouldCompilePrefill = false
             }
           }
-          if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
-            contextCache.save(
-              graph: graph, tokens: contextTokens, checkpointLength: kvCache.tokenLength,
-              startLength: tokenOffset + prefillStart, configuration: configuration,
-              kvCache: kvCache, hasher: &hasher, embeddingSpans: embedSpans)
+          if contextCache.canSave, !kvCache.hasPaddedImages,
+            kvCache.tokenLength == prefillCheckpoint
+              || kvCache.tokenLength.isMultiple(of: prefillStride)
+          {
+            // Count queued prefill work before timing the checkpoint separately.
+            graph.joined()
+            let saveStart = CACurrentMediaTime()
+            saveCheckpoint(kvCache)
+            checkpointDuration += CACurrentMediaTime() - saveStart
+          } else if chunkStart == tokenLength {
+            graph.joined()
           }
           recentInteractionStatistics[statisticsIndex].prefillDurationSoFar =
-            Float(CACurrentMediaTime() - prefillStartTime) + initialPrefillDuration
+            Float(CACurrentMediaTime() - prefillStartTime - checkpointDuration)
+            + initialPrefillDuration
           recentInteractionStatistics[statisticsIndex].prefillTokensSoFar += length
         }
         switch continuationHandler(chunkStart, tokenLength, [], statistics) {
@@ -879,8 +897,7 @@ public struct Qwen4TextGenerator: TextGenerator {
         }
       }
     }
-    // The chunks have run once this returns, and with them the uploads they read.
-    graph.joined()
+    // The final chunk has finished, including its uploads.
     tensorsToGPU = []
     // A pause can return a pending stop token. After replaying it into the cache, the turn is done.
     if let last = contextTokens.last, Self.stopTokens.contains(last) { return [] }
@@ -893,10 +910,6 @@ public struct Qwen4TextGenerator: TextGenerator {
     let decodeStartTime = CACurrentMediaTime()
     let initialDecodeDuration =
       recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar
-    defer {
-      recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
-        Float(CACurrentMediaTime() - decodeStartTime) + initialDecodeDuration
-    }
     // Decode steps copy their rotary rows on the GPU, from tables that reach the cache's capacity,
     // so no step waits on an upload. The copy matters: bound as an offset view, the table changes
     // the output.
@@ -919,6 +932,16 @@ public struct Qwen4TextGenerator: TextGenerator {
     // building the next step overlaps the GPU running the current one.
     if isStreaming { GenerationBackgroundPause.begin() }
     defer { if isStreaming { GenerationBackgroundPause.end(graph: graph) } }
+    // The pending snapshot shares the KV buffers. Clear it every 4,096 tokens so it cannot
+    // keep the old buffers alive when the cache grows on the next step.
+    var pendingCheckpoint: KVCache?
+    defer {
+      recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =
+        Float(CACurrentMediaTime() - decodeStartTime) + initialDecodeDuration
+      if let pendingCheckpoint {
+        autoreleasepool { saveCheckpoint(pendingCheckpoint) }
+      }
+    }
     while kvCache.tokenLength < Self.maximumContextLength {
       var result: [Int32]?
       // Each step drains what it autoreleases, Metal command buffers among them: a long reply would
@@ -974,11 +997,15 @@ public struct Qwen4TextGenerator: TextGenerator {
         pendingToken = forcingThinkingEnd(select(outputs[0].as(of: Float16.self)))
         generated.append(token)
         runningContextTokens.append(token)
-        if !kvCache.hasPaddedImages, kvCache.tokenLength.isMultiple(of: checkpointStride) {
-          contextCache.save(
-            graph: graph, tokens: runningContextTokens, checkpointLength: kvCache.tokenLength,
-            startLength: tokenOffset + prefillStart, configuration: configuration,
-            kvCache: kvCache, hasher: &hasher, embeddingSpans: embedSpans)
+        if contextCache.canSave, !kvCache.hasPaddedImages,
+          kvCache.tokenLength.isMultiple(of: sliceStride)
+        {
+          pendingCheckpoint = nil
+          if kvCache.tokenLength.isMultiple(of: checkpointStride) {
+            saveCheckpoint(kvCache)
+          } else {
+            pendingCheckpoint = kvCache.snapshot()
+          }
         }
         recentInteractionStatistics[statisticsIndex].tokenGeneratedSoFar += 1
         recentInteractionStatistics[statisticsIndex].tokenGenerationDurationSoFar =

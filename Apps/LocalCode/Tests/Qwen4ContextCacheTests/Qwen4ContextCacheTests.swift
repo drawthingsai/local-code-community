@@ -62,7 +62,8 @@ final class Qwen4ContextCacheTests: XCTestCase {
     let path = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
     let graph = DynamicGraph()
     let tokens = (0..<4_097).map(Int32.init)
-    let key = sliceKeys(tokens, count: 1)[0]
+    let keys = sliceKeys(tokens, count: 8)
+    let key = keys[7]
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     var cache = makeCache(graph, length: 4_096, value: 2)
     cache.layers[0].recurrentStates[0] = graph.variable(
@@ -88,6 +89,12 @@ final class Qwen4ContextCacheTests: XCTestCase {
     XCTAssertEqual(state[0, 0, 1, 0], 1e-10, accuracy: 1e-13)
     XCTAssertEqual(restored.layers[1].recurrentStates[0].toCPU()[0, 0, 1, 1], 0)
     try graph.openStore(path, flags: .readOnly) { store in
+      let first = try XCTUnwrap(store.read("\(keys[0])/kv/3", kind: .CPU))
+      XCTAssertEqual(Array(first.shape), [1, 512, 1, 4])
+      for slice in keys.dropLast() {
+        XCTAssertNil(store.read("\(slice)/snapshot", kind: .CPU))
+        XCTAssertNil(store.read("\(slice)/recurrent/0", kind: .CPU))
+      }
       let values = try XCTUnwrap(store.read("\(key)/recurrent/0", kind: .CPU))
       let scales = try XCTUnwrap(store.read("\(key)/recurrent_scale/0", kind: .CPU))
       XCTAssertEqual(values.dataType, .Float16)
@@ -104,15 +111,19 @@ final class Qwen4ContextCacheTests: XCTestCase {
     let graph = DynamicGraph()
     let tokens = (0..<16_385).map(Int32.init)
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
-    for (length, stride, value) in [(4096, 4096, Float(1)), (8192, 8192, 2), (16384, 8192, 3)] {
+    // The call from 4,700 starts with a live cache and a fresh hasher. Keep the 4,608 checkpoint.
+    for (length, stride, start, value) in [
+      (4096, 4096, 0, Float(1)), (4608, 4096, 0, 4), (8192, 8192, 4700, 2), (16384, 8192, 0, 3),
+    ] {
+      if start > 0 { hasher = ContextCachePrefixHasher(modelFilePath: modelPath) }
       Qwen4ContextCache(projectPath: directory.path, checkpointStride: stride).save(
-        graph: graph, tokens: tokens, checkpointLength: length, startLength: 0,
+        graph: graph, tokens: tokens, checkpointLength: length, startLength: start,
         configuration: configuration, kvCache: makeCache(graph, length: length, value: value),
         hasher: &hasher)
     }
     let context = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 4096)
     for (count, expected, value) in [
-      (16385, 16384, Float(3)), (14000, 8192, 2), (8192, 4096, 1), (4096, 0, -5),
+      (16385, 16384, Float(3)), (14000, 8192, 2), (8192, 4608, 4), (4608, 4096, 1), (4096, 0, -5),
     ] {
       var cache = makeCache(graph, length: 0, value: -5)
       // A group left open by an earlier session ends at a checkpoint.
@@ -145,7 +156,7 @@ final class Qwen4ContextCacheTests: XCTestCase {
     var keyHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     let hash: String = keyHasher.hash(tokens: tokens, to: 16_384)
     _ = graph.openStore(contextCacheStorePath(projectPath: directory.path)!, flags: []) { store in
-      store.remove("\(hash)/qwen4/snapshot")
+      store.remove("\(hash)/512/qwen4/snapshot")
     }
     var cache = makeCache(graph, length: 0, value: -5)
     var restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
@@ -188,8 +199,8 @@ final class Qwen4ContextCacheTests: XCTestCase {
     XCTAssertEqual(cache.loadSuspension(threadId: 2), Data([3]))
   }
 
-  // X runs to 16,384 tokens with checkpoints at 8,192 and 16,384. Y shares X's first 8,192 tokens,
-  // resumes from X's first checkpoint and saves to 16,384. With X's first slice standing in for a
+  // X runs to 2,048 tokens with checkpoints at 1,024 and 2,048. Y shares X's first 1,024 tokens,
+  // resumes from X's first checkpoint and saves to 2,048. With X's first slice standing in for a
   // full cache, Y's save evicts all it can: X's tail goes whole, and X's first checkpoint loses
   // its states but keeps what Y's slices extend.
   func testEvictionRemovesAndThinsTheSlicesTheCacheWrote() throws {
@@ -197,11 +208,11 @@ final class Qwen4ContextCacheTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let storePath = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
     let graph = DynamicGraph()
-    let x = (0..<16_385).map(Int32.init)
-    let y = Array(x.prefix(8_192)) + (8_192..<16_385).map { Int32($0 + 100_000) }
-    let contextCache = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 8_192)
+    let x = (0..<2_049).map(Int32.init)
+    let y = Array(x.prefix(1_024)) + (1_024..<2_049).map { Int32($0 + 100_000) }
+    let contextCache = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 1_024)
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
-    for length in [8_192, 16_384] {
+    for length in [1_024, 2_048] {
       contextCache.save(
         graph: graph, tokens: x, checkpointLength: length, startLength: 0,
         configuration: configuration, kvCache: makeCache(graph, length: length, value: 1),
@@ -223,11 +234,11 @@ final class Qwen4ContextCacheTests: XCTestCase {
     XCTAssertEqual(
       contextCache.restore(
         graph: graph, tokens: y, configuration: configuration, kvCache: &restored,
-        hasher: &restoredHasher), 8_192)
+        hasher: &restoredHasher), 1_024)
     overfill(storePath, key: xKeys[0])
     contextCache.save(
-      graph: graph, tokens: y, checkpointLength: 16_384, startLength: 8_192,
-      configuration: configuration, kvCache: makeCache(graph, length: 16_384, value: 2),
+      graph: graph, tokens: y, checkpointLength: 2_048, startLength: 1_024,
+      configuration: configuration, kvCache: makeCache(graph, length: 2_048, value: 2),
       hasher: &restoredHasher)
 
     let yKeys = sliceKeys(y, count: 4)
@@ -239,7 +250,7 @@ final class Qwen4ContextCacheTests: XCTestCase {
     XCTAssertEqual(tensorBytes(storePath, xKeys[2]), 0)
     XCTAssertEqual(tensorBytes(storePath, xKeys[3]), 0)
     // X has no checkpoint left, and Y resumes from its own.
-    for (tokens, expected) in [(x, 0), (y, 16_384)] {
+    for (tokens, expected) in [(x, 0), (y, 2_048)] {
       restored = makeCache(graph, length: 0, value: -5)
       restoredHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
       XCTAssertEqual(
@@ -247,6 +258,20 @@ final class Qwen4ContextCacheTests: XCTestCase {
           graph: graph, tokens: tokens, configuration: configuration, kvCache: &restored,
           hasher: &restoredHasher), expected)
     }
+
+    // The store is still over budget. A live continuation starts with a fresh hasher and
+    // must let eviction thin Y's checkpoint while keeping its rows.
+    let extended = y + Array(repeating: Int32(0), count: 512)
+    var liveHasher = ContextCachePrefixHasher(modelFilePath: modelPath)
+    contextCache.save(
+      graph: graph, tokens: extended, checkpointLength: 2_560, startLength: 2_048,
+      configuration: configuration, kvCache: makeCache(graph, length: 2_560, value: 3),
+      hasher: &liveHasher)
+    entries = self.entries(storePath)
+    XCTAssertEqual(entries[yKeys[3]]?.snapshotBytes, 0)
+    XCTAssertEqual(tensorBytes(storePath, yKeys[3]), Int(x2.segmentBytes))
+    let lastKey = try XCTUnwrap(sliceKeys(extended, count: 5).last)
+    XCTAssertEqual(entries[lastKey]?.parentKey, yKeys[3])
   }
 
   // GPU work that was dropped leaves NaN in a recurrent state. A cache in that state saves
@@ -258,7 +283,7 @@ final class Qwen4ContextCacheTests: XCTestCase {
     let storePath = try XCTUnwrap(contextCacheStorePath(projectPath: directory.path))
     let graph = DynamicGraph()
     let tokens = (0..<12_289).map(Int32.init)
-    let keys = sliceKeys(tokens, count: 3)
+    let key = try XCTUnwrap(sliceKeys(tokens, count: 16).last)
     let contextCache = Qwen4ContextCache(projectPath: directory.path, checkpointStride: 4_096)
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     contextCache.save(
@@ -271,8 +296,8 @@ final class Qwen4ContextCacheTests: XCTestCase {
       graph: graph, tokens: tokens, checkpointLength: 8_192, startLength: 0,
       configuration: configuration, kvCache: poisoned, hasher: &hasher)
     XCTAssertEqual(hasher.hashedTokenCount, 4_096)
-    XCTAssertEqual(tensorBytes(storePath, keys[1]), 0)
-    XCTAssertNil(entries(storePath)[keys[1]])
+    XCTAssertEqual(tensorBytes(storePath, key), 0)
+    XCTAssertNil(entries(storePath)[key])
 
     // The checkpoint as a build without the check stored it.
     contextCache.save(
@@ -281,11 +306,11 @@ final class Qwen4ContextCacheTests: XCTestCase {
       hasher: &hasher)
     _ = graph.openStore(storePath, flags: []) { store in
       store.write(
-        "\(keys[1])/kv/3",
+        "\(key)/kv/3",
         tensor: Tensor<Float16>(
-          [Float16](repeating: .nan, count: 4_096 * 4), .CPU, .NHWC(1, 4_096, 1, 4)))
+          [Float16](repeating: .nan, count: 512 * 4), .CPU, .NHWC(1, 512, 1, 4)))
       store.write(
-        "\(keys[1])/recurrent/0",
+        "\(key)/recurrent/0",
         tensor: Tensor<Float16>([Float16](repeating: .nan, count: 4), .CPU, .NHWC(1, 1, 2, 2)))
     }
     // A longer prompt reads it and resumes at the checkpoint before. A prompt that ends on it
@@ -312,8 +337,7 @@ final class Qwen4ContextCacheTests: XCTestCase {
         kvCache: &cache, hasher: &restoredHasher), 8_192)
     XCTAssertEqual(cache.layers[3].keyValues!.toCPU().rawValue[0, 8_191, 0, 3], 3)
     XCTAssertEqual(cache.layers[0].recurrentStates[0].toCPU().rawValue[0, 0, 0, 0], 7)
-    // A call that goes on from 6,000 tokens computed part of the second slice and all of the
-    // third, and leaves the first as the store has it.
+    // With no turn checkpoint at 5,632, a continuation from 6,000 replaces rows after 4,096.
     hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     contextCache.save(
       graph: graph, tokens: tokens, checkpointLength: 12_288, startLength: 6_000,
@@ -339,8 +363,7 @@ final class Qwen4ContextCacheTests: XCTestCase {
     XCTAssertEqual(cache.layers[0].recurrentStates[0].toCPU().rawValue[0, 0, 0, 0], 10)
   }
 
-  // With a checkpoint every 8,192 tokens, a call that ends at 6,000 saves nothing. The call that
-  // goes on from there writes the first slice too, over what the store has for it.
+  // A continuation from 6,000 without a saved checkpoint replaces the first slice too.
   func testSaveReplacesSlicesSinceTheLastCheckpoint() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -380,8 +403,8 @@ final class Qwen4ContextCacheTests: XCTestCase {
   private func sliceKeys(_ tokens: [Int32], count: Int) -> [String] {
     var hasher = ContextCachePrefixHasher(modelFilePath: modelPath)
     return (1...count).map {
-      let hash: String = hasher.hash(tokens: tokens, to: $0 * 4_096)
-      return "\(hash)/qwen4"
+      let hash: String = hasher.hash(tokens: tokens, to: $0 * 512)
+      return "\(hash)/512/qwen4"
     }
   }
 

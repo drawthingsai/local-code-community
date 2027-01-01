@@ -3,18 +3,20 @@ import LLM
 import NNC
 import ProjectHistoryManager
 
-/// QSA layers store their key/value, indexer and pooled rows in fixed 4,096-token slices, which
+/// QSA layers store their key/value, indexer and pooled rows in fixed 512-token slices, which
 /// every checkpoint stride shares. Gated DeltaNet states and the PLE convolution rows cannot be
 /// rewound, so each checkpoint also stores a snapshot of them with the cache's rotary position
 /// delta, and a restore resumes at the latest checkpoint that has one.
 public final class Qwen4ContextCache: ContextCache {
   // A multiple of the indexer's 4-token pools, so each slice holds whole pools.
-  static let checkpointStorageStride = 4_096
-  /// How often the generator saves a snapshot, a multiple of `checkpointStorageStride`.
+  static let checkpointStorageStride = 512
+  /// The periodic snapshot interval during decode. Prefill can use a multiple of this interval.
+  /// Both also save a snapshot at the last complete slice.
   public let checkpointStride: Int
   private let storePath: String?
   // Model Speed restores without saving, so checkpoint writes stay out of its timings.
   private let isReadOnly: Bool
+  var canSave: Bool { storePath != nil && !isReadOnly }
   private let maximumRestoredTokenLength: Int
   /// How many tokens the latest restore brought back, or nil before any restore.
   public private(set) var restoredTokenLength: Int?
@@ -94,10 +96,12 @@ public final class Qwen4ContextCache: ContextCache {
       var segmentHasher = hasher
       var snapshots = [(end: Int, key: String, hasher: ContextCachePrefixHasher)]()
       var sliceKeys = [String]()
+      // Keep the CPU slices alive for streamed uploads. Wait once per checkpoint interval.
+      var uploads = [Tensor<Float16>]()
       for segmentEnd in Swift.stride(from: stride, through: lastSegmentEnd, by: stride) {
         let hash: String = segmentHasher.hash(
           tokens: tokens, to: segmentEnd, embeddingSpans: embeddingSpans)
-        let key = "\(hash)/qwen4"
+        let key = "\(hash)/\(stride)/qwen4"
         sliceKeys.append(key)
         var slices = [
           (keyValues: Tensor<Float16>, indexer: Tensor<Float16>, pooled: Tensor<Float16>)
@@ -116,16 +120,21 @@ public final class Qwen4ContextCache: ContextCache {
         guard slices.count == attentionLayers.count else { break }
         let start = segmentEnd - stride
         for (layer, slice) in zip(attentionLayers, slices) {
+          uploads.append(contentsOf: [slice.keyValues, slice.indexer, slice.pooled])
           var keyValues = kvCache.layers[layer].keyValues!
-          keyValues[0..<1, start..<segmentEnd, 0..<heads, 0..<width] = graph.variable(
-            slice.keyValues.toGPU(0))
+          keyValues[0..<1, start..<segmentEnd, 0..<heads, 0..<width] =
+            graph.variable(slice.keyValues).toGPU(0)
           var indexer = kvCache.layers[layer].indexer!
-          indexer[0..<1, start..<segmentEnd, 0..<1, 0..<indexerWidth] = graph.variable(
-            slice.indexer.toGPU(0))
+          indexer[0..<1, start..<segmentEnd, 0..<1, 0..<indexerWidth] =
+            graph.variable(slice.indexer).toGPU(0)
           var pooled = kvCache.layers[layer].pooled!
           pooled[
             (start / configuration.indexerPool)..<(segmentEnd / configuration.indexerPool),
-            0..<indexerWidth] = graph.variable(slice.pooled.toGPU(0))
+            0..<indexerWidth] = graph.variable(slice.pooled).toGPU(0)
+        }
+        if segmentEnd.isMultiple(of: checkpointStride) {
+          graph.joined()
+          uploads.removeAll(keepingCapacity: true)
         }
         if let marker = store.read("\(key)/snapshot", kind: .CPU), marker.dataType == .Int32,
           Array(marker.shape) == [1], Tensor<Int32>(marker)[0] == Int32(segmentEnd)
@@ -133,6 +142,7 @@ public final class Qwen4ContextCache: ContextCache {
           snapshots.append((segmentEnd, key, segmentHasher))
         }
       }
+      if !uploads.isEmpty { withExtendedLifetime(uploads) { graph.joined() } }
       let convShape = [1, configuration.linearConvKernel - 1, 1, configuration.linearConvDim]
       let recurrentShape = [
         1, configuration.linearValueHeads, configuration.linearHeadDim, configuration.linearHeadDim,
@@ -233,20 +243,17 @@ public final class Qwen4ContextCache: ContextCache {
     let capacity = kvCache.capacity
     var nextHasher = hasher
     let firstSliceEnd = nextHasher.hashedTokenCount + stride
-    // A call that ends short of a checkpoint saves nothing, so the rows since the last checkpoint
-    // are this save's to write, also the ones an earlier call computed.
-    let rewriteAfter = startLength / checkpointStride * checkpointStride
     // The slice the last save or restore ended at, which this save extends.
     var context = Qwen4ContextCacheEvictionManager.Context()
     if nextHasher.hashedTokenCount > 0 {
       let hash: String = nextHasher.hash(
         tokens: tokens, to: nextHasher.hashedTokenCount, embeddingSpans: embeddingSpans)
-      context.parentKey = "\(hash)/qwen4"
+      context.parentKey = "\(hash)/\(stride)/qwen4"
     }
     var evictionManager: Qwen4ContextCacheEvictionManager? = nil
     // A state that is not finite throws, and the store keeps nothing of this checkpoint.
     let result = try? graph.openStore(storePath, flags: []) { store in
-      let existing = Set(store.keys)
+      let existing = firstSliceEnd <= startLength ? Set(store.keys) : []
       // Keep the live matrices in FP32. Scale the disk copy with one FP32
       // scale per row. Multiplication broadcasts the reciprocal over the row's last dimension.
       var states = [
@@ -266,9 +273,17 @@ public final class Qwen4ContextCache: ContextCache {
       graph.joined()
       try store.withTransaction {
         var checkpointHasher = nextHasher
+        // A live continuation may have saved a turn boundary after the periodic checkpoint.
+        var rewriteAfter = startLength / checkpointStride * checkpointStride
+        let lastSlice = min(startLength, checkpointLength) / stride * stride
+        if lastSlice > rewriteAfter, lastSlice >= firstSliceEnd {
+          let hash: String = checkpointHasher.hash(
+            tokens: tokens, to: lastSlice, embeddingSpans: embeddingSpans)
+          if existing.contains("\(hash)/\(stride)/qwen4/snapshot") { rewriteAfter = lastSlice }
+        }
         let checkpointHash: String = checkpointHasher.hash(
           tokens: tokens, to: checkpointLength, embeddingSpans: embeddingSpans)
-        let checkpointKey = "\(checkpointHash)/qwen4"
+        let checkpointKey = "\(checkpointHash)/\(stride)/qwen4"
         for state in states {
           let values = state.values.rawValue
           guard Self.isFinite(values) else { throw SaveError.nonFiniteState }
@@ -281,9 +296,9 @@ public final class Qwen4ContextCache: ContextCache {
         for end in Swift.stride(from: firstSliceEnd, through: checkpointLength, by: stride) {
           let hash: String = nextHasher.hash(
             tokens: tokens, to: end, embeddingSpans: embeddingSpans)
-          let key = "\(hash)/qwen4"
-          context.keys.append(key)
+          let key = "\(hash)/\(stride)/qwen4"
           let start = end - stride
+          var slices = [(String, DynamicGraph.Tensor<Float16>)]()
           for (layerIndex, layer) in kvCache.layers.enumerated() {
             guard let keyValues = layer.keyValues, let indexer = layer.indexer,
               let pooled = layer.pooled
@@ -297,8 +312,7 @@ public final class Qwen4ContextCache: ContextCache {
                 .NHWC(1, stride, heads, width), offset: [0, start, 0, 0],
                 strides: [capacity * heads * width, heads * width, width, 1]
               ).toCPU()
-              graph.joined()
-              store.write(tensorKey, tensor: slice.rawValue)
+              slices.append((tensorKey, slice))
             }
             let pooledKey = "\(key)/pooled/\(layerIndex)"
             if end > rewriteAfter || !existing.contains(pooledKey) {
@@ -307,9 +321,18 @@ public final class Qwen4ContextCache: ContextCache {
                 .WC(rows, indexerWidth), offset: [start / configuration.indexerPool, 0],
                 strides: [indexerWidth, 1]
               ).toCPU()
-              graph.joined()
-              store.write(pooledKey, tensor: slice.rawValue)
+              slices.append((pooledKey, slice))
             }
+          }
+          // Leave the already stored prefix eligible for snapshot thinning.
+          if context.keys.isEmpty, slices.isEmpty, end < checkpointLength {
+            context.parentKey = key
+            continue
+          }
+          context.keys.append(key)
+          if !slices.isEmpty {
+            graph.joined()
+            for (name, slice) in slices { store.write(name, tensor: slice.rawValue) }
           }
         }
         store.write(
