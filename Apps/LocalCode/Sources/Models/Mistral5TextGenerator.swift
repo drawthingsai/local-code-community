@@ -449,7 +449,7 @@ public struct Mistral5TextGenerator: TextGenerator {
     let emptyInjected = graph.variable(.GPU(0), format: .NHWC, shape: [0], of: Float16.self)
     func compileHeadroom(count: Int, isEager: Bool) {
       let capacity = kvCache.capacity
-      let ids = graph.variable(.GPU(0), .C(count), of: Int32.self)
+      let ids = graph.variable(.GPU(0), format: .NHWC, shape: [count], of: Int32.self)
       model.compile(
         (cached: capacity - count, count: count),
         inputs: [ids, emptyInjected, emptyTokens] + kvCache.inputs(length: capacity),
@@ -481,15 +481,17 @@ public struct Mistral5TextGenerator: TextGenerator {
       } else if !deterministic {
         temperature = 0.7
       } else {
-        return Functional.argmax(logits, axis: 1).reshaped(.C(1))
+        return Functional.argmax(logits, axis: 1).reshaped(format: .NHWC, shape: [1])
       }
       let maximum = logits.reduced(.max, axis: [1])
       logits.fill(-Float.infinity, if: logits < (maximum - temperature * log(1 / 0.05)))
-      return Functional.gumbelArgmax(logits, axis: 1, scale: temperature).reshaped(.C(1))
+      return Functional.gumbelArgmax(logits, axis: 1, scale: temperature).reshaped(
+        format: .NHWC, shape: [1])
     }
     func forcingThinkingEnd(_ token: DynamicGraph.Tensor<Int32>) -> DynamicGraph.Tensor<Int32> {
       guard !thinkingEnded, thinkingTokenCount >= thinkingBudget else { return token }
-      return graph.variable(Tensor<Int32>([Self.thinkEndToken], .CPU, .C(1)).toGPU(0))
+      return graph.variable(
+        Tensor<Int32>([Self.thinkEndToken], kind: .CPU, format: .NHWC, shape: [1]).toGPU(0))
     }
 
     // The largest chunk on either side of the last complete slice, where prefill splits.
@@ -559,15 +561,19 @@ public struct Mistral5TextGenerator: TextGenerator {
           let post = min(end, Int(span.end))
           ids =
             start > position
-            ? tokens.reshaped(.C(start - position), offset: [offset], strides: [1]).copied()
+            ? tokens.reshaped(
+              format: .NHWC, shape: [start - position], offset: [offset], strides: [1]
+            ).copied()
             : emptyTokens
           injected = encoded.reshaped(
             .WC(post - start, config.hiddenSize),
             offset: [start - Int(span.start), 0], strides: [config.hiddenSize, 1]
           ).copied()
           if post < end {
-            postTokens = tokens.reshaped(.C(end - post), offset: [post - tokenOffset], strides: [1])
-              .copied()
+            postTokens = tokens.reshaped(
+              format: .NHWC, shape: [end - post], offset: [post - tokenOffset], strides: [1]
+            )
+            .copied()
           }
           shouldCompilePrefill = true
         } else {
@@ -577,7 +583,7 @@ public struct Mistral5TextGenerator: TextGenerator {
             shouldCompilePrefill = false
           }
           let chunk =
-            count == length ? tokens : tokens.reshaped(.C(count), offset: [offset], strides: [1])
+            tokens.reshaped(format: .NHWC, shape: [count], offset: [offset], strides: [1])
           ids = chunk.rawValue.isTensorView ? chunk.copied() : chunk
         }
         let flags = DynamicGraph.flags
